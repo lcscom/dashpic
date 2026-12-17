@@ -204,6 +204,16 @@ a { color:var(--acc); }
           <div class="list" id="fences"></div>
         </div>
         <div class="card">
+          <h2>폰 앱 연결</h2>
+          <div class="row" style="align-items:flex-start; gap:14px">
+            <img id="setupQr" alt="설정 QR" style="width:180px; height:180px; border-radius:10px; background:#fff">
+            <div class="mut" style="flex:1; min-width:160px; line-height:1.6">
+              폰 기본 카메라로 이 QR을 찍으면 대시픽 앱이 열리고 서버 주소·토큰이 자동으로 저장됩니다.<br>
+              QR에는 폰 인증 토큰이 들어 있으니 다른 사람에게 보여 주지 마세요.
+            </div>
+          </div>
+        </div>
+        <div class="card">
           <h2>서버</h2>
           <div class="kv" id="srv"></div>
           <p class="mut">폰 푸시: VM의 <code>.env</code>에 <code>NTFY_URL</code>(ntfy 토픽) 또는 <code>WEBHOOK_URL</code>을 넣으면 충격·주차 이벤트, 지오펜스, 폰 연결 끊김을 보냅니다.</p>
@@ -563,6 +573,7 @@ async function loadSettings() {
     fenceMap.on('click', (e) => { $('fLat').value = e.latlng.lat.toFixed(6); $('fLon').value = e.latlng.lng.toFixed(6); previewFence(); });
     if (st.car?.lat) fenceMap.setView([st.car.lat, st.car.lon], 14);
   }
+  if (!$('setupQr').src) $('setupQr').src = '/api/setup-qr';
   const [fences, stats] = await Promise.all([api('/api/geofences'), api('/api/stats')]);
   fenceLayer.clearLayers();
   $('fences').innerHTML = fences.map((f) => {

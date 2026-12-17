@@ -27,8 +27,9 @@ services:
       MTX_PATHS_CAM_SOURCE: rtsp://hub:18554${LIVE_PATH:-/liveRTSP/av4}
       MTX_PATHS_CAM2_SOURCE: rtsp://hub:18554${LIVE_PATH2:-/liveRTSP/livestream/12}
 
-  cloudflared:
+  cloudflared:            # .env의 COMPOSE_PROFILES=tunnel 일 때만 실행(install.sh가 설정)
     image: cloudflare/cloudflared:latest
+    profiles: ["tunnel"]
     restart: unless-stopped
     command: tunnel --no-autoupdate run
     environment:

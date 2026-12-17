@@ -305,6 +305,12 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, db.prepare('SELECT * FROM alerts ORDER BY id DESC LIMIT ?').all(lim));
     }
     if (p === '/api/car') return json(res, 200, db.kv.get('car') || {});
+    if (p === '/api/setup-qr') {   // 폰 앱 설정용 QR: 폰 카메라로 찍으면 앱이 서버 주소·토큰을 자동 저장
+      const link = `dashpic://setup?s=${encodeURIComponent(env.PUBLIC_URL)}&t=${encodeURIComponent(env.AGENT_TOKEN)}`;
+      const svg = await require('qrcode').toString(link, { type: 'svg', margin: 2, errorCorrectionLevel: 'M', color: { dark: '#0e1116', light: '#ffffff' } });
+      res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'no-store' });
+      return res.end(svg);
+    }
     if (p === '/api/geofences') {
       if (req.method === 'GET') return json(res, 200, db.prepare('SELECT * FROM geofences ORDER BY id').all());
       if (req.method === 'POST') {

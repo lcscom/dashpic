@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# 대시픽 서버 관리 명령 (install.sh가 /usr/local/bin/dashpic 로 설치)
+set -Eeuo pipefail
+ROOT=/opt/dashpic
+SRV="$ROOT/src/server"
+ENV="$ROOT/.env"
+[ -d "$SRV" ] || { echo "대시픽이 설치되어 있지 않습니다"; exit 1; }
+need_root() { [ "$(id -u)" -eq 0 ] || { echo "sudo dashpic $*"; exit 1; }; }
+dc() { ( cd "$SRV" && docker compose "$@" ); }
+getenv() { grep -E "^$1=" "$ENV" | tail -1 | cut -d= -f2-; }
+setenv() { if grep -q "^$1=" "$ENV"; then sed -i "s#^$1=.*#$1=$2#" "$ENV"; else echo "$1=$2" >> "$ENV"; fi; }
+
+case "${1:-help}" in
+  status)
+    dc ps
+    echo; curl -fsS http://127.0.0.1:8080/healthz && echo || echo "hub 응답 없음"
+    du -sh "$ROOT/data" 2>/dev/null | sed 's/^/데이터 /'
+    ;;
+  logs) dc logs -f --tail 200 ${2:-} ;;
+  restart) need_root "$@"; dc restart ${2:-} ;;
+  update)
+    need_root "$@"
+    git -C "$ROOT/src" fetch -q --depth 1 origin "$(git -C "$ROOT/src" rev-parse --abbrev-ref HEAD)"
+    git -C "$ROOT/src" reset -q --hard FETCH_HEAD
+    install -m 755 "$ROOT/src/deploy/dashpic" /usr/local/bin/dashpic
+    dc up -d --build --remove-orphans
+    git -C "$ROOT/src" log -1 --format='업데이트 완료: %h %s'
+    ;;
+  qr)
+    need_root "$@"
+    url="$(getenv PUBLIC_URL)"; enc="$(printf '%s' "$url" | sed 's#:#%3A#; s#/#%2F#g')"
+    link="dashpic://setup?s=$enc&t=$(getenv AGENT_TOKEN)"
+    qrencode -t ANSIUTF8 -m 2 "$link" 2>/dev/null || echo "$link"
+    ;;
+  password)
+    need_root "$@"
+    p="${2:-$(openssl rand -base64 18 | tr -d '/+=' | cut -c1-16)}"
+    setenv VIEW_PASS "$p"; setenv SESSION_SECRET "$(openssl rand -hex 32)"
+    dc up -d hub >/dev/null
+    echo "웹 비밀번호 변경: $p (기존 로그인 세션은 모두 만료)"
+    ;;
+  token)
+    need_root "$@"
+    setenv AGENT_TOKEN "$(openssl rand -hex 24)"; dc up -d hub >/dev/null
+    echo "폰 토큰을 새로 만들었습니다. 폰에서 'sudo dashpic qr' QR을 다시 찍으세요."
+    ;;
+  tunnel)
+    need_root "$@"
+    [ -n "${2:-}" ] || { echo "사용법: sudo dashpic tunnel <Cloudflare 터널 토큰>"; exit 1; }
+    setenv CF_TUNNEL_TOKEN "$2"; setenv COMPOSE_PROFILES tunnel
+    dc up -d --remove-orphans; echo "터널 적용. 확인: dashpic logs cloudflared"
+    ;;
+  backup)
+    need_root "$@"
+    mkdir -p "$ROOT/backups"; f="$ROOT/backups/dashpic-$(date +%Y%m%d-%H%M%S).tgz"
+    # 클립 영상은 용량이 커서 제외(필요하면 data/clips를 따로 복사)
+    tar -czf "$f" -C "$ROOT" .env data/dashpic.db data/dashpic.db-wal data/dashpic.db-shm 2>/dev/null || tar -czf "$f" -C "$ROOT" .env data/dashpic.db
+    echo "백업: $f"
+    ;;
+  env) need_root "$@"; ${EDITOR:-nano} "$ENV"; dc up -d ;;
+  *)
+    cat <<EOF
+dashpic status            상태·헬스·데이터 용량
+dashpic logs [hub|mediamtx|cloudflared]
+sudo dashpic update       최신 코드 받아 재빌드
+sudo dashpic restart [서비스]
+sudo dashpic qr           폰 앱 설정 QR 다시 표시
+sudo dashpic password [새 비밀번호]
+sudo dashpic token        폰 토큰 재발급(분실 시)
+sudo dashpic tunnel <토큰> Cloudflare 터널 설정/교체
+sudo dashpic backup       설정·DB 백업
+sudo dashpic env          .env 편집 후 적용
+EOF
+    ;;
+esac
