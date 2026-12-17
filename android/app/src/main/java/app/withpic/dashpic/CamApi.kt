@@ -129,10 +129,17 @@ class CamApi(private val prefs: Prefs, private val http: () -> OkHttpClient?) {
         call("client.cgi", listOf("operation" to "register", "ip" to localIp))
     }
 
-    /** HEAD로 파일 크기 확인. 없으면 null */
+    /** 파일 크기 확인. HEAD를 먼저 쓰고, HEAD를 거부하는 펌웨어면 Range GET(0-0)의 Content-Range로 확인. 없으면 null */
     fun size(path: String): Long? = try {
-        client().newCall(Request.Builder().url(base + path).head().build()).execute().use { r ->
+        val head = client().newCall(Request.Builder().url(base + path).head().build()).execute().use { r ->
             if (r.code == 200 || r.code == 206) r.header("Content-Length")?.toLongOrNull() else null
+        }
+        head ?: client().newCall(Request.Builder().url(base + path).header("Range", "bytes=0-0").build()).execute().use { r ->
+            when (r.code) {
+                206 -> r.header("Content-Range")?.substringAfter('/')?.toLongOrNull()
+                200 -> r.header("Content-Length")?.toLongOrNull()?.takeIf { r.header("Content-Type")?.contains("json") != true }
+                else -> null
+            }
         }
     } catch (_: IOException) { null }
 

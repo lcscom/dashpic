@@ -41,7 +41,7 @@ class RelayService : Service() {
     lateinit var links: Links; private set
     lateinit var api: CamApi; private set
     private lateinit var gps: GpsTail
-    private lateinit var clips: ClipSync
+    lateinit var clips: ClipSync; private set
     private lateinit var tunnel: Tunnel
     private lateinit var meter: DataMeter
     @Volatile private var lastCam: Boolean? = null

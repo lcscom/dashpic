@@ -24,33 +24,51 @@
 - **폰 상태**: 배터리·충전·오늘 업로드·라이브 중계량을 보고하고, 배터리가 15% 이하로 떨어지면 알립니다.
 - **보존 정책**: 일반 클립 7일, 이벤트 클립 180일, 위치 기록 730일이 기본값이고, 클립 전체 용량 상한도 설정할 수 있습니다.
 
-## 1. 서버 VM
+## 1. 서버 VM (원클릭)
 
-권장 사양: Ubuntu 22.04/24.04, 2 vCPU, 2–4 GB RAM. 디스크는 이벤트 클립만 올리면 수십 GB로 충분합니다. 외부로 여는 포트는 없습니다.
+권장 사양: Ubuntu 22.04/24.04 또는 Debian 12, 2 vCPU, 2–4 GB RAM. 외부로 여는 포트는 없습니다.
 
 1. Cloudflare Zero Trust → Networks → Tunnels → **Create tunnel (cloudflared)** → 토큰 복사
 2. 그 터널의 Public Hostname을 `dashpic.withpic.app` → `HTTP` / `hub:8080`으로 설정
-3. VM에서:
+3. VM에서 한 줄 실행:
    ```bash
-   git clone https://github.com/lcscom/dashpic && cd dashpic
-   sudo CF_TUNNEL_TOKEN=eyJ... bash deploy/install.sh
+   curl -fsSL https://raw.githubusercontent.com/lcscom/dashpic/main/deploy/install.sh | sudo bash
    ```
-   설치가 끝나면 웹 로그인 정보와 폰 앱용 `AGENT_TOKEN`이 출력됩니다. 다시 실행하면 코드만 갱신되고 `.env`와 `data/`는 유지됩니다.
+   토큰을 미리 넘기려면 `... | sudo bash -s -- --cf-token eyJ...`처럼 실행합니다. 토큰을 넘기지 않으면 실행 중에 물어봅니다.
 
-푸시 알림을 받으려면 `/opt/dashpic/.env`에 `NTFY_URL=https://ntfy.sh/<추측하기 어려운 토픽>`을 넣고 `docker compose up -d`를 실행한 뒤, 폰의 ntfy 앱에서 그 토픽을 구독하세요. 그 밖의 설정은 `server/.env.example`에 설명이 있습니다.
+설치 스크립트는 패키지·Docker 설치, 코드 받기(`/opt/dashpic/src`), 비밀값 생성(`/opt/dashpic/.env`), 빌드·실행, hub와 터널·도메인 연결 확인까지 진행합니다. 마지막에 **웹 로그인 정보**와 **폰 앱 설정 QR**을 출력합니다. 다시 실행하면 코드만 갱신하고, 설정과 데이터(`/opt/dashpic/data`)는 유지합니다.
 
-Cloudflare Access를 걸 경우 `/agent`와 `/api/upload*`는 예외로 두세요. 폰은 Bearer 토큰으로 인증합니다.
+관리 명령:
+
+| 명령 | 설명 |
+|---|---|
+| `dashpic status` | 컨테이너 상태·헬스·데이터 용량 |
+| `dashpic logs [hub\|mediamtx\|cloudflared]` | 로그 |
+| `sudo dashpic update` | 최신 코드로 재빌드 |
+| `sudo dashpic qr` | 폰 설정 QR 다시 표시 |
+| `sudo dashpic password [새 비밀번호]` | 웹 비밀번호 변경(기존 세션 만료) |
+| `sudo dashpic token` | 폰 토큰 재발급 |
+| `sudo dashpic tunnel <토큰>` | Cloudflare 터널 설정·교체 |
+| `sudo dashpic backup` | 설정·DB 백업 |
+| `sudo dashpic env` | `.env` 편집 후 적용 |
+
+푸시 알림을 받으려면 `sudo dashpic env`에서 `NTFY_URL=https://ntfy.sh/<추측하기 어려운 토픽>`을 넣고, 폰의 ntfy 앱에서 그 토픽을 구독하세요. Cloudflare Access를 걸 경우 `/agent`와 `/api/upload*`는 예외로 두세요(폰은 Bearer 토큰으로 인증합니다).
 
 ## 2. 안드로이드 앱
 
 - **빌드**: 이 저장소에 push하면 GitHub Actions(`android-apk`)가 debug APK를 만들어 Artifacts에 올립니다. Android Studio에서 `android/` 폴더를 열어도 됩니다. Android 10 이상이 필요합니다.
-- **설정**: 서버 주소(`https://dashpic.withpic.app`, 기본값)와 에이전트 토큰만 넣으면 됩니다. 대시캠 Wi-Fi는 입력하지 않습니다.
+- **서버 연결**: 서버 설치 마지막 화면(또는 웹 → 설정 탭)의 QR을 폰 기본 카메라로 찍으면 앱이 열리면서 서버 주소와 토큰이 자동 저장됩니다(`dashpic://setup` 딥링크).
+- **화면**: 하단 탭 4개
+  - 홈: 연결 흐름(대시캠 → 폰 → 서버)과 지금 할 일, 속도, 받음·올림 통계, 실시간 미리보기
+  - 클립: 폰에 받은 클립 재생, 서버로 직접 올리기
+  - 설정: 업로드 범위·한도, 폰 저장 상한, 자동 시작
+  - 진단: 진단 실행, 페어링, 대시캠 상태값, 로그
 - **대시캠 Wi-Fi 자동 연결**(`Links.kt`):
   1. 폰이 이미 시스템 Wi-Fi로 대시캠에 붙어 있으면(SSID가 `70mai`로 시작하거나, 게이트웨이가 알려진 대시캠 IP) 그 연결을 그대로 씁니다.
   2. 붙어 있지 않으면 주변 스캔에서 `70mai`로 시작하는 SSID 중 신호가 가장 센 것을 골라 연결합니다. 비밀번호는 저장된 값을 먼저, 그다음 공식 기본값 `12345678`을 시도합니다. 둘 다 맞지 않을 때만 화면에 비밀번호 입력 칸이 나타나고, 한 번 입력하면 기억합니다.
   3. 대시캠 IP는 연결된 망의 DHCP 서버/게이트웨이 주소로 자동 설정합니다.
   4. 특정 대시캠에 고정하려면 설정 → "고급"에서 SSID를 지정할 수 있습니다.
-- **사용**: **시작** → (처음 한 번) Android "기기 연결" 팝업 허용 → 연결 표시가 초록이 되면 **진단** → 필요하면 **페어링**(대시캠에서 승인 버튼 누르기). Wi-Fi 검색에는 위치 권한과 위치 서비스가 필요합니다.
+- **사용**: 앱을 열면 중계가 자동으로 시작됩니다. 처음 한 번은 Android "기기 연결" 팝업을 허용하세요. A810은 인증 없는 요청을 `-6677`로 거부하므로, 처음에는 **차를 세운 상태에서 페어링**해야 합니다. 정차 중이면 앱이 자동으로 요청하고, 대시캠에 안내가 뜨면 대시캠 버튼을 눌러 승인합니다. Wi-Fi 검색에는 위치 권한과 위치 서비스가 필요합니다.
 
 ### 처음 한 번은 꼭 '진단'
 
@@ -60,9 +78,11 @@ A810은 Novatek NT98529 기반이고, 공개 자료만으로는 아래 항목이
 |---|---|---|
 | 클립 직접 경로 `///mnt/sd/{Normal,Event,Parking}/{Front,Rear}/…` (무인증, Range 지원) | A800SE 실측 | 같은 계열. 진단으로 확인 |
 | GPS 로그 `GPSData000001.txt` 실시간 꼬리 읽기 | A800SE 실측, A810 파일 형식이 같다는 보고 | 경로(루트 또는 .GPS)를 진단으로 확인 |
-| 페어링 `BindByBanya`, 서명 `md5(cgi?query+token)` | A500S 캡처 로그. 해시를 재현해 일치 확인 | Novatek 펌웨어에서 동작하는지 미확인 |
+| 인증 | 실기기: 무인증 요청에 `ResultCode -6677` | **페어링 필수 확인됨** |
+| 페어링 `BindByBanya`, 서명 `md5(cgi?query+token)` | A500S 캡처 로그. 해시를 재현해 일치 확인 | A810 실기기 확인 대기 |
 | 상태 API(getgpsstatus, getadasattr 등) | 공식 앱 디컴파일 명령 목록 | 모델에 없는 명령은 자동으로 건너뜀 |
-| 라이브 RTSP 경로 | 모델마다 다름 | 진단이 200 OK 경로를 저장. 서버 `.env`의 `LIVE_PATH`에 같은 값을 넣음 |
+| 라이브 RTSP | 실기기: 554 열림, **어떤 경로든 DESCRIBE 200 OK** | 200 OK만으로는 판정 불가 → 진단이 SDP의 비디오 트랙·코덱으로 판정. 서버 `.env`의 `LIVE_PATH`에 같은 값을 넣음 |
+| Wi-Fi | 실기기: SSID `70mai_A810_xxxx`, 대시캠 192.168.0.1, 기본 비밀번호 12345678 | 자동 연결 |
 
 ## 3. 가져오는 정보와 한계
 

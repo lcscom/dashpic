@@ -11,8 +11,8 @@ android {
         applicationId = "app.withpic.dashpic"
         minSdk = 29          // WifiNetworkSpecifier(카메라 Wi-Fi 로컬 연결) 최소 API
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.3.1"
+        versionCode = 5
+        versionName = "0.4.0"
     }
     buildTypes {
         release {
@@ -33,6 +33,7 @@ dependencies {
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")

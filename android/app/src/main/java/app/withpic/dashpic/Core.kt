@@ -37,6 +37,8 @@ class Prefs(ctx: Context) {
     var maxLocalGb by long("maxLocalGb", 20L)
     /** 하루 LTE 업로드 한도(MB). 넘으면 일반 주행 클립은 폰에만 두고, 충격·주차 클립은 계속 올린다. 0 = 무제한 */
     var dailyCapMb by long("dailyCapMb", 2000L)
+    /** 앱을 열면 중계를 자동으로 시작 */
+    var autoStart by bool("autoStart", true)
 
     /** 라이브 RTSP 경로(카메라 기준). 진단 화면의 탐색 결과로 덮어쓴다. */
     var livePath by str("livePath", "/liveRTSP/av4")
@@ -81,16 +83,19 @@ data class UiState(
     val uploaded: Int = 0,
     val queue: Int = 0,
     val telemetry: Map<String, String> = emptyMap(),
-    val probe: List<String> = emptyList(),
+    val probe: List<DiagItem> = emptyList(),
+    val probing: Boolean = false,
     val wifiStatus: String = "대기",
     val nearby: List<String> = emptyList(),
     val needPassword: Boolean = false,
     /** 대시캠이 -6677(인증 필요)로 답함 → 페어링 필요 */
     val needPair: Boolean = false,
     val pairing: String? = null,
+    /** 화면 하단 안내(스낵바) */
+    val toast: String? = null,
 )
 
-object BuildInfo { const val VERSION = "0.3.1" }
+object BuildInfo { const val VERSION = "0.4.0" }
 
 /** 하루 단위 데이터 사용량(KST 자정 초기화). 메모리에서 세고 30초마다 저장해 재시작에도 이어진다. */
 class DataMeter(ctx: Context) {

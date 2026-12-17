@@ -169,6 +169,7 @@ class ClipSync(
             }
         }
         Bus.log("업로드 완료 ${f.name}")
+        ClipStore.markUploaded(f)
         Bus.set { it.copy(uploaded = it.uploaded + 1) }
         return true
     }
@@ -180,7 +181,7 @@ class ClipSync(
         val cap = prefs.maxLocalGb * 1_000_000_000L
         for (f in all.filter { it.name.startsWith("NO") } + all.filter { !it.name.startsWith("NO") }) {
             if (total <= cap) break
-            total -= f.length(); f.delete()
+            total -= f.length(); f.delete(); ClipStore.markerOf(f).delete()
         }
     }
 

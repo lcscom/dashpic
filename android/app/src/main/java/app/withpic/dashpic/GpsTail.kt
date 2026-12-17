@@ -11,12 +11,15 @@ package app.withpic.dashpic
  * 한 줄마다 그 시점에 녹화 중인 전방 클립 이름이 붙는 펌웨어가 있다(A800SE·A810 계열). 이름이 바뀌는 순간이 = 직전 클립 완료.
  */
 class GpsTail(private val api: CamApi) {
-    private val candidates = listOf(
-        "///mnt/sd/GPSData000001.txt",
-        "///mnt/sd/.GPS/GPSData000001.txt",
-        "/mnt/sd/GPSData000001.txt",
-        "/sd/GPSData000001.txt",
-    )
+    companion object {
+        val CANDIDATES = listOf(
+            "///mnt/sd/GPSData000001.txt", "///mnt/sd/.GPS/GPSData000001.txt", "///mnt/sd/GPS/GPSData000001.txt",
+            "/mnt/sd/GPSData000001.txt", "/mnt/sd/.GPS/GPSData000001.txt", "/sd/GPSData000001.txt",
+            "///mnt/sdcard/GPSData000001.txt", "///tmp/SD0/GPSData000001.txt",
+        )
+    }
+    private val candidates = CANDIDATES
+    private var lastProbe = 0L
     private val clipRe = Regex("\\b(NO|PA|EV)(\\d{8}-\\d{6})-(\\d{6})F\\.MP4")
 
     var path: String? = null; private set
@@ -28,7 +31,8 @@ class GpsTail(private val api: CamApi) {
     data class Result(val last: GpsFix?, val finished: List<String>, val segmentStarted: Boolean)
 
     fun poll(): Result? {
-        val p = path ?: candidates.firstOrNull { api.size(it) != null }?.also {
+        if (path == null && System.currentTimeMillis() - lastProbe < 30_000) return null   // 못 찾았으면 30초마다만 다시 탐색
+        val p = path ?: run { lastProbe = System.currentTimeMillis(); candidates.firstOrNull { api.size(it) != null } }?.also {
             path = it; Bus.log("카메라 GPS 로그 발견: $it")
         } ?: return null
         val size = api.size(p) ?: return null
