@@ -31,7 +31,7 @@ command -v docker >/dev/null || curl -fsSL https://get.docker.com | sh >/dev/nul
 systemctl enable --now docker >/dev/null 2>&1 || true
 docker compose version >/dev/null 2>&1 || die "docker compose 플러그인이 없습니다"
 if ! command -v cloudflared >/dev/null; then
-  mkdir -p --mode=0755 /usr/share/keyrings
+  install -d -m 0755 /usr/share/keyrings
   curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg -o /usr/share/keyrings/cloudflare-main.gpg
   echo 'deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main' > /etc/apt/sources.list.d/cloudflared.list
   apt-get update -qq && apt-get install -y -qq cloudflared >/dev/null

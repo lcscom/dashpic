@@ -197,7 +197,7 @@ def ensure_cloudflared():
     if shutil.which("cloudflared"):
         return
     Status.log("cloudflared 설치")
-    sh("mkdir -p --mode=0755 /usr/share/keyrings && curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg -o /usr/share/keyrings/cloudflare-main.gpg"
+    sh("install -d -m 0755 /usr/share/keyrings && curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg -o /usr/share/keyrings/cloudflare-main.gpg"
        " && echo 'deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main' > /etc/apt/sources.list.d/cloudflared.list"
        " && apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq cloudflared", check=True, timeout=600)
 
