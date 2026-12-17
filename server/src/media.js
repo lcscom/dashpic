@@ -15,6 +15,28 @@ function create({ db, env, cfg, log, broadcast }) {
     VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET
       size = MAX(clips.size, excluded.size), on_phone = MAX(clips.on_phone, excluded.on_phone), on_server = MAX(clips.on_server, excluded.on_server)`);
   const setPoster = db.prepare('UPDATE clips SET poster = 1 WHERE name = ?');
+  const setPhoneQ = db.prepare('UPDATE clips SET on_phone = ? WHERE name = ?');
+  const setPhone = (name, v) => setPhoneQ.run(v ? 1 : 0, name);
+
+  /** 폰이 보낸 전체 보유 목록으로 동기화: 목록에 없는 클립은 '폰에 없음' 처리. 바뀐 개수를 돌려준다. */
+  function syncInventory(list) {
+    const have = new Set();
+    let changed = 0;
+    db.exec('BEGIN');
+    try {
+      for (const [name, size, uploaded] of list) {
+        if (!parseClip(name)) continue;
+        have.add(name);
+        const before = db.prepare('SELECT on_phone FROM clips WHERE name = ?').get(name);
+        register(name, { size: size || 0, onPhone: 1 });
+        if (!before || !before.on_phone) changed++;
+        void uploaded;
+      }
+      for (const r of db.prepare('SELECT name FROM clips WHERE on_phone = 1').all()) if (!have.has(r.name)) { setPhone(r.name, 0); changed++; }
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+    return changed;
+  }
 
   const fileOf = (name) => { const c = parseClip(name); return c && path.join(clipsDir, c.day, name); };
   const posterOf = (name) => path.join(postersDir, name.replace(/\.MP4$/, '.jpg'));
@@ -73,7 +95,7 @@ function create({ db, env, cfg, log, broadcast }) {
     return { clipsBytes: dirSize(clipsDir), freeBytes: free };
   }
 
-  return { register, fileOf, posterOf, makePoster, retention, diskInfo, clipsDir };
+  return { register, setPhone, syncInventory, fileOf, posterOf, makePoster, retention, diskInfo, clipsDir };
 }
 
 module.exports = { create };

@@ -417,7 +417,7 @@ private fun ClipsScreen(st: UiState, prefs: Prefs) {
                         }
                         if (c.uploaded) Icon(Icons.Filled.CheckCircle, "서버에 있음", tint = Ok)
                         else IconButton(enabled = prefs.agentToken.isNotBlank() && RelayService.instance != null, onClick = {
-                            RelayService.instance?.clips?.uploads?.trySend(c.file)
+                            RelayService.instance?.clips?.queueUpload(c.file, force = true)
                             Bus.set { it.copy(toast = "${c.file.name} 업로드 대기열에 추가") }
                         }) { Icon(Icons.Filled.Send, "서버로 올리기", tint = Muted) }
                     }

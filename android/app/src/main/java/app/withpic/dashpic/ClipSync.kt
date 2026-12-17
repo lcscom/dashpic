@@ -30,7 +30,64 @@ class ClipSync(
     private val nameRe = Regex("^(NO|PA|EV)(\\d{8})-(\\d{6})-(\\d{6})([FR])\\.MP4$")
     private val seen = LinkedHashSet<String>()
     val downloads = Channel<Pair<String, String?>>(Channel.UNLIMITED)   // 파일명, 카메라 경로(알면)
-    val uploads = Channel<File>(Channel.UNLIMITED)
+    /** 업로드 대기열: 충격·주차 → 서버 요청 → 일반 순, 같은 등급은 오래된 것부터. 앱 재시작 시 폰 저장분에서 다시 채운다. */
+    private val upQueue = LinkedHashMap<String, Pair<File, Boolean>>()   // 이름 → (파일, 강제=서버 요청)
+    private val upSignal = Channel<Unit>(Channel.CONFLATED)
+    val uploadPending: Int get() = synchronized(upQueue) { upQueue.size }
+
+    fun queueUpload(f: File, force: Boolean = false) {
+        synchronized(upQueue) {
+            val cur = upQueue[f.name]
+            if (cur != null && (cur.second || !force)) return
+            upQueue[f.name] = f to force
+        }
+        upSignal.trySend(Unit)
+    }
+
+    private fun nextUpload(): Pair<File, Boolean>? = synchronized(upQueue) {
+        upQueue.values.minByOrNull { Proto.uploadOrder(it.first.name, it.second) }
+            ?.also { upQueue.remove(it.first.name) }
+    }
+
+    private fun wantsUpload(f: File): Boolean {
+        val kind = f.name.take(2)
+        return when (prefs.uploadPolicy) {
+            "all" -> true
+            "events" -> kind != "NO" || (f.name.endsWith("R.MP4") && prefs.uploadRearOnNormal)
+            else -> false
+        }
+    }
+
+    /** 앱 시작 시: 폰에 받아 두고 아직 못 올린 클립을 다시 대기열에(최근 3일 일반 클립, 이벤트는 전부) */
+    fun resumeBacklog() {
+        val cutoff = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date(System.currentTimeMillis() - 3 * 86_400_000L))
+        var n = 0
+        for (c in ClipStore.list(ctx, 5000)) {
+            if (c.uploaded || !wantsUpload(c.file)) continue
+            if (c.kind == "NO" && c.file.name.substring(2, 10) < cutoff) continue
+            queueUpload(c.file); n++
+        }
+        if (n > 0) Bus.log("못 올린 클립 $n개 다시 업로드 대기")
+    }
+
+    /** 서버(웹)에서 '폰에서 가져오기'를 누른 클립: 정책·한도와 상관없이 올린다. */
+    fun requestUpload(names: List<String>): Int {
+        var n = 0
+        for (name in names) {
+            if (!nameRe.matches(name)) continue
+            val f = File(File(root, name.substring(2, 10)), name)
+            if (f.exists()) { queueUpload(f, force = true); n++ }
+        }
+        if (n > 0) Bus.log("서버 요청으로 업로드 $n개")
+        return n
+    }
+
+    /** 폰에 있는 클립 목록(서버가 '폰에만 있음' 표시와 정리 반영에 사용) */
+    fun inventory(): JSONObject {
+        val arr = org.json.JSONArray()
+        for (c in ClipStore.list(ctx, 3000)) arr.put(org.json.JSONArray().put(c.file.name).put(c.size).put(if (c.uploaded) 1 else 0))
+        return JSONObject().put("t", "inventory").put("clips", arr)
+    }
     private val root get() = File(ctx.getExternalFilesDir("Movies"), "DashPic")
 
     /** 전방 클립 하나가 끝났다는 신호 → 전·후방 두 파일을 큐에 넣는다. */
@@ -117,22 +174,16 @@ class ClipSync(
     }
 
     private fun afterDownload(f: File) {
-        val kind = f.name.take(2)
-        val rear = f.name.endsWith("R.MP4")
-        send(JSONObject().put("t", "clip").put("name", f.name).put("kind", kind).put("size", f.length()).put("status", "phone"))
-        val up = when (prefs.uploadPolicy) {
-            "all" -> true
-            "events" -> kind != "NO" || (rear && prefs.uploadRearOnNormal)
-            else -> false
-        }
-        if (up) uploads.trySend(f)
+        send(JSONObject().put("t", "clip").put("name", f.name).put("kind", f.name.take(2)).put("size", f.length()).put("status", "phone"))
+        if (wantsUpload(f)) queueUpload(f)
     }
 
     /** 업로드 루프: LTE 소켓으로, 끊겨도 서버에 저장된 크기부터 이어 올린다. */
     suspend fun uploadLoop() {
         while (true) {
-            val f = uploads.receive()
-            if (f.name.startsWith("NO") && capReached) {
+            val (f, force) = nextUpload() ?: run { upSignal.receive(); null } ?: continue
+            if (!f.exists()) continue
+            if (!force && f.name.startsWith("NO") && capReached) {
                 Bus.log("오늘 업로드 한도(${prefs.dailyCapMb}MB) 도달 — ${f.name}은 폰에만 보관")
                 continue
             }
@@ -142,7 +193,9 @@ class ClipSync(
                 if (http == null || prefs.agentToken.isEmpty()) { delay(5000); continue }
                 val ok = runCatching { upload(http, f) }.onFailure { Bus.log("업로드 오류 ${f.name}: ${it.message}") }.getOrDefault(false)
                 if (ok) break
-                tries++; delay(minOf(60_000L, 3000L * tries))
+                tries++
+                if (tries >= 8) { Bus.log("업로드 보류 ${f.name} — 나중에 다시"); break }   // 다른 클립이 막히지 않게
+                delay(minOf(60_000L, 3000L * tries))
             }
         }
     }
@@ -174,15 +227,19 @@ class ClipSync(
         return true
     }
 
-    /** 폰 저장 용량 상한: 오래된 날짜 폴더의 일반(NO) 클립부터 지운다. */
+    /** 폰 저장 용량 상한: 올린 일반 → 안 올린 일반 → 올린 이벤트 → 안 올린 이벤트 순으로, 각각 오래된 것부터 지운다. */
     private fun prune() {
-        val all = root.walkTopDown().filter { it.isFile && it.name.endsWith(".MP4") }.sortedBy { it.name.substring(2) }.toMutableList()
+        val all = root.walkTopDown().filter { it.isFile && it.name.endsWith(".MP4") }.toList()
         var total = all.sumOf { it.length() }
         val cap = prefs.maxLocalGb * 1_000_000_000L
-        for (f in all.filter { it.name.startsWith("NO") } + all.filter { !it.name.startsWith("NO") }) {
+        if (total <= cap) return
+        var n = 0
+        for (f in all.sortedBy { Proto.pruneOrder(it.name, ClipStore.markerOf(it).exists()) }) {
             if (total <= cap) break
-            total -= f.length(); f.delete(); ClipStore.markerOf(f).delete()
+            total -= f.length(); f.delete(); ClipStore.markerOf(f).delete(); n++
+            send(JSONObject().put("t", "clip").put("name", f.name).put("kind", f.name.take(2)).put("size", 0).put("status", "phone_deleted"))
         }
+        Bus.log("폰 저장 공간 정리: $n개 삭제(상한 ${prefs.maxLocalGb}GB)")
     }
 
     /** 서명 API가 되면 이벤트 목록을 주기적으로 훑어 GPS 로그에 안 잡힌 클립(주차 중 충격 등)까지 받는다. */

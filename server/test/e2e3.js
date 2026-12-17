@@ -88,6 +88,24 @@ const jsonb = (o) => ({ body: JSON.stringify(o), headers: { 'content-type': 'app
     ws.send(JSON.stringify({ t: 'diag', ts: 2, livePath: '/other', items: [] })); await sleep(150);
     r = await req('GET', '/api/admin/settings'); assert.strictEqual(r.json.settings.livePath, '/livestream/12'); console.log('OK 자동 적용 끄면 유지');
 
+    // 폰 보유 클립 동기화 → '폰에만' 표시, 웹에서 가져오기 요청 → 폰에 upload 명령
+    const A = 'EV20261218-081500-000123F.MP4', B = 'EV20261218-081500-000123R.MP4', C = 'NO20261218-080000-000100F.MP4';
+    ws.send(JSON.stringify({ t: 'inventory', clips: [[A, 1000, 0], [B, 900, 0], [C, 5000, 1]] })); await sleep(200);
+    r = await req('GET', '/api/clips?day=2026-12-18');
+    let g = r.json.find((x) => x.counter === 123 || x.counter === '000123');
+    assert(g && g.front.phone && !g.front.server && g.rear.phone, 'inventory → 폰에만');
+    let asked = null;
+    ws.on('message', (d, bin) => { if (bin) return; const m = JSON.parse(d); if (m.t === 'cmd' && m.op === 'upload') { asked = m.names; ws.send(JSON.stringify({ t: 'cmdres', id: m.id, ok: true, queued: m.names.length })); } });
+    r = await req('POST', '/api/clips/fetch', jsonb({ names: [A, B, '../etc/passwd'] }));
+    assert.strictEqual(r.json.ok, true); assert.deepStrictEqual(asked, [A, B]); assert.strictEqual(r.json.queued, 2);
+    // 폰에서 정리된 클립은 목록에서 '폰에 없음'
+    ws.send(JSON.stringify({ t: 'inventory', clips: [[A, 1000, 0]] })); await sleep(200);
+    r = await req('GET', '/api/clips?day=2026-12-18');
+    g = r.json.find((x) => x.front && x.front.name === A); assert(g.front.phone && !g.rear.phone, 'inventory 정리 반영');
+    ws.send(JSON.stringify({ t: 'clip', name: A, status: 'phone_deleted' })); await sleep(150);
+    r = await req('GET', '/api/clips?day=2026-12-18'); g = r.json.find((x) => x.front && x.front.name === A); assert(!g.front.phone);
+    console.log('OK 폰 보유 클립 동기화·웹에서 가져오기 요청·폰 정리 반영');
+
     // 토큰 재발급 → 폰 연결 끊김
     const closed = new Promise((ok) => ws.on('close', (code) => ok(code)));
     r = await req('POST', '/api/admin/token'); assert.strictEqual(await closed, 4001); console.log('OK 토큰 재발급 시 기존 폰 연결 종료');

@@ -64,6 +64,7 @@ class RelayService : Service() {
         // 서버에 연결될 때마다: 지난번 앱 오류 보고
         tunnel.onConnected = { ws ->
             for ((ts, text) in CrashLog.drain(this)) ws.send(JSONObject().put("t", "crash").put("ts", ts / 1000).put("text", text).toString())
+            runCatching { ws.send(clips.inventory().toString()) }   // 폰에만 있는 클립을 서버 목록에 표시
         }
         // 대시캠 Wi-Fi 연결/해제 = 대시캠 전원 켜짐/꺼짐 → 서버가 주차 위치를 고정한다
         links.onChange = {
@@ -78,8 +79,16 @@ class RelayService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (Bus.state.value.running) return START_STICKY
         val hasLoc = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        val type = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC or (if (hasLoc) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0)
-        startForeground(1, notification(), type)
+        // connectedDevice: 대시캠(외부 기기)과 계속 통신 — dataSync는 Android 15에서 하루 6시간 제한이 있어 쓰지 않는다.
+        // 재부팅 직후처럼 백그라운드에서 시작되면 위치 유형이 거부될 수 있다 → 그때는 위치 없이 시작(대시캠 GPS는 그대로 받음)
+        var locOk = hasLoc
+        try {
+            startForeground(1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or (if (hasLoc) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0))
+        } catch (e: Exception) {
+            locOk = false
+            startForeground(1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            Bus.log("폰 GPS 없이 시작(백그라운드 시작) — 앱을 한 번 열면 폰 GPS도 켜집니다")
+        }
         wake = (getSystemService(POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "dashpic:relay").apply { acquire() }
         Bus.set { it.copy(running = true, paired = prefs.camToken.isNotEmpty()) }
@@ -96,7 +105,8 @@ class RelayService : Service() {
         scope.launch { autoPairLoop() }
         scope.launch { updateLoop() }
         scope.launch { logLoop() }
-        if (hasLoc && prefs.phoneGps) startPhoneGps()
+        if (locOk && prefs.phoneGps) startPhoneGps()
+        scope.launch { runCatching { clips.resumeBacklog() } }
         return START_STICKY
     }
 
@@ -254,7 +264,7 @@ class RelayService : Service() {
                 .put("charging", bm.isCharging)
                 .put("upBytesToday", meter.uploadToday).put("tunnelBytesToday", meter.tunnelToday)
                 .put("capMb", prefs.dailyCapMb).put("capReached", clips.capReached)
-                .put("downloaded", s.downloaded).put("uploaded", s.uploaded).put("queue", s.queue)
+                .put("downloaded", s.downloaded).put("uploaded", s.uploaded).put("queue", s.queue).put("upQueue", clips.uploadPending)
                 .put("buffered", tunnel.buffered).put("camLinked", s.camLinked).put("app", BuildInfo.VERSION))
             delay(30_000)
         }
@@ -290,6 +300,12 @@ class RelayService : Service() {
                 return JSONObject().put("ok", true).put("items", r.size)
             }
             "logs" -> return JSONObject().put("ok", true).put("lines", org.json.JSONArray(Bus.logs.value.take(300)))
+            "upload" -> {
+                val a = o.optJSONArray("names") ?: org.json.JSONArray()
+                val n = clips.requestUpload((0 until a.length()).map { a.getString(it) })
+                return JSONObject().put("ok", n > 0).put("queued", n).apply { if (n == 0) put("error", "폰에 해당 클립이 없습니다(공간 정리로 삭제됐을 수 있음)") }
+            }
+            "inventory" -> { tunnel.send(clips.inventory()); return JSONObject().put("ok", true) }
         }
         val cgi = o.optString("cgi")
         if (cgi !in CamApi.REMOTE_ALLOW) return JSONObject().put("ok", false).put("error", "허용되지 않은 명령: $cgi")

@@ -59,4 +59,19 @@ class ProtoTest {
         // 서버(Node) 쪽 형식과 동일: [type:1][id:4 big-endian]
         assertArrayEquals(byteArrayOf(3, 0, 0, 1, 0), Proto.frame(3, 256))
     }
+
+    @Test fun uploadOrderEventsFirstThenRequestedThenOldest() {
+        val ev = "EV20261218-090000-000200F.MP4"
+        val noOld = "NO20261218-080000-000100F.MP4"
+        val noNew = "NO20261218-085900-000190F.MP4"
+        val sorted = listOf(noNew to false, noOld to false, ev to false, noNew to true).sortedBy { Proto.uploadOrder(it.first, it.second) }
+        assertEquals(listOf(ev to false, noNew to true, noOld to false, noNew to false), sorted)
+    }
+
+    @Test fun pruneKeepsUnuploadedEventsLast() {
+        val items = listOf("EV20261210-090000-000001F.MP4" to false, "NO20261217-080000-000002F.MP4" to false,
+            "EV20261201-090000-000003F.MP4" to true, "NO20261218-080000-000004F.MP4" to true)
+        val order = items.sortedBy { Proto.pruneOrder(it.first, it.second) }.map { it.first.substring(18, 24) }
+        assertEquals(listOf("000004", "000002", "000003", "000001"), order)
+    }
 }

@@ -58,4 +58,12 @@ object Proto {
         val id = bb.getInt()
         return Frame(type, id, ByteArray(bb.remaining()).also { bb.get(it) })
     }
+
+    /** 업로드 순서: 충격·주차(0) → 서버 요청(1) → 일반(2), 같은 등급은 녹화 시각 오래된 것부터 */
+    fun uploadOrder(name: String, force: Boolean): String =
+        (if (!name.startsWith("NO")) "0" else if (force) "1" else "2") + name.drop(2)
+
+    /** 폰 공간 정리 순서: 올린 일반(0) → 안 올린 일반(1) → 올린 이벤트(2) → 안 올린 이벤트(3), 같은 등급은 오래된 것부터 */
+    fun pruneOrder(name: String, uploaded: Boolean): String =
+        ((if (name.startsWith("NO")) 0 else 2) + (if (uploaded) 0 else 1)).toString() + name.drop(2)
 }

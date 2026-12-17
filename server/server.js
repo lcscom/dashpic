@@ -72,13 +72,13 @@ function sendConfig() {
 
 // ---------- 원격 명령 ----------
 const pending = new Map();
-function sendCmd(cgi, params, op = null, timeoutMs = 20000) {
+function sendCmd(cgi, params, op = null, timeoutMs = 20000, extra = {}) {
   return new Promise((resolve) => {
     if (!state.agent) return resolve({ ok: false, error: '폰 오프라인' });
     const id = crypto.randomUUID();
     const t = setTimeout(() => { pending.delete(id); resolve({ ok: false, error: '시간 초과' }); }, timeoutMs);
     pending.set(id, (r) => { clearTimeout(t); resolve(r); });
-    state.agent.send(JSON.stringify({ t: 'cmd', id, cgi: cgi || '', params: params || {}, ...(op ? { op } : {}) }));
+    state.agent.send(JSON.stringify({ t: 'cmd', id, cgi: cgi || '', params: params || {}, ...(op ? { op } : {}), ...extra }));
   });
 }
 
@@ -123,7 +123,13 @@ function onAgent(o, replay = false) {
       if (o.capReached) alerts.raise({ type: 'data', level: 'info', title: '오늘 LTE 업로드 한도 도달', detail: '이벤트 클립만 계속 올립니다', dedupe: 43200 });
       break;
     }
+    case 'inventory': {   // 폰 보유 클립 전체 목록(연결 시마다) → '폰에만 있음' 표시와 폰 공간 정리 반영
+      const n = media.syncInventory((o.clips || []).slice(0, 5000));
+      if (n) broadcast({ t: 'clips' });
+      return;
+    }
     case 'clip': {
+      if (o.status === 'phone_deleted') { media.setPhone(o.name, 0); break; }
       const c = media.register(o.name, { size: o.size || 0, onPhone: o.status === 'phone' ? 1 : 0 });
       if (!c || replay) break;
       if (o.status === 'phone' && c.kind !== 'NO' && c.cam === 'F') {
@@ -267,7 +273,7 @@ const server = http.createServer(async (req, res) => {
         media.register(name, { size, onServer: 1 });
         media.makePoster(name);
         log('업로드 완료', name);
-        broadcast({ t: 'clip', name, status: 'server', size });
+        broadcast({ t: 'clip', name, status: 'server', size, uploaded: true });
       }
       return json(res, 200, { size });
     }
@@ -450,6 +456,12 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { results: await alerts.test() });
     }
 
+    if (p === '/api/clips/fetch' && req.method === 'POST') {   // 폰에만 있는 클립을 서버로 올리라고 요청
+      const o = JSON.parse((await body(req, 65536)).toString() || '{}');
+      const names = (Array.isArray(o.names) ? o.names : []).filter((n) => parseClip(n)).slice(0, 50);
+      if (!names.length) return json(res, 400, { ok: false, error: '클립 이름 없음' });
+      return json(res, 200, await sendCmd('', {}, 'upload', 15000, { names }));
+    }
     if (p === '/api/cmd' && req.method === 'POST') {
       const o = JSON.parse((await body(req, 8192)).toString() || '{}');
       if (!/^[A-Za-z]+\.cgi$/.test(o.cgi || '')) return json(res, 400, { error: 'cgi 형식 오류' });

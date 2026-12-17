@@ -70,6 +70,13 @@ VM 점검·비상용 명령(`dashpic`): `status`, `logs [hub|mediamtx|agent|clou
   - 설정: 서버 연결, 자동 시작, 대시캠 Wi-Fi 직접 지정. 업로드·저장·GPS 설정은 서버(관리 UI)가 내려보내며, 앱에서는 읽기 전용으로 표시합니다.
 - **자동 업데이트**: 앱이 서버의 `/api/app/latest`를 확인해 새 버전이면 홈 배너와 알림으로 안내하고, 누르면 받아서 설치 화면을 엽니다. 덮어 설치하려면 빌드가 고정 서명 키로 서명되어야 하므로, GitHub 비밀값 `DASHPIC_KEYSTORE_B64`·`DASHPIC_KEYSTORE_PASS`가 필요합니다.
   - 진단: 진단 실행, 페어링, 대시캠 상태값, 로그
+- **계속 켜져 있기**: 폰을 재부팅하거나 앱이 업데이트되면 열지 않아도 중계가 다시 켜집니다(`BootReceiver`, 자동 시작 설정 시). 포그라운드 서비스 유형은 `connectedDevice|location`입니다. `dataSync`는 Android 15에서 하루 6시간 제한이 있어 쓰지 않습니다. 재부팅 직후처럼 백그라운드에서 시작되어 위치 유형이 거부되면, 폰 GPS 없이 시작합니다(대시캠 GPS는 그대로 받음).
+- **클립 대기열**:
+  - 올리기는 충격·주차 → 웹에서 요청한 클립 → 일반 순이고, 같은 등급은 오래된 것부터 올립니다.
+  - 앱이 다시 켜지면 폰에 있는데 아직 못 올린 클립(이벤트 전부, 일반은 최근 3일)을 다시 대기열에 넣습니다.
+  - 한 클립이 8번 연속 실패하면 다음 클립으로 넘어가 대기열이 막히지 않게 합니다.
+  - 폰 저장 공간 정리는 올린 일반 → 안 올린 일반 → 올린 이벤트 → 안 올린 이벤트 순입니다.
+- **폰에만 있는 클립 가져오기**: 폰은 서버에 연결될 때마다 보유 클립 목록을 보냅니다. 웹 클립 목록에는 "폰에만"으로 표시되고, 플레이어의 "폰에서 가져오기"를 누르면 폰이 LTE로 바로 올립니다. 업로드 정책과 하루 한도는 무시하고, 올라오면 플레이어가 자동으로 다시 열립니다.
 - **대시캠 Wi-Fi 자동 연결**(`Links.kt`):
   1. 폰이 이미 시스템 Wi-Fi로 대시캠에 붙어 있으면(SSID가 `70mai`로 시작하거나, 게이트웨이가 알려진 대시캠 IP) 그 연결을 그대로 씁니다.
   2. 붙어 있지 않으면 주변 스캔에서 `70mai`로 시작하는 SSID 중 신호가 가장 센 것을 골라 연결합니다. 비밀번호는 저장된 값을 먼저, 그다음 공식 기본값 `12345678`을 시도합니다. 둘 다 맞지 않을 때만 화면에 비밀번호 입력 칸이 나타나고, 한 번 입력하면 기억합니다.
@@ -107,7 +114,8 @@ A810은 Novatek NT98529 기반이고, 공개 자료만으로는 아래 항목이
 | `GET /app` `/app/dashpic.apk` `/api/app/latest` | 없음 | 앱 설치·자동 업데이트 |
 | `WS /agent` · `/api/upload[/status]` | 폰 토큰 | 폰 연결·클립 이어 올리기 |
 | `GET /api/stream` `/api/state` `/api/car` `/api/stats` `/api/days` `/api/trips` `/api/track` `/api/clips` `/api/clipgps/<이름>` `/api/alerts` | 세션 | 실시간·기록 |
-| `GET/POST/DELETE /api/geofences` · `POST /api/cmd` | 세션 | 지오펜스·원격 명령 |
+| `GET/POST/DELETE /api/geofences` · `POST /api/cmd` · `POST /api/clips/fetch` | 세션 | 지오펜스·원격 명령·폰에만 있는 클립 가져오기 |
+| `GET /api/admin/phone` · `POST /api/admin/phone/diag` · `DELETE /api/admin/phone/crashes` | 세션 | 폰 로그·원격 진단·앱 오류 보고 |
 | `GET/PUT /api/admin/settings` · `POST /api/admin/token` `/api/admin/password` `/api/admin/control` `/api/admin/test-alert` · `GET /api/admin/system` · `GET /api/setup-qr[?kind=app]` | 세션 | 관리 |
 | `GET /hls/{cam,cam2}/index.m3u8` | 세션 | 라이브 |
 

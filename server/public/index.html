@@ -311,6 +311,7 @@ a { color:var(--acc); }
       <span class="row" style="margin:0">
         <a class="b" id="pDlF" download style="text-decoration:none; color:var(--txt)">전방 받기</a>
         <a class="b" id="pDlR" download style="text-decoration:none; color:var(--txt)">후방 받기</a>
+        <button class="b p" id="pFetch" style="display:none">폰에서 가져오기</button>
         <button class="b" id="pClose">닫기 ✕</button>
       </span>
     </h2>
@@ -422,7 +423,8 @@ function renderPhone() {
     ['배터리', `${p.battery ?? '-'}%${p.charging ? ' · 충전 중' : ''}`],
     ['오늘 업로드', mb(p.upBytesToday || 0) + (p.capMb ? ` / 한도 ${p.capMb} MB` : '')],
     ['오늘 라이브 중계', mb(p.tunnelBytesToday || 0)],
-    ['받음 / 올림 / 대기', `${p.downloaded ?? 0} / ${p.uploaded ?? 0} / ${p.queue ?? 0}`],
+    ['받음 / 올림', `${p.downloaded ?? 0} / ${p.uploaded ?? 0}`],
+    ['받기 대기 / 올리기 대기', `${p.queue ?? 0} / ${p.upQueue ?? 0}`],
     ['오프라인 버퍼', `${p.buffered ?? 0}건`],
     ['앱 버전', esc(p.app || '-')],
   ].map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('');
@@ -471,7 +473,18 @@ function connect() {
         toast(o); if (tab !== 'alerts') { unread++; badge(); } else loadAlerts();
         if (o.lat != null) st.car = { ...(st.car || {}), lat:o.lat, lon:o.lon };
         break;
-      case 'clip': case 'poster': if (tab === 'clips') debounceClips(); break;
+      case 'clip': case 'poster': case 'clips':
+        if (tab === 'clips') debounceClips();
+        // 가져오기를 요청한 클립이 서버에 다 올라오면 플레이어를 다시 연다
+        if (o.t === 'clip' && o.uploaded && pendingFetch?.has(o.name)) {
+          pendingFetch.delete(o.name);
+          if (!pendingFetch.size && $('player').classList.contains('on') && openedClip) {
+            pendingFetch = null;
+            const name = (openedClip.front || openedClip.rear).name;
+            api('/api/clips?day=' + openedClip.day).then((list) => { const c = list.find((x) => (x.front || x.rear)?.name === name); if (c) openClip(c); });
+          }
+        }
+        break;
       case 'trip': if (tab === 'trips') loadTrips(); break;
       case 'phonelogs': pdData.logs.push(...o.lines); if (pdData.logs.length > 1000) pdData.logs.splice(0, pdData.logs.length - 1000); if (tab === 'settings') renderPhoneDiag(); break;
       case 'phonediag': pdData.diag = o.diag; if (tab === 'settings') { renderPhoneDiag(); toast({ level:'info', title:'폰 진단 결과 도착', detail:`문제 ${o.diag.items.filter((x) => x.ok === false).length}건` }); } break;
@@ -572,7 +585,7 @@ async function loadClips() {
   clipCache = await api('/api/clips?' + q);
   $('clips').innerHTML = clipCache.map((c, i) => {
     const f = c.front, r = c.rear, poster = f?.poster ? `/posters/${encodeURIComponent(f.name.replace('.MP4', '.jpg'))}` : r?.poster ? `/posters/${encodeURIComponent(r.name.replace('.MP4', '.jpg'))}` : '';
-    const where = (f?.server || r?.server) ? '서버' : '폰에만';
+    const where = (f?.server || r?.server) ? '서버' : (f?.phone || r?.phone) ? '폰에만' : '삭제됨';
     return `<div class="clip" data-i="${i}">
       <div class="thumb" style="${poster ? `background-image:url('${poster}')` : ''}">${poster ? '' : '▶'}<span class="t tag ${c.kind}">${KIND[c.kind]}</span></div>
       <div class="meta"><span>${c.day.slice(5)} ${KST(c.ts)}</span><span class="mut">${f ? '전' : ''}${r ? '후' : ''} · ${where}${c.gps ? ' · 📍' : ''}</span></div></div>`;
@@ -581,6 +594,7 @@ async function loadClips() {
 }
 
 // 플레이어: 전·후방 동시 재생 + 영상 시각에 맞춰 지도 마커 이동
+let pendingFetch = null, openedClip = null;
 let clipMap, clipLayer, clipMk, clipPts = [], clipStart = 0, clipOffset = 0;
 async function openClip(c) {
   if (typeof c === 'string') { const name = c; c = { kind:name.slice(0, 2), ts:0, front:{ name, server:true }, rear:{ name:name.replace('F.MP4', 'R.MP4'), server:true } }; }
@@ -595,7 +609,20 @@ async function openClip(c) {
   vR.onerror = () => { vR.style.display = 'none'; $('pDlR').style.display = 'none'; };
   $('pDlF').style.display = f?.server ? '' : 'none'; $('pDlF').href = vF.src;
   $('pDlR').style.display = r?.server ? '' : 'none'; $('pDlR').href = vR.src;
-  $('pMsg').textContent = (!f?.server && !r?.server) ? '이 클립은 폰에만 있습니다(업로드 정책 밖). 앱 설정에서 업로드 범위를 넓힐 수 있습니다.' : 'H.265로 녹화된 클립은 브라우저에 따라 재생되지 않을 수 있습니다. 그 경우 받아서 재생하세요.';
+  const missing = [f, r].filter((x) => x && !x.server && x.phone).map((x) => x.name);
+  $('pFetch').style.display = missing.length ? '' : 'none';
+  $('pFetch').disabled = false; $('pFetch').textContent = missing.length === 2 ? '폰에서 전·후방 가져오기' : '폰에서 가져오기';
+  $('pFetch').onclick = async () => {
+    $('pFetch').disabled = true; $('pFetch').textContent = '요청 중…';
+    const res = await api('/api/clips/fetch', { method:'POST', body:JSON.stringify({ names:missing }) });
+    $('pFetch').textContent = res.ok ? `업로드 대기 ${res.queued}개 — 올라오면 자동 표시` : '실패';
+    if (!res.ok) { $('pFetch').disabled = false; toast({ level:'warn', title:'가져오기 실패', detail:res.error }); }
+    else pendingFetch = new Set(missing);
+  };
+  pendingFetch = null; openedClip = c;
+  $('pMsg').textContent = (!f?.server && !r?.server)
+    ? (missing.length ? '이 클립은 폰에만 있습니다. "폰에서 가져오기"를 누르면 폰이 LTE로 올립니다.' : '이 클립은 서버에도 폰에도 없습니다(폰 저장 공간 정리로 삭제됨).')
+    : 'H.265로 녹화된 클립은 브라우저에 따라 재생되지 않을 수 있습니다. 그 경우 받아서 재생하세요.';
   const g = await api('/api/clipgps/' + encodeURIComponent((f || r).name));
   clipPts = g.points.map((p) => [p[0], p[1], p[2], p[3]]); clipStart = g.start;
   clipOffset = clipPts.length ? g.start - clipPts[0][0] : 0;
