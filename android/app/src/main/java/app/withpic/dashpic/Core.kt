@@ -1,0 +1,117 @@
+package app.withpic.dashpic
+
+import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** 앱 설정. 화면에서 바꾸고 서비스가 읽는다. */
+class Prefs(ctx: Context) {
+    private val sp: SharedPreferences = ctx.getSharedPreferences("dashpic", Context.MODE_PRIVATE)
+
+    var ssid by str("ssid", "70mai_")
+    var wifiPass by str("wifiPass", "")
+    var camHost by str("camHost", "192.168.0.1")
+    var serverUrl by str("serverUrl", "https://dashpic.withpic.app")
+    var agentToken by str("agentToken", "")
+
+    /** BindByBanya 페어링 결과. 비어 있으면 서명 API는 건너뛰고 무인증 HTTP 경로만 쓴다. */
+    var camToken by str("camToken", "")
+    var camUserId by str("camUserId", "")
+
+    /** 업로드 정책: events = 이벤트·주차 클립만, all = 전체, none = 폰 저장만 */
+    var uploadPolicy by str("uploadPolicy", "events")
+    var uploadRearOnNormal by bool("uploadRearOnNormal", false)
+    var downloadNormal by bool("downloadNormal", true)
+
+    var gpsPollMs by long("gpsPollMs", 1000L)
+    var telemetrySec by long("telemetrySec", 10L)
+    var phoneGps by bool("phoneGps", true)
+    var maxLocalGb by long("maxLocalGb", 20L)
+    /** 하루 LTE 업로드 한도(MB). 넘으면 일반 주행 클립은 폰에만 두고, 충격·주차 클립은 계속 올린다. 0 = 무제한 */
+    var dailyCapMb by long("dailyCapMb", 2000L)
+
+    /** 라이브 RTSP 경로(카메라 기준). 진단 화면의 탐색 결과로 덮어쓴다. */
+    var livePath by str("livePath", "/liveRTSP/av4")
+    /** 후방 폴더 이름(Rear / Back). 자동 탐지 후 저장. */
+    var rearFolder by str("rearFolder", "")
+
+    private fun str(k: String, d: String) = object : kotlin.properties.ReadWriteProperty<Any?, String> {
+        override fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>) = sp.getString(k, d) ?: d
+        override fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, value: String) { sp.edit().putString(k, value).apply() }
+    }
+    private fun bool(k: String, d: Boolean) = object : kotlin.properties.ReadWriteProperty<Any?, Boolean> {
+        override fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>) = sp.getBoolean(k, d)
+        override fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, value: Boolean) { sp.edit().putBoolean(k, value).apply() }
+    }
+    private fun long(k: String, d: Long) = object : kotlin.properties.ReadWriteProperty<Any?, Long> {
+        override fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>) = sp.getLong(k, d)
+        override fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, value: Long) { sp.edit().putLong(k, value).apply() }
+    }
+}
+
+data class GpsFix(
+    val src: String,          // "cam" | "phone"
+    val ts: Long,             // epoch sec
+    val fix: Boolean,
+    val lat: Double,
+    val lon: Double,
+    val speedKmh: Double?,
+    val clip: String? = null, // 카메라 GPS 로그가 가리키는 현재 녹화 클립
+    val raw: String? = null,
+)
+
+data class UiState(
+    val running: Boolean = false,
+    val camLinked: Boolean = false,
+    val cellLinked: Boolean = false,
+    val tunnel: String = "끊김",
+    val paired: Boolean = false,
+    val camGps: GpsFix? = null,
+    val phoneGps: GpsFix? = null,
+    val recordingClip: String? = null,
+    val downloaded: Int = 0,
+    val uploaded: Int = 0,
+    val queue: Int = 0,
+    val telemetry: Map<String, String> = emptyMap(),
+    val probe: List<String> = emptyList(),
+)
+
+object BuildInfo { const val VERSION = "0.2.0" }
+
+/** 하루 단위 데이터 사용량(KST 자정 초기화). 메모리에서 세고 30초마다 저장해 재시작에도 이어진다. */
+class DataMeter(ctx: Context) {
+    private val sp = ctx.getSharedPreferences("dashpic_meter", Context.MODE_PRIVATE)
+    private val dayFmt = SimpleDateFormat("yyyy-MM-dd", Locale.KOREA).apply { timeZone = java.util.TimeZone.getTimeZone("Asia/Seoul") }
+    private var day = sp.getString("day", "") ?: ""
+    private val up = java.util.concurrent.atomic.AtomicLong(sp.getLong("up", 0))
+    private val tun = java.util.concurrent.atomic.AtomicLong(sp.getLong("tun", 0))
+
+    private fun roll() {
+        val today = dayFmt.format(Date())
+        if (today != day) synchronized(this) { if (today != day) { day = today; up.set(0); tun.set(0) } }
+    }
+    fun addUpload(n: Long) { roll(); up.addAndGet(n) }
+    fun addTunnel(n: Long) { roll(); tun.addAndGet(n) }
+    val uploadToday: Long get() { roll(); return up.get() }
+    val tunnelToday: Long get() { roll(); return tun.get() }
+    fun persist() { roll(); sp.edit().putString("day", day).putLong("up", up.get()).putLong("tun", tun.get()).apply() }
+}
+
+/** 서비스 ↔ 화면 공유 상태 */
+object Bus {
+    val state = MutableStateFlow(UiState())
+    val logs = MutableStateFlow<List<String>>(emptyList())
+    private val fmt = SimpleDateFormat("HH:mm:ss", Locale.KOREA)
+
+    fun log(msg: String) {
+        val line = "${fmt.format(Date())} $msg"
+        android.util.Log.i("DashPic", msg)
+        logs.update { (listOf(line) + it).take(300) }
+    }
+
+    fun set(f: (UiState) -> UiState) = state.update(f)
+}

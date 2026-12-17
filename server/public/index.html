@@ -1,0 +1,601 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0e1116">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg">
+<title>대시픽</title>
+<link rel="stylesheet" href="/vendor/leaflet.css">
+<script src="/vendor/leaflet.js"></script>
+<script src="/vendor/hls.min.js"></script>
+<style>
+:root { --bg:#0e1116; --card:#171b22; --card2:#1d222b; --line:#262d37; --mut:#8a94a3; --txt:#e8edf3; --ok:#5bd69a; --warn:#ffc35a; --bad:#ff6b6b; --acc:#4f8cff; }
+* { box-sizing:border-box; }
+html, body { margin:0; background:var(--bg); color:var(--txt); font:14px/1.45 -apple-system, "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; }
+header { position:sticky; top:0; z-index:1000; background:rgba(14,17,22,.94); backdrop-filter:blur(8px); border-bottom:1px solid var(--line); }
+.bar { display:flex; align-items:center; gap:8px; padding:10px 16px; flex-wrap:wrap; }
+.bar h1 { font-size:17px; margin:0 6px 0 0; display:flex; gap:8px; align-items:center; }
+.pill { font-size:12px; padding:3px 10px; border-radius:99px; background:var(--line); color:var(--mut); white-space:nowrap; }
+.pill.ok { background:var(--ok); color:#0e1116; } .pill.warn { background:var(--warn); color:#0e1116; } .pill.bad { background:var(--bad); color:#fff; }
+nav { display:flex; gap:4px; padding:0 12px; overflow-x:auto; }
+nav button { background:none; border:0; color:var(--mut); padding:9px 12px; border-bottom:2px solid transparent; font:inherit; cursor:pointer; white-space:nowrap; }
+nav button.on { color:var(--txt); border-color:var(--acc); }
+nav .badge { background:var(--bad); color:#fff; border-radius:99px; font-size:11px; padding:0 6px; margin-left:4px; }
+main { padding:14px 16px 40px; max-width:1500px; margin:0 auto; }
+.tab { display:none; } .tab.on { display:block; }
+.grid { display:grid; grid-template-columns:1.5fr 1fr; gap:14px; }
+@media (max-width:980px) { .grid { grid-template-columns:1fr; } #tab-live .grid > div:last-child { order:-1; } }
+.card { background:var(--card); border-radius:14px; padding:14px; margin-bottom:14px; }
+.card h2 { font-size:13px; color:#9db4d8; margin:0 0 10px; font-weight:600; display:flex; justify-content:space-between; align-items:center; gap:8px; }
+.map { height:440px; border-radius:10px; background:#11151b; }
+.speed { font-size:58px; font-weight:750; letter-spacing:-1.5px; line-height:1; }
+.speed small { font-size:16px; color:var(--mut); margin-left:6px; font-weight:500; }
+.kv { display:grid; grid-template-columns:auto 1fr; gap:5px 14px; font-size:13px; margin-top:10px; }
+.kv > span:nth-child(odd) { color:var(--mut); } .kv > span:nth-child(even) { text-align:right; word-break:break-all; }
+video { width:100%; background:#000; border-radius:10px; aspect-ratio:16/9; display:block; }
+button.b, select, input { background:var(--card2); color:var(--txt); border:1px solid #333b47; border-radius:9px; padding:8px 12px; font:inherit; }
+button.b { cursor:pointer; } button.b:hover { border-color:var(--acc); } button.b.p { background:var(--acc); border-color:var(--acc); color:#fff; }
+.row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:8px; }
+.mut { color:var(--mut); font-size:12px; }
+pre { margin:0; font:11.5px/1.4 ui-monospace, Menlo, monospace; color:#b8c2cc; white-space:pre-wrap; word-break:break-all; max-height:360px; overflow:auto; }
+details summary { cursor:pointer; color:#9db4d8; font-size:13px; }
+.list > div { display:flex; justify-content:space-between; gap:10px; align-items:center; padding:10px 6px; border-bottom:1px solid var(--line); cursor:pointer; }
+.list > div:hover { background:var(--card2); } .list > div.sel { background:#1f2a3d; }
+.tag { font-size:11px; padding:1px 7px; border-radius:6px; margin-right:6px; white-space:nowrap; }
+.EV, .critical { background:#5a1f24; color:#ffb3b3; } .PA, .warn { background:#4a3b12; color:#ffd88a; } .NO, .info { background:#1f2d45; color:#a9c6ff; }
+.clips { display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:12px; }
+.clip { background:var(--card2); border-radius:12px; overflow:hidden; cursor:pointer; border:1px solid transparent; }
+.clip:hover { border-color:var(--acc); }
+.clip .thumb { aspect-ratio:16/9; background:#0b0d11 center/cover no-repeat; display:grid; place-items:center; color:#3b4452; font-size:28px; position:relative; }
+.clip .thumb .t { position:absolute; left:8px; top:8px; }
+.clip .meta { padding:8px 10px; font-size:12.5px; display:flex; justify-content:space-between; }
+.chips { display:flex; gap:6px; flex-wrap:wrap; }
+.chips button { background:var(--card2); border:1px solid #333b47; color:var(--mut); border-radius:99px; padding:5px 12px; cursor:pointer; font:inherit; font-size:13px; }
+.chips button.on { background:var(--acc); color:#fff; border-color:var(--acc); }
+.modal { position:fixed; inset:0; background:rgba(0,0,0,.78); z-index:3000; display:none; overflow:auto; padding:18px; }
+.modal.on { display:block; }
+.modal .box { max-width:1280px; margin:0 auto; background:var(--card); border-radius:16px; padding:14px; }
+.pgrid { display:grid; grid-template-columns:2fr 1fr; gap:12px; }
+@media (max-width:900px) { .pgrid { grid-template-columns:1fr; } }
+.legend { display:flex; gap:10px; font-size:12px; color:var(--mut); }
+.legend i { display:inline-block; width:14px; height:4px; border-radius:2px; margin-right:4px; vertical-align:middle; }
+.stat { display:grid; grid-template-columns:repeat(4, 1fr); gap:10px; }
+@media (max-width:700px) { .stat { grid-template-columns:repeat(2, 1fr); } }
+.stat > div { background:var(--card2); border-radius:12px; padding:12px; }
+.stat b { font-size:22px; display:block; } .stat span { color:var(--mut); font-size:12px; }
+#toasts { position:fixed; right:14px; bottom:14px; z-index:4000; display:grid; gap:8px; max-width:min(380px, 92vw); }
+#toasts > div { background:#232a35; border-left:4px solid var(--acc); padding:11px 14px; border-radius:10px; box-shadow:0 6px 24px rgba(0,0,0,.4); cursor:pointer; }
+#toasts > div.critical { border-color:var(--bad); } #toasts > div.warn { border-color:var(--warn); }
+a { color:var(--acc); }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <h1><img src="/icon.svg" width="24" height="24" alt="">대시픽</h1>
+    <span id="pPhone" class="pill">폰</span>
+    <span id="pCam" class="pill">대시캠</span>
+    <span id="pGps" class="pill">GPS</span>
+    <span id="pBatt" class="pill" style="display:none"></span>
+    <span id="pSeen" class="mut" style="margin-left:auto"></span>
+    <a href="/logout" class="mut">로그아웃</a>
+  </div>
+  <nav id="nav">
+    <button data-tab="live" class="on">실시간</button>
+    <button data-tab="trips">주행 기록</button>
+    <button data-tab="clips">클립</button>
+    <button data-tab="alerts">알림<span id="alertBadge" class="badge" style="display:none"></span></button>
+    <button data-tab="settings">설정</button>
+  </nav>
+</header>
+
+<main>
+  <!-- 실시간 -->
+  <section class="tab on" id="tab-live">
+    <div class="grid">
+      <div>
+        <div class="card"><h2>실시간 위치 <label class="mut"><input type="checkbox" id="follow" checked> 따라가기</label></h2><div id="liveMap" class="map"></div></div>
+        <div class="card">
+          <h2>라이브 영상 <span class="mut">보는 동안만 LTE로 전송</span></h2>
+          <div class="row">
+            <select id="liveSrc"><option value="cam">기본 스트림</option><option value="cam2">대체 경로(후방 등)</option></select>
+            <button class="b p" id="liveBtn">재생</button><button class="b" id="liveStop">정지</button>
+            <span class="mut" id="liveMsg"></span>
+          </div>
+          <video id="live" muted playsinline controls></video>
+        </div>
+      </div>
+      <div>
+        <div class="card">
+          <h2>주행 <span id="driveState" class="pill">-</span></h2>
+          <div class="speed" id="speed">-<small>km/h</small></div>
+          <div class="kv" id="drive"></div>
+        </div>
+        <div class="card">
+          <h2>내 차 <span class="mut" id="carAge"></span></h2>
+          <div class="kv" id="car"></div>
+          <div class="row" style="margin-top:10px">
+            <a class="b" id="carKakao" target="_blank" rel="noopener" style="text-decoration:none; padding:8px 12px; border-radius:9px; border:1px solid #333b47; background:var(--card2); color:var(--txt)">카카오맵 길찾기</a>
+            <a class="b" id="carGoogle" target="_blank" rel="noopener" style="text-decoration:none; padding:8px 12px; border-radius:9px; border:1px solid #333b47; background:var(--card2); color:var(--txt)">구글 지도</a>
+          </div>
+        </div>
+        <div class="card">
+          <h2>원격 명령 <span class="mut">폰이 대시캠에 대신 요청</span></h2>
+          <div class="row">
+            <button class="b" data-cgi="photo.cgi">사진 촬영</button>
+            <button class="b" data-cgi="getdvrstate.cgi">녹화 상태</button>
+            <button class="b" data-cgi="getgpsstatus.cgi">GPS</button>
+            <button class="b" data-cgi="getsatelitestatus.cgi">위성</button>
+            <button class="b" data-cgi="getadasattr.cgi">ADAS</button>
+            <button class="b" data-cgi="getsdstate.cgi">SD</button>
+          </div>
+          <details><summary>직접 입력</summary>
+            <div class="row" style="margin-top:8px">
+              <input id="cgi" placeholder="getfilelist.cgi" style="flex:1; min-width:140px">
+              <input id="params" placeholder='{"start":"1","end":"5","type":"1"}' style="flex:1.5; min-width:160px">
+              <button class="b" id="send">실행</button>
+            </div>
+          </details>
+          <pre id="cmdOut" style="margin-top:8px"></pre>
+        </div>
+        <div class="card">
+          <h2>폰 상태</h2>
+          <div class="kv" id="phone"></div>
+          <details style="margin-top:10px"><summary>대시캠 원본 상태값</summary><pre id="tele" style="margin-top:8px">-</pre></details>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 주행 기록 -->
+  <section class="tab" id="tab-trips">
+    <div class="card"><div class="stat" id="stats"></div></div>
+    <div class="grid">
+      <div class="card">
+        <h2><span>경로</span><span class="legend"><span><i style="background:#5bd69a"></i>~30</span><span><i style="background:#ffd34d"></i>~60</span><span><i style="background:#ff9f43"></i>~90</span><span><i style="background:#ff5c5c"></i>90+ km/h</span></span></h2>
+        <div id="tripMap" class="map" style="height:560px"></div>
+      </div>
+      <div class="card">
+        <h2><select id="daySel"></select><button class="b" id="dayAll">하루 전체 경로</button></h2>
+        <div class="list" id="trips"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 클립 -->
+  <section class="tab" id="tab-clips">
+    <div class="card">
+      <h2>
+        <div class="chips" id="kindChips"><button data-k="" class="on">전체</button><button data-k="EV">충격</button><button data-k="PA">주차</button><button data-k="NO">주행</button></div>
+        <select id="clipDay"><option value="">최근</option></select>
+      </h2>
+      <div class="clips" id="clips"></div>
+    </div>
+  </section>
+
+  <!-- 알림 -->
+  <section class="tab" id="tab-alerts">
+    <div class="card">
+      <h2>알림 기록 <button class="b" id="notifyBtn">브라우저 알림 켜기</button></h2>
+      <div class="list" id="alerts"></div>
+    </div>
+  </section>
+
+  <!-- 설정 -->
+  <section class="tab" id="tab-settings">
+    <div class="grid">
+      <div class="card">
+        <h2>지오펜스 <span class="mut">지도 클릭 → 중심 지정</span></h2>
+        <div id="fenceMap" class="map" style="height:420px"></div>
+      </div>
+      <div>
+        <div class="card">
+          <h2>새 지오펜스</h2>
+          <div class="row"><input id="fName" placeholder="이름 (예: 집)" style="flex:1"><input id="fRadius" type="number" value="300" min="30" max="50000" style="width:110px"><span class="mut">m</span></div>
+          <div class="row"><input id="fLat" placeholder="위도" style="flex:1"><input id="fLon" placeholder="경도" style="flex:1"></div>
+          <div class="row">
+            <label><input type="checkbox" id="fEnter" checked> 진입 알림</label>
+            <label><input type="checkbox" id="fExit" checked> 이탈 알림</label>
+            <button class="b" id="fHere">내 차 위치</button>
+            <button class="b p" id="fAdd">추가</button>
+          </div>
+          <div class="list" id="fences"></div>
+        </div>
+        <div class="card">
+          <h2>서버</h2>
+          <div class="kv" id="srv"></div>
+          <p class="mut">폰 푸시: VM의 <code>.env</code>에 <code>NTFY_URL</code>(ntfy 토픽) 또는 <code>WEBHOOK_URL</code>을 넣으면 충격·주차 이벤트, 지오펜스, 폰 연결 끊김을 보냅니다.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- 클립 플레이어 -->
+<div class="modal" id="player">
+  <div class="box">
+    <h2 style="display:flex; justify-content:space-between; align-items:center; margin:0 0 10px; font-size:15px">
+      <span id="pTitle"></span>
+      <span class="row" style="margin:0">
+        <a class="b" id="pDlF" download style="text-decoration:none; color:var(--txt)">전방 받기</a>
+        <a class="b" id="pDlR" download style="text-decoration:none; color:var(--txt)">후방 받기</a>
+        <button class="b" id="pClose">닫기 ✕</button>
+      </span>
+    </h2>
+    <div class="pgrid">
+      <div>
+        <video id="vF" controls playsinline></video>
+        <div class="mut" id="pMsg" style="margin-top:6px"></div>
+      </div>
+      <div>
+        <video id="vR" muted playsinline style="margin-bottom:10px"></video>
+        <div id="clipMap" class="map" style="height:260px"></div>
+        <div class="kv" id="pInfo"></div>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="toasts"></div>
+
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+const api = async (u, o) => { const r = await fetch(u, o); if (r.status === 401) { location.href = '/login'; throw new Error('login'); } return r.json(); };
+const KST = (ts, withDate) => ts ? new Date(ts * 1000).toLocaleString('ko-KR', { timeZone:'Asia/Seoul', hour12:false, ...(withDate ? { month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit' } : { hour:'2-digit', minute:'2-digit', second:'2-digit' }) }) : '-';
+const ago = (ts) => { if (!ts) return '-'; const s = Math.max(0, Math.round(Date.now() / 1000 - ts)); return s < 60 ? `${s}초 전` : s < 3600 ? `${Math.floor(s / 60)}분 전` : s < 86400 ? `${Math.floor(s / 3600)}시간 전` : `${Math.floor(s / 86400)}일 전`; };
+const km = (m) => (m / 1000).toFixed(m < 10000 ? 1 : 0) + ' km';
+const dur = (s) => s >= 3600 ? `${Math.floor(s / 3600)}시간 ${Math.round(s % 3600 / 60)}분` : `${Math.round(s / 60)}분`;
+const mb = (b) => b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : (b / 1e6).toFixed(0) + ' MB';
+const speedColor = (v) => v == null ? '#7a8597' : v < 30 ? '#5bd69a' : v < 60 ? '#ffd34d' : v < 90 ? '#ff9f43' : '#ff5c5c';
+const KIND = { EV:'충격', PA:'주차', NO:'주행' };
+const pill = (id, cls, text) => { const e = $(id); e.className = 'pill' + (cls ? ' ' + cls : ''); if (text != null) e.textContent = text; };
+
+function makeMap(id) {
+  const m = L.map(id, { zoomControl:true, attributionControl:true }).setView([37.5665, 126.978], 12);
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', { maxZoom:19, subdomains:'abcd', attribution:'© OpenStreetMap © CARTO' }).addTo(m);
+  return m;
+}
+/** 속도 구간별로 이어 그린 폴리라인 묶음 */
+function speedLine(points, layer) {
+  layer.clearLayers();
+  let seg = [], color = null;
+  const flush = () => { if (seg.length > 1) L.polyline(seg, { color, weight:4, opacity:.9 }).addTo(layer); };
+  for (const p of points) {
+    const c = speedColor(p[3]);
+    if (c !== color) { if (seg.length) { flush(); seg = [seg[seg.length - 1]]; } color = c; }
+    seg.push([p[1], p[2]]);
+  }
+  flush();
+}
+
+// ---------- 탭 ----------
+let tab = 'live';
+function show(t) {
+  tab = t;
+  document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
+  document.querySelectorAll('.tab').forEach((s) => s.classList.toggle('on', s.id === 'tab-' + t));
+  setTimeout(() => { for (const m of [liveMap, tripMap, fenceMap]) m && m.invalidateSize(); }, 50);
+  if (t === 'trips') loadTrips();
+  if (t === 'clips') loadClips();
+  if (t === 'alerts') { loadAlerts(); unread = 0; badge(); }
+  if (t === 'settings') loadSettings();
+}
+document.querySelectorAll('nav button').forEach((b) => b.onclick = () => show(b.dataset.tab));
+
+// ---------- 실시간 ----------
+const liveMap = makeMap('liveMap');
+const todayLayer = L.layerGroup().addTo(liveMap);
+const camMk = L.circleMarker([0, 0], { radius:9, color:'#fff', weight:2, fillColor:'#4f8cff', fillOpacity:1 }).addTo(liveMap);
+const phoneMk = L.circleMarker([0, 0], { radius:5, color:'#5bd69a', fillOpacity:.6, opacity:.6 }).addTo(liveMap);
+const carMk = L.marker([0, 0], { opacity:0 }).addTo(liveMap).bindTooltip('주차 위치');
+const st = { online:false, camOnline:null, cam:null, phone:null, car:null, phoneStatus:null, last:0 };
+let todayPts = [];
+liveMap.on('dragstart', () => { $('follow').checked = false; });
+
+function best() { return st.cam && st.cam.fix && Date.now() / 1000 - st.cam.ts < 15 ? st.cam : st.phone; }
+function renderLive() {
+  const g = best();
+  $('speed').innerHTML = `${g && g.kmh != null ? Math.round(g.kmh) : '-'}<small>km/h</small>`;
+  $('drive').innerHTML = [
+    ['위치 출처', g ? (g.src === 'cam' ? '대시캠 GPS' : '폰 GPS') : '-'],
+    ['좌표', g ? `${(+g.lat).toFixed(6)}, ${(+g.lon).toFixed(6)}` : '-'],
+    ['수신 시각', g ? `${KST(g.ts)} (${ago(g.ts)})` : '-'],
+    ['녹화 중 클립', esc(st.cam?.clip || '-')],
+  ].map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('');
+  pill('pPhone', st.online ? 'ok' : 'bad', st.online ? '폰 연결' : '폰 오프라인');
+  pill('pCam', st.camOnline ? 'ok' : st.camOnline === false ? 'warn' : '', st.camOnline ? '대시캠 연결' : st.camOnline === false ? '대시캠 꺼짐' : '대시캠 -');
+  const camFix = st.cam && st.cam.fix && Date.now() / 1000 - st.cam.ts < 15;
+  pill('pGps', camFix ? 'ok' : st.phone ? 'warn' : '', camFix ? '카메라 GPS' : st.phone ? '폰 GPS' : 'GPS 없음');
+  const moving = g && (g.kmh || 0) > 3 && Date.now() / 1000 - g.ts < 30;
+  pill('driveState', moving ? 'ok' : '', moving ? '주행 중' : st.car?.parkedAt ? '주차' : '정차');
+  renderCar(); renderPhone();
+}
+function renderCar() {
+  const c = st.car; if (!c || c.lat == null) { $('car').innerHTML = '<span>위치 기록 없음</span><span></span>'; return; }
+  $('car').innerHTML = [
+    ['상태', c.parkedAt ? `주차 (${ago(c.parkedAt)})` : c.moving ? '주행 중' : '정차'],
+    ['마지막 위치', `${c.lat.toFixed(6)}, ${c.lon.toFixed(6)}`],
+    ['기록 시각', KST(c.ts, true)],
+  ].map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('');
+  $('carAge').textContent = ago(c.ts);
+  $('carKakao').href = `https://map.kakao.com/link/to/${encodeURIComponent('내 차')},${c.lat},${c.lon}`;
+  $('carGoogle').href = `https://www.google.com/maps/dir/?api=1&destination=${c.lat},${c.lon}`;
+  carMk.setLatLng([c.lat, c.lon]).setOpacity(c.parkedAt ? 1 : 0);
+}
+function renderPhone() {
+  const p = st.phoneStatus;
+  if (!p) { $('phone').innerHTML = '<span>-</span><span></span>'; $('pBatt').style.display = 'none'; return; }
+  $('phone').innerHTML = [
+    ['배터리', `${p.battery ?? '-'}%${p.charging ? ' · 충전 중' : ''}`],
+    ['오늘 업로드', mb(p.upBytesToday || 0) + (p.capMb ? ` / 한도 ${p.capMb} MB` : '')],
+    ['오늘 라이브 중계', mb(p.tunnelBytesToday || 0)],
+    ['받음 / 올림 / 대기', `${p.downloaded ?? 0} / ${p.uploaded ?? 0} / ${p.queue ?? 0}`],
+    ['오프라인 버퍼', `${p.buffered ?? 0}건`],
+    ['앱 버전', esc(p.app || '-')],
+  ].map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('');
+  const b = $('pBatt'); b.style.display = '';
+  pill('pBatt', p.battery <= 15 && !p.charging ? 'bad' : '', `폰 ${p.battery ?? '-'}%${p.charging ? '⚡' : ''}`);
+}
+function onGps(o) {
+  const live = Date.now() / 1000 - o.ts < 60;
+  if (o.src === 'phone') { st.phone = o; phoneMk.setLatLng([o.lat, o.lon]); }
+  else { st.cam = o; }
+  if (o.fix && live && (o.src === 'cam' || best() === st.phone)) {
+    camMk.setLatLng([o.lat, o.lon]);
+    todayPts.push([o.ts, o.lat, o.lon, o.kmh]);
+    if (todayPts.length % 5 === 0) speedLine(todayPts.slice(-4000), todayLayer);
+    if ($('follow').checked) liveMap.setView([o.lat, o.lon], Math.max(liveMap.getZoom(), 15), { animate:false });
+  }
+  st.last = Date.now(); renderLive();
+}
+async function loadToday() {
+  todayPts = await api('/api/track');
+  speedLine(todayPts, todayLayer);
+  const l = todayPts[todayPts.length - 1];
+  if (l) { camMk.setLatLng([l[1], l[2]]); liveMap.setView([l[1], l[2]], 15); }
+  else if (st.car?.lat) liveMap.setView([st.car.lat, st.car.lon], 15);
+}
+
+// 실시간 스트림
+let unread = 0;
+const badge = () => { const b = $('alertBadge'); b.style.display = unread ? '' : 'none'; b.textContent = unread; };
+function connect() {
+  const es = new EventSource('/api/stream');
+  es.onmessage = (e) => {
+    const o = JSON.parse(e.data);
+    switch (o.t) {
+      case 'state':
+        Object.assign(st, { online:o.online, camOnline:o.camOnline, car:o.car, phoneStatus:o.phone });
+        if (o.gps.cam) st.cam = o.gps.cam; if (o.gps.phone) st.phone = o.gps.phone;
+        if (o.telemetry) $('tele').textContent = JSON.stringify(o.telemetry.data, null, 1);
+        renderLive(); break;
+      case 'online': st.online = o.online; renderLive(); break;
+      case 'cam': st.camOnline = !!o.online; renderLive(); break;
+      case 'gps': onGps(o); break;
+      case 'status': st.phoneStatus = o; renderPhone(); break;
+      case 'telemetry': $('tele').textContent = JSON.stringify(o.data, null, 1); break;
+      case 'alert':
+        toast(o); if (tab !== 'alerts') { unread++; badge(); } else loadAlerts();
+        if (o.lat != null) st.car = { ...(st.car || {}), lat:o.lat, lon:o.lon };
+        break;
+      case 'clip': case 'poster': if (tab === 'clips') debounceClips(); break;
+      case 'trip': if (tab === 'trips') loadTrips(); break;
+    }
+  };
+  es.onerror = () => { pill('pPhone', 'bad', '서버 재연결 중'); };
+}
+setInterval(() => {
+  $('pSeen').textContent = st.last ? `마지막 수신 ${Math.round((Date.now() - st.last) / 1000)}초 전` : '';
+  if (st.car) $('carAge').textContent = ago(st.car.ts);
+}, 1000);
+
+// 라이브
+let hls;
+$('liveBtn').onclick = () => {
+  const v = $('live'), src = `/hls/${$('liveSrc').value}/index.m3u8`;
+  if (hls) hls.destroy();
+  $('liveMsg').textContent = '연결 중… (폰이 대시캠 영상을 여는 데 몇 초 걸립니다)';
+  if (window.Hls && Hls.isSupported()) {
+    hls = new Hls({ lowLatencyMode:true, liveSyncDurationCount:2, manifestLoadingMaxRetry:10, manifestLoadingRetryDelay:1500 });
+    hls.on(Hls.Events.MANIFEST_PARSED, () => { $('liveMsg').textContent = '재생 중'; v.play().catch(() => {}); });
+    hls.on(Hls.Events.ERROR, (_, d) => { if (d.fatal) $('liveMsg').textContent = `실패: ${d.details}. 폰 연결·대시캠 전원·LIVE_PATH를 확인하세요`; });
+    hls.loadSource(src); hls.attachMedia(v);
+  } else { v.src = src; v.play().catch(() => {}); }
+};
+$('liveStop').onclick = () => { if (hls) { hls.destroy(); hls = null; } const v = $('live'); v.removeAttribute('src'); v.load(); $('liveMsg').textContent = ''; };
+
+// 원격 명령
+async function runCmd(cgi, params) {
+  $('cmdOut').textContent = `${cgi} 실행 중…`;
+  const r = await api('/api/cmd', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ cgi, params }) });
+  $('cmdOut').textContent = JSON.stringify(r.body ?? r, null, 1);
+}
+document.querySelectorAll('[data-cgi]').forEach((b) => b.onclick = () => runCmd(b.dataset.cgi, {}));
+$('send').onclick = () => { let p = {}; try { p = JSON.parse($('params').value || '{}'); } catch { $('cmdOut').textContent = 'params는 JSON이어야 합니다'; return; } runCmd($('cgi').value.trim(), p); };
+
+// ---------- 주행 기록 ----------
+let tripMap, tripLayer, tripMarks;
+async function loadTrips() {
+  if (!tripMap) { tripMap = makeMap('tripMap'); tripLayer = L.layerGroup().addTo(tripMap); tripMarks = L.layerGroup().addTo(tripMap); }
+  const [days, stats] = await Promise.all([api('/api/days'), api('/api/stats')]);
+  $('stats').innerHTML = [
+    [km(stats.today.dist), '오늘 주행'], [dur(stats.today.mv || 0), '오늘 운행 시간'],
+    [Math.round(stats.today.vmax) + ' km/h', '오늘 최고 속도'], [km(stats.week.dist), '최근 7일'],
+  ].map(([b, s]) => `<div><b>${b}</b><span>${s}</span></div>`).join('');
+  const sel = $('daySel'), cur = sel.value;
+  const today = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+  const list = days.some((d) => d.day === today) ? days : [{ day:today, n:0, dist:0, clips:0 }, ...days];
+  sel.innerHTML = list.map((d) => `<option value="${d.day}">${d.day} · ${d.n || 0}회 ${km(d.dist || 0)}</option>`).join('');
+  if (cur && list.some((d) => d.day === cur)) sel.value = cur;
+  await loadDay(sel.value);
+}
+$('daySel').onchange = () => loadDay($('daySel').value);
+$('dayAll').onclick = () => drawTrack(`/api/track?day=${$('daySel').value}`);
+async function loadDay(day) {
+  const trips = await api('/api/trips?day=' + day);
+  $('trips').innerHTML = trips.map((t) => `<div data-id="${t.id}">
+      <span><b>${KST(t.start_ts).slice(0, 5)} → ${KST(t.end_ts).slice(0, 5)}</b><br><span class="mut">${dur(t.end_ts - t.start_ts)} · 최고 ${Math.round(t.max_kmh)} km/h${t.events ? ` · <span class="tag EV">이벤트 ${t.events}</span>` : ''}</span></span>
+      <span>${km(t.dist_m)}</span></div>`).join('') || '<div class="mut">이 날 주행 기록이 없습니다</div>';
+  document.querySelectorAll('#trips > div[data-id]').forEach((el) => el.onclick = () => {
+    document.querySelectorAll('#trips > div').forEach((x) => x.classList.remove('sel')); el.classList.add('sel');
+    drawTrack('/api/track?trip=' + el.dataset.id);
+  });
+  drawTrack(`/api/track?day=${day}`);
+}
+async function drawTrack(url) {
+  const pts = await api(url);
+  speedLine(pts, tripLayer); tripMarks.clearLayers();
+  if (!pts.length) return;
+  L.circleMarker([pts[0][1], pts[0][2]], { radius:6, color:'#fff', fillColor:'#5bd69a', fillOpacity:1 }).bindTooltip('출발 ' + KST(pts[0][0])).addTo(tripMarks);
+  const z = pts[pts.length - 1];
+  L.circleMarker([z[1], z[2]], { radius:6, color:'#fff', fillColor:'#ff5c5c', fillOpacity:1 }).bindTooltip('도착 ' + KST(z[0])).addTo(tripMarks);
+  tripMap.fitBounds(L.latLngBounds(pts.map((p) => [p[1], p[2]])), { padding:[30, 30] });
+  // 이 구간의 이벤트 클립 표시
+  const day = new Date((pts[0][0] + 9 * 3600) * 1000).toISOString().slice(0, 10);
+  const clips = await api(`/api/clips?day=${day}`);
+  for (const c of clips) {
+    if (c.kind === 'NO' || c.ts < pts[0][0] - 60 || c.ts > z[0] + 60) continue;
+    const near = pts.reduce((a, p) => Math.abs(p[0] - c.ts) < Math.abs(a[0] - c.ts) ? p : a, pts[0]);
+    L.circleMarker([near[1], near[2]], { radius:8, color:'#fff', weight:2, fillColor:c.kind === 'EV' ? '#ff5c5c' : '#ffc35a', fillOpacity:1 })
+      .bindTooltip(`${KIND[c.kind]} ${KST(c.ts)}`).on('click', () => openClip(c)).addTo(tripMarks);
+  }
+}
+
+// ---------- 클립 ----------
+let clipKind = '', clipCache = [];
+document.querySelectorAll('#kindChips button').forEach((b) => b.onclick = () => {
+  clipKind = b.dataset.k; document.querySelectorAll('#kindChips button').forEach((x) => x.classList.toggle('on', x === b)); loadClips();
+});
+$('clipDay').onchange = () => loadClips();
+let clipTimer; const debounceClips = () => { clearTimeout(clipTimer); clipTimer = setTimeout(loadClips, 800); };
+async function loadClips() {
+  const q = new URLSearchParams(); if (clipKind) q.set('kind', clipKind); if ($('clipDay').value) q.set('day', $('clipDay').value);
+  if ($('clipDay').options.length <= 1) {
+    const days = await api('/api/days');
+    $('clipDay').innerHTML = '<option value="">최근</option>' + days.filter((d) => d.clips).map((d) => `<option>${d.day}</option>`).join('');
+  }
+  clipCache = await api('/api/clips?' + q);
+  $('clips').innerHTML = clipCache.map((c, i) => {
+    const f = c.front, r = c.rear, poster = f?.poster ? `/posters/${encodeURIComponent(f.name.replace('.MP4', '.jpg'))}` : r?.poster ? `/posters/${encodeURIComponent(r.name.replace('.MP4', '.jpg'))}` : '';
+    const where = (f?.server || r?.server) ? '서버' : '폰에만';
+    return `<div class="clip" data-i="${i}">
+      <div class="thumb" style="${poster ? `background-image:url('${poster}')` : ''}">${poster ? '' : '▶'}<span class="t tag ${c.kind}">${KIND[c.kind]}</span></div>
+      <div class="meta"><span>${c.day.slice(5)} ${KST(c.ts)}</span><span class="mut">${f ? '전' : ''}${r ? '후' : ''} · ${where}${c.gps ? ' · 📍' : ''}</span></div></div>`;
+  }).join('') || '<div class="mut">클립이 없습니다. 기본 설정에서는 충격·주차 클립만 서버로 올라옵니다.</div>';
+  document.querySelectorAll('.clip').forEach((el) => el.onclick = () => openClip(clipCache[+el.dataset.i]));
+}
+
+// 플레이어: 전·후방 동시 재생 + 영상 시각에 맞춰 지도 마커 이동
+let clipMap, clipLayer, clipMk, clipPts = [], clipStart = 0, clipOffset = 0;
+async function openClip(c) {
+  if (typeof c === 'string') { const name = c; c = { kind:name.slice(0, 2), ts:0, front:{ name, server:true }, rear:{ name:name.replace('F.MP4', 'R.MP4'), server:true } }; }
+  $('player').classList.add('on');
+  if (!clipMap) { clipMap = makeMap('clipMap'); clipLayer = L.layerGroup().addTo(clipMap); clipMk = L.circleMarker([0, 0], { radius:8, color:'#fff', weight:2, fillColor:'#4f8cff', fillOpacity:1 }).addTo(clipMap); }
+  setTimeout(() => clipMap.invalidateSize(), 60);
+  const f = c.front, r = c.rear, vF = $('vF'), vR = $('vR');
+  $('pTitle').innerHTML = `<span class="tag ${c.kind}">${KIND[c.kind]}</span> ${esc((f || r).name)}`;
+  vF.src = f?.server ? '/clips/' + encodeURIComponent(f.name) : '';
+  vR.src = r?.server ? '/clips/' + encodeURIComponent(r.name) : '';
+  vR.style.display = r?.server ? '' : 'none';
+  vR.onerror = () => { vR.style.display = 'none'; $('pDlR').style.display = 'none'; };
+  $('pDlF').style.display = f?.server ? '' : 'none'; $('pDlF').href = vF.src;
+  $('pDlR').style.display = r?.server ? '' : 'none'; $('pDlR').href = vR.src;
+  $('pMsg').textContent = (!f?.server && !r?.server) ? '이 클립은 폰에만 있습니다(업로드 정책 밖). 앱 설정에서 업로드 범위를 넓힐 수 있습니다.' : 'H.265로 녹화된 클립은 브라우저에 따라 재생되지 않을 수 있습니다. 그 경우 받아서 재생하세요.';
+  const g = await api('/api/clipgps/' + encodeURIComponent((f || r).name));
+  clipPts = g.points.map((p) => [p[0], p[1], p[2], p[3]]); clipStart = g.start;
+  clipOffset = clipPts.length ? g.start - clipPts[0][0] : 0;
+  speedLine(clipPts, clipLayer);
+  if (clipPts.length) { clipMap.fitBounds(L.latLngBounds(clipPts.map((p) => [p[1], p[2]])), { padding:[20, 20], maxZoom:17 }); clipMk.setLatLng([clipPts[0][1], clipPts[0][2]]); }
+  $('pInfo').innerHTML = [
+    ['녹화 시작', KST(g.start, true)],
+    ['GPS', clipPts.length ? `${clipPts.length}점 (${g.by === 'clip' ? '클립 기록' : '녹화 시각 기준'})` : '없음'],
+    ['최고 속도', clipPts.length ? Math.round(Math.max(...clipPts.map((p) => p[3] || 0))) + ' km/h' : '-'],
+  ].map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('');
+  vF.play().catch(() => {}); if (vR.src) vR.play().catch(() => {});
+}
+function syncClip() {
+  const vF = $('vF'), vR = $('vR');
+  if (vR.src && Math.abs(vR.currentTime - vF.currentTime) > 0.4) vR.currentTime = vF.currentTime;
+  if (!clipPts.length) return;
+  const t = clipPts[0][0] + clipOffset + vF.currentTime;
+  const p = clipPts.reduce((a, q) => Math.abs(q[0] - t) < Math.abs(a[0] - t) ? q : a, clipPts[0]);
+  clipMk.setLatLng([p[1], p[2]]);
+}
+$('vF').addEventListener('timeupdate', syncClip);
+$('vF').addEventListener('play', () => { if ($('vR').src) $('vR').play().catch(() => {}); });
+$('vF').addEventListener('pause', () => $('vR').pause());
+$('vF').addEventListener('seeked', syncClip);
+const closePlayer = () => { $('player').classList.remove('on'); for (const v of [$('vF'), $('vR')]) { v.pause(); v.removeAttribute('src'); v.load(); } if (location.hash) history.replaceState(null, '', '/'); };
+$('pClose').onclick = closePlayer;
+$('player').onclick = (e) => { if (e.target.id === 'player') closePlayer(); };
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePlayer(); });
+
+// ---------- 알림 ----------
+async function loadAlerts() {
+  const list = await api('/api/alerts?limit=200');
+  $('alerts').innerHTML = list.map((a) => `<div data-clip="${esc(a.clip || '')}" data-lat="${a.lat ?? ''}" data-lon="${a.lon ?? ''}">
+      <span><span class="tag ${a.level}">${a.level === 'critical' ? '긴급' : a.level === 'warn' ? '주의' : '정보'}</span>${esc(a.title)}<br><span class="mut">${esc(a.detail || '')}</span></span>
+      <span class="mut" style="text-align:right">${KST(a.ts, true)}<br>${a.clip ? '▶ 클립' : a.lat != null ? '📍 위치' : ''}</span></div>`).join('') || '<div class="mut">알림이 없습니다</div>';
+  document.querySelectorAll('#alerts > div[data-clip]').forEach((el) => el.onclick = () => {
+    if (el.dataset.clip) openClip(el.dataset.clip);
+    else if (el.dataset.lat) { show('live'); $('follow').checked = false; liveMap.setView([+el.dataset.lat, +el.dataset.lon], 17); }
+  });
+}
+function toast(a) {
+  const d = document.createElement('div');
+  d.className = a.level; d.innerHTML = `<b>${esc(a.title)}</b>${a.detail ? `<br><span class="mut">${esc(a.detail)}</span>` : ''}`;
+  d.onclick = () => { d.remove(); if (a.clip) openClip(a.clip); };
+  $('toasts').prepend(d); setTimeout(() => d.remove(), a.level === 'critical' ? 30000 : 9000);
+  if (window.Notification && Notification.permission === 'granted' && document.hidden && a.level !== 'info') new Notification('대시픽 · ' + a.title, { body:a.detail || '', icon:'/icon.svg', tag:'dp' + a.id });
+}
+$('notifyBtn').onclick = async () => { if (!window.Notification) return alert('이 브라우저는 알림을 지원하지 않습니다'); const p = await Notification.requestPermission(); $('notifyBtn').textContent = p === 'granted' ? '브라우저 알림 켜짐' : '알림이 차단됨'; };
+if (window.Notification && Notification.permission === 'granted') $('notifyBtn').textContent = '브라우저 알림 켜짐';
+
+// ---------- 설정 ----------
+let fenceMap, fenceLayer, pick;
+async function loadSettings() {
+  if (!fenceMap) {
+    fenceMap = makeMap('fenceMap'); fenceLayer = L.layerGroup().addTo(fenceMap);
+    pick = L.circle([0, 0], { radius:0, color:'#4f8cff', dashArray:'4 4' }).addTo(fenceMap);
+    fenceMap.on('click', (e) => { $('fLat').value = e.latlng.lat.toFixed(6); $('fLon').value = e.latlng.lng.toFixed(6); previewFence(); });
+    if (st.car?.lat) fenceMap.setView([st.car.lat, st.car.lon], 14);
+  }
+  const [fences, stats] = await Promise.all([api('/api/geofences'), api('/api/stats')]);
+  fenceLayer.clearLayers();
+  $('fences').innerHTML = fences.map((f) => {
+    L.circle([f.lat, f.lon], { radius:f.radius_m, color:f.inside ? '#5bd69a' : '#9db4d8', weight:2, fillOpacity:.12 }).bindTooltip(f.name).addTo(fenceLayer);
+    return `<div><span><b>${esc(f.name)}</b> <span class="mut">${Math.round(f.radius_m)}m · ${f.on_enter ? '진입' : ''}${f.on_enter && f.on_exit ? '/' : ''}${f.on_exit ? '이탈' : ''} 알림 · 지금 ${f.inside === 1 ? '안' : f.inside === 0 ? '밖' : '-'}</span></span><button class="b" data-del="${f.id}">삭제</button></div>`;
+  }).join('') || '<div class="mut">등록된 지오펜스가 없습니다</div>';
+  document.querySelectorAll('[data-del]').forEach((b) => b.onclick = async (e) => { e.stopPropagation(); await api('/api/geofences?id=' + b.dataset.del, { method:'DELETE' }); loadSettings(); });
+  const clipsBy = Object.fromEntries((stats.clips || []).map((c) => [c.kind, c]));
+  $('srv').innerHTML = [
+    ['서버 클립', ['EV', 'PA', 'NO'].map((k) => `${KIND[k]} ${clipsBy[k]?.n || 0}`).join(' · ')],
+    ['클립 용량', mb(stats.disk.clipsBytes || 0)],
+    ['남은 디스크', stats.disk.freeBytes != null ? mb(stats.disk.freeBytes) : '-'],
+  ].map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('');
+}
+function previewFence() {
+  const lat = +$('fLat').value, lon = +$('fLon').value, r = +$('fRadius').value;
+  if (lat && lon && r) pick.setLatLng([lat, lon]).setRadius(r);
+}
+$('fRadius').oninput = previewFence;
+$('fHere').onclick = () => { if (!st.car?.lat) return; $('fLat').value = st.car.lat.toFixed(6); $('fLon').value = st.car.lon.toFixed(6); fenceMap.setView([st.car.lat, st.car.lon], 15); previewFence(); };
+$('fAdd').onclick = async () => {
+  const body = { name:$('fName').value.trim(), lat:+$('fLat').value, lon:+$('fLon').value, radius_m:+$('fRadius').value, on_enter:$('fEnter').checked, on_exit:$('fExit').checked };
+  const r = await api('/api/geofences', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify(body) });
+  if (r.error) return alert(r.error);
+  $('fName').value = ''; pick.setRadius(0); loadSettings();
+};
+
+// ---------- 시작 ----------
+connect();
+api('/api/car').then((c) => { if (c.lat != null) { st.car = c; renderCar(); } loadToday(); });
+renderLive();
+const h = new URLSearchParams(location.hash.slice(1)).get('clip');
+if (h) openClip(h);
+</script>
+</body>
+</html>

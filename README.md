@@ -1,1 +1,101 @@
-# dashpic
+# 대시픽 (DashPic) — 70mai A810 "폰이 4G 모듈 대신"
+
+```
+[70mai A810] ─카메라 Wi-Fi(로컬 전용)─▶ [안드로이드 폰] ─LTE─▶ [VM: hub · mediamtx · cloudflared] ─▶ https://dashpic.withpic.app
+```
+
+폰이 대시캠 Wi-Fi와 LTE를 **동시에** 씁니다. 카메라와 주고받는 소켓은 카메라 망에, 서버로 나가는 소켓은 셀룰러 망에 각각 묶습니다(`Links.kt`).
+
+## 기능
+
+| 정품 4G 모듈(UP04) 기능 | 대시픽 |
+|---|---|
+| 즉시 알림 | 충격(EV)·주차(PA) 클립 감지 즉시 웹 알림 + ntfy/웹훅 푸시, 클립 바로 재생 링크 |
+| 원격 라이브 | 웹에서 재생할 때만 서버가 폰을 거쳐 카메라 RTSP를 당겨 HLS로 변환 |
+| 내 차 찾기 | 대시캠이 꺼지는 순간(카메라 Wi-Fi 해제) 마지막 위치를 주차 위치로 고정, 카카오맵·구글 길찾기 |
+| 지오펜스 | 지도에서 원을 그려 진입·이탈 알림 |
+
+추가 기능:
+- **녹화본 즉시 수신**: 카메라 GPS 로그에서 "녹화 중 클립 이름이 바뀌는 순간"을 잡아 직전 클립의 전·후방 파일을 바로 받고, 충격·주차 클립을 먼저 받습니다. 끊기면 이어서 받습니다.
+- **주행 기록**: 5분 이상 위치가 끊기면 주행을 나누고 거리·운행 시간·최고 속도·이벤트 수를 기록합니다. 경로는 속도별 색으로 표시합니다.
+- **클립 플레이어**: 전·후방 동시 재생, 영상 시각에 맞춰 지도 위 위치 표시, 썸네일(ffmpeg)
+- **오프라인 버퍼**: 터널이나 지하주차장에서 LTE가 끊긴 동안의 위치·클립·카메라 상태를 폰에 쌓았다가 재연결되면 한꺼번에 보냅니다. 이렇게 늦게 들어온 데이터는 지오펜스 알림을 울리지 않습니다.
+- **데이터 관리**: 하루 LTE 업로드 한도(기본 2,000MB)를 넘으면 일반 주행 클립은 폰에만 둡니다. 충격·주차 클립은 계속 올립니다.
+- **폰 상태**: 배터리·충전·오늘 업로드·라이브 중계량을 보고하고, 배터리가 15% 이하로 떨어지면 알립니다.
+- **보존 정책**: 일반 클립 7일, 이벤트 클립 180일, 위치 기록 730일이 기본값이고, 클립 전체 용량 상한도 설정할 수 있습니다.
+
+## 1. 서버 VM
+
+권장 사양: Ubuntu 22.04/24.04, 2 vCPU, 2–4 GB RAM. 디스크는 이벤트 클립만 올리면 수십 GB로 충분합니다. 외부로 여는 포트는 없습니다.
+
+1. Cloudflare Zero Trust → Networks → Tunnels → **Create tunnel (cloudflared)** → 토큰 복사
+2. 그 터널의 Public Hostname을 `dashpic.withpic.app` → `HTTP` / `hub:8080`으로 설정
+3. VM에서:
+   ```bash
+   git clone https://github.com/lcscom/dashpic && cd dashpic
+   sudo CF_TUNNEL_TOKEN=eyJ... bash deploy/install.sh
+   ```
+   설치가 끝나면 웹 로그인 정보와 폰 앱용 `AGENT_TOKEN`이 출력됩니다. 다시 실행하면 코드만 갱신되고 `.env`와 `data/`는 유지됩니다.
+
+푸시 알림을 받으려면 `/opt/dashpic/.env`에 `NTFY_URL=https://ntfy.sh/<추측하기 어려운 토픽>`을 넣고 `docker compose up -d`를 실행한 뒤, 폰의 ntfy 앱에서 그 토픽을 구독하세요. 그 밖의 설정은 `server/.env.example`에 설명이 있습니다.
+
+Cloudflare Access를 걸 경우 `/agent`와 `/api/upload*`는 예외로 두세요. 폰은 Bearer 토큰으로 인증합니다.
+
+## 2. 안드로이드 앱
+
+- **빌드**: 이 저장소에 push하면 GitHub Actions(`android-apk`)가 debug APK를 만들어 Artifacts에 올립니다. Android Studio에서 `android/` 폴더를 열어도 됩니다. Android 10 이상이 필요합니다.
+- **설정**: 대시캠 SSID·비밀번호(대시캠 메뉴의 Wi-Fi 항목), 서버 주소 `https://dashpic.withpic.app`, 에이전트 토큰, 업로드 범위, 하루 한도
+- **사용**: **시작** → "기기 연결" 팝업 허용 → 연결 표시가 초록이 되면 **진단** → 필요하면 **페어링**(대시캠에서 승인 버튼 누르기)
+
+### 처음 한 번은 꼭 '진단'
+
+A810은 Novatek NT98529 기반이고, 공개 자료만으로는 아래 항목이 모두 확인되지 않았습니다. 진단 기능이 후보를 전부 시도하고 결과를 보여줍니다.
+
+| 항목 | 근거 | A810에서 |
+|---|---|---|
+| 클립 직접 경로 `///mnt/sd/{Normal,Event,Parking}/{Front,Rear}/…` (무인증, Range 지원) | A800SE 실측 | 같은 계열. 진단으로 확인 |
+| GPS 로그 `GPSData000001.txt` 실시간 꼬리 읽기 | A800SE 실측, A810 파일 형식이 같다는 보고 | 경로(루트 또는 .GPS)를 진단으로 확인 |
+| 페어링 `BindByBanya`, 서명 `md5(cgi?query+token)` | A500S 캡처 로그. 해시를 재현해 일치 확인 | Novatek 펌웨어에서 동작하는지 미확인 |
+| 상태 API(getgpsstatus, getadasattr 등) | 공식 앱 디컴파일 명령 목록 | 모델에 없는 명령은 자동으로 건너뜀 |
+| 라이브 RTSP 경로 | 모델마다 다름 | 진단이 200 OK 경로를 저장. 서버 `.env`의 `LIVE_PATH`에 같은 값을 넣음 |
+
+## 3. 가져오는 정보와 한계
+
+- **위치·속도**: 카메라 GPS 로그(필드 [0] 시각, [1] 측위 A/V, [2][3] 위경도, [5] 속도 0.01 m/s)를 씁니다. 의미가 확인되지 않은 필드는 `raw`로 그대로 보관합니다. 폰 GPS는 정확도·방향·고도를 함께 보냅니다. 대표 위치는 카메라 GPS이고, 카메라 GPS가 10초 이상 끊기면 폰 GPS로 대체합니다.
+- **카메라 상태**: 기기 정보, 녹화, SD 카드, 파일 수, GPS·위성, ADAS 설정, 기능 목록, 전원, 주차 설정, 후방 센서, 시간, TPMS(지원 시)를 10초마다 읽고, 전체 메뉴와 로그는 1분마다 읽습니다.
+- **ADAS 실시간 경고**: 공개된 엔드포인트가 없어 받지 못합니다. ADAS는 설정값만 읽고, 충격은 EV 클립이 생기는 즉시 알립니다.
+- **실측 참고**: 대시캠 Wi-Fi 속도는 A800SE(2.4GHz) 실측 기준 1–7 MB/s입니다. 공식 70mai 앱과 동시에 연결되지 않을 수 있습니다.
+
+## 4. 서버 API
+
+| 경로 | 인증 | 설명 |
+|---|---|---|
+| `GET /`, `/login` | 쿠키 세션(또는 Basic) | 웹 뷰어 |
+| `WS /agent` | Bearer | 폰 연결(JSON 메시지 + 터널 바이너리) |
+| `GET/POST /api/upload[/status]` | Bearer | 이어 올리기(offset이 맞지 않으면 409와 현재 크기) |
+| `GET /api/stream` | 세션 | SSE 실시간 |
+| `GET /api/state` `/api/car` `/api/stats` `/api/days` | 세션 | 상태·내 차·통계·날짜 목록 |
+| `GET /api/trips?day=` `/api/track?day=` `?trip=` `?from=&to=` | 세션 | 주행·궤적 |
+| `GET /api/clips?day=&kind=` `/api/clipgps/<이름>` | 세션 | 클립(전·후방 묶음)·클립 구간 위치 |
+| `GET /api/alerts` · `GET/POST/DELETE /api/geofences` | 세션 | 알림·지오펜스 |
+| `POST /api/cmd {cgi, params}` | 세션 | 원격 명령(폰의 허용 목록 안에서만) |
+| `GET /hls/{cam,cam2}/index.m3u8` | 세션 | 라이브 |
+
+## 5. 개발·테스트
+
+```bash
+cd server && npm ci
+PORT=8099 AGENT_TOKEN=agenttok VIEW_PASS=viewpass DATA_DIR=/tmp/dp NTFY_URL=http://127.0.0.1:8098/t PHONE_OFFLINE_ALERT_S=2 node --no-warnings server.js &
+node test/e2e.js .      # 터널·업로드·원격 명령
+node test/e2e2.js .     # 로그인·주행 분할·지오펜스·알림·썸네일·주차·오프라인 버퍼·보존
+```
+
+## 참고 자료
+
+- alu.dog — 70mai 앱 리버스 엔지니어링(A500S): 페어링·서명·파일 목록
+- github.com/davewins/70mai-dashcam-sync — A800SE의 무인증 HTTP 경로, GPS 로그로 클립 찾기
+- github.com/XuZhen86/70MaiM300Toolbox — 공식 앱 명령 목록(HisiCommand.java)
+- github.com/trunone/70mai_file_protocaol — Kotlin 구현, 카메라 망 소켓 바인딩
+- github.com/lorenzo-deluca/70maiclient — 정품 4G 원격 라이브는 TUTK P2P 사용(이 프로젝트는 쓰지 않음)
+- GPXSee `txtparser.cpp`, PyPI `dashcam-gpx-converter` — GPS 로그 필드
+- dashcamtalk.com — A810은 Novatek NT98529 기반

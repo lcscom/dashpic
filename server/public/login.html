@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0e1116">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg">
+<title>대시픽 로그인</title>
+<style>
+  body { margin:0; min-height:100vh; display:grid; place-items:center; background:#0e1116; color:#e8edf3;
+         font:15px/1.5 -apple-system, "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; }
+  form { width:min(340px, 90vw); background:#171b22; padding:28px; border-radius:18px; display:grid; gap:12px; }
+  h1 { margin:0 0 6px; font-size:22px; display:flex; gap:10px; align-items:center; }
+  input { background:#0e1116; color:#e8edf3; border:1px solid #303845; border-radius:10px; padding:12px; font:inherit; }
+  button { background:#4f8cff; color:#fff; border:0; border-radius:10px; padding:12px; font:inherit; font-weight:600; cursor:pointer; }
+  .err { color:#ff8a8a; font-size:13px; min-height:1em; }
+</style>
+</head>
+<body>
+<form method="post" action="/login">
+  <h1><img src="/icon.svg" width="30" height="30" alt="">대시픽</h1>
+  <input name="user" placeholder="아이디" autocomplete="username" required>
+  <input name="pass" type="password" placeholder="비밀번호" autocomplete="current-password" required>
+  <div class="err" id="err"></div>
+  <button>로그인</button>
+</form>
+<script>
+  const e = new URLSearchParams(location.search).get('e');
+  if (e) document.getElementById('err').textContent = e === 'locked' ? '실패가 많아 10분간 잠겼습니다' : '아이디 또는 비밀번호가 맞지 않습니다';
+</script>
+</body>
+</html>

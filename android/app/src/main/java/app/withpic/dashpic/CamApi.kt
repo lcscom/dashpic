@@ -1,0 +1,124 @@
+package app.withpic.dashpic
+
+import kotlinx.coroutines.delay
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import java.io.IOException
+import java.security.MessageDigest
+
+/**
+ * 70mai 대시캠 로컬 HTTP API.
+ *
+ * 근거(조사 결과):
+ *  - 페어링 솔트·서명: alu.dog의 A500S 캡처 로그로 검증
+ *      md5("1935132"+SALT) = b2426fa0…, md5("1609430587"+SALT) = 6a75e504… (로그 값과 일치)
+ *  - 일반 요청 서명: md5("<cgi>?&-k=v…&-timestamp=<ts>" + token) → &-signkey=
+ *  - 명령 목록: 공식 앱 디컴파일(XuZhen86/70MaiM300Toolbox HisiCommand.java)
+ *  - 파일 직접 경로·GPS 로그: A800SE 실측(davewins/70mai-dashcam-sync)
+ * A810(Novatek NT98529)에서 서명 API가 그대로 동작하는지는 미검증 → 진단 화면에서 확인.
+ */
+class CamApi(private val prefs: Prefs, private val http: () -> OkHttpClient?) {
+
+    companion object {
+        const val SALT = "73VpsAfdety8FDd0"
+
+        /** 주기적으로 읽는 읽기 전용 상태 API */
+        val TELEMETRY = listOf(
+            "getdeviceattr.cgi", "getdvrstate.cgi", "getsdstate.cgi", "getfilecount.cgi",
+            "getgpsstatus.cgi", "getsatelitestatus.cgi", "getadasattr.cgi", "getcapability.cgi",
+            "getusbsupplystate.cgi", "getparkingattr.cgi", "getparkingwire.cgi", "getbacksensor.cgi",
+            "getsystime.cgi", "getspeedunit.cgi", "getedogattr.cgi", "gettpmsinfo.cgi",
+        )
+        /** 무거워서 드물게 읽는 API */
+        val SLOW = listOf("getAllMenu.cgi", "getdvrlog.cgi")
+
+        /** 서버(원격)에서 실행을 허용하는 명령. 설정 변경·포맷·리셋·삭제는 막는다. Wi-Fi 비밀번호가 담긴 getwifi도 제외. */
+        val REMOTE_ALLOW = (TELEMETRY + SLOW + listOf(
+            "getfilelist.cgi", "getgpsfilelist.cgi", "getgpsstoragedata.cgi",
+            "photo.cgi", "setrearview.cgi", "setwifistream.cgi",
+        )).toSet()
+
+        fun md5(s: String): String = MessageDigest.getInstance("MD5")
+            .digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
+
+        fun json(body: String?): JSONObject? = body?.let {
+            runCatching { JSONObject(it.replace(",\n]}", "]}").replace(",]}", "]}")) }.getOrNull()
+        }
+
+        fun ok(body: String?): Boolean = json(body)?.optString("ResultCode") == "0"
+    }
+
+    private val base get() = "http://${prefs.camHost}"
+
+    private fun client() = http() ?: throw IOException("대시캠 Wi-Fi 미연결")
+
+    fun getText(url: String, timeoutOk: Boolean = true): String? = try {
+        client().newCall(Request.Builder().url(url).header("User-Agent", "70mai").build()).execute().use { r ->
+            if (r.isSuccessful) r.body?.string() else null
+        }
+    } catch (e: IOException) { if (!timeoutOk) throw e; null }
+
+    /** 서명 요청. 토큰이 없으면 M310 스타일 무인증 요청(-act=get)으로 대체한다. */
+    fun call(cgi: String, params: List<Pair<String, String>> = emptyList()): String? {
+        val token = prefs.camToken
+        if (token.isEmpty()) {
+            val q = (listOf("act" to "get") + params).joinToString("&") { "-${it.first}=${it.second}" }
+            return getText("$base/cgi-bin/$cgi?$q")
+        }
+        val ts = System.currentTimeMillis() / 1000
+        val q = (params + ("timestamp" to ts.toString())).joinToString("") { "&-${it.first}=${it.second}" }
+        val sign = md5("$cgi?$q$token")
+        return getText("$base/cgi-bin/$cgi?$q&-signkey=$sign")
+    }
+
+    /**
+     * 공식 앱과 같은 페어링. 대시캠 화면에 연결 승인 요청이 뜨면 카메라 버튼을 눌러야 한다(물리 승인).
+     */
+    suspend fun pair(onWait: (String) -> Unit): Boolean {
+        val uid = (1_000_000..9_999_999).random().toString()
+        val bind = getText("$base/cgi-bin/BindByBanya.cgi?&-usr=$uid&-signkey=${md5(uid + SALT)}")
+        val res = json(bind)?.optJSONObject("Result")
+        val token = res?.optString("Token").orEmpty()
+        val ts = res?.optString("timestamp").orEmpty()
+        if (token.isEmpty() || ts.isEmpty()) {
+            Bus.log("페어링 실패: BindByBanya 응답 = ${bind?.take(200)}")
+            return false
+        }
+        onWait("대시캠에서 연결 승인 버튼을 눌러 주세요 (60초)")
+        repeat(30) {
+            val c = getText("$base/cgi-bin/UserconfirmByBanya.cgi?&-timestamp=$ts&-signkey=${md5(ts + SALT)}")
+            if (ok(c)) {
+                prefs.camToken = token
+                prefs.camUserId = uid
+                Bus.log("페어링 완료")
+                Bus.set { it.copy(paired = true) }
+                return true
+            }
+            delay(2000)
+        }
+        Bus.log("페어링 시간 초과")
+        return false
+    }
+
+    /** 공식 앱처럼 몇 초마다 보내는 연결 유지 신호 */
+    fun register(localIp: String) {
+        if (prefs.camToken.isEmpty()) return
+        call("client.cgi", listOf("operation" to "register", "ip" to localIp))
+    }
+
+    /** HEAD로 파일 크기 확인. 없으면 null */
+    fun size(path: String): Long? = try {
+        client().newCall(Request.Builder().url(base + path).head().build()).execute().use { r ->
+            if (r.code == 200 || r.code == 206) r.header("Content-Length")?.toLongOrNull() else null
+        }
+    } catch (_: IOException) { null }
+
+    /** Range GET. 파일 끝부분(GPS 로그 tail)·이어받기에 쓴다. */
+    fun range(path: String, from: Long, to: Long? = null): ByteArray? = try {
+        val r = "bytes=$from-${to ?: ""}"
+        client().newCall(Request.Builder().url(base + path).header("Range", r).build()).execute().use {
+            if (it.code == 206 || it.code == 200) it.body?.bytes() else null
+        }
+    } catch (_: IOException) { null }
+}

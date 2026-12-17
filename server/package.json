@@ -1,0 +1,17 @@
+{
+  "name": "dashpic-server",
+  "version": "0.2.0",
+  "private": true,
+  "main": "server.js",
+  "scripts": {
+    "start": "node --no-warnings=ExperimentalWarning server.js"
+  },
+  "engines": {
+    "node": ">=22.5"
+  },
+  "dependencies": {
+    "hls.js": "^1.7.5",
+    "leaflet": "^1.9.4",
+    "ws": "^8.18.0"
+  }
+}

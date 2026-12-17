@@ -1,0 +1,29 @@
+# 카메라 RTSP를 폰 터널(hub:18554 → 카메라:554)로 당겨 HLS로 내보낸다.
+# 보는 사람이 있을 때만 당긴다(sourceOnDemand) → 평소에는 LTE 데이터가 거의 안 나간다.
+logLevel: info
+rtsp: no
+rtmp: no
+webrtc: no
+srt: no
+hls: yes
+hlsAddress: :8888
+hlsVariant: mpegts
+hlsSegmentCount: 4
+hlsSegmentDuration: 1s
+hlsAllowOrigin: '*'
+
+paths:
+  # 기본 스트림. 앱 '진단'에서 찾은 경로로 docker-compose의 LIVE_PATH를 맞추세요.
+  cam:
+    source: rtsp://hub:18554/liveRTSP/av4
+    rtspTransport: tcp
+    sourceOnDemand: yes
+    sourceOnDemandStartTimeout: 20s
+    sourceOnDemandCloseAfter: 15s
+  # 대체 경로(A800SE 후방 보고 경로 등)
+  cam2:
+    source: rtsp://hub:18554/liveRTSP/livestream/12
+    rtspTransport: tcp
+    sourceOnDemand: yes
+    sourceOnDemandStartTimeout: 20s
+    sourceOnDemandCloseAfter: 15s
