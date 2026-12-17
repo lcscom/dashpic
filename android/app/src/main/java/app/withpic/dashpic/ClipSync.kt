@@ -67,7 +67,7 @@ class ClipSync(
             if (c.kind == "NO" && c.file.name.substring(2, 10) < cutoff) continue
             queueUpload(c.file); n++
         }
-        if (n > 0) Bus.log("못 올린 클립 $n개 다시 업로드 대기")
+        if (n > 0) Bus.log("못 올린 클립 ${n}개 다시 업로드 대기")
     }
 
     /** 서버(웹)에서 '폰에서 가져오기'를 누른 클립: 정책·한도와 상관없이 올린다. */
@@ -78,7 +78,7 @@ class ClipSync(
             val f = File(File(root, name.substring(2, 10)), name)
             if (f.exists()) { queueUpload(f, force = true); n++ }
         }
-        if (n > 0) Bus.log("서버 요청으로 업로드 $n개")
+        if (n > 0) Bus.log("서버 요청으로 업로드 ${n}개")
         return n
     }
 
@@ -239,7 +239,7 @@ class ClipSync(
             total -= f.length(); f.delete(); ClipStore.markerOf(f).delete(); n++
             send(JSONObject().put("t", "clip").put("name", f.name).put("kind", f.name.take(2)).put("size", 0).put("status", "phone_deleted"))
         }
-        Bus.log("폰 저장 공간 정리: $n개 삭제(상한 ${prefs.maxLocalGb}GB)")
+        Bus.log("폰 저장 공간 정리: ${n}개 삭제(상한 ${prefs.maxLocalGb}GB)")
     }
 
     /** 서명 API가 되면 이벤트 목록을 주기적으로 훑어 GPS 로그에 안 잡힌 클립(주차 중 충격 등)까지 받는다. */
