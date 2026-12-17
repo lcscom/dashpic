@@ -1,6 +1,6 @@
 // 서버 v2 통합 테스트: 로그인·주행 분할·지오펜스·알림(ntfy 모의)·업로드·썸네일·클립 GPS·주차·오프라인 버퍼·보존
 const http = require('http'), net = require('net'), fs = require('fs'), assert = require('assert');
-const WebSocket = require(process.argv[2] + '/node_modules/ws');
+const WebSocket = require(require('path').resolve(process.argv[2] || '.', 'node_modules/ws'));
 const BASE = 'http://127.0.0.1:8099', TOKEN = 'agenttok';
 const ntfy = []; http.createServer((q, r) => { let b = ''; q.on('data', d => b += d); q.on('end', () => { ntfy.push({ title: q.headers.title, prio: q.headers.priority, body: b }); r.end('ok'); }); }).listen(8098);
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));

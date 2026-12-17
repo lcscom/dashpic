@@ -1,6 +1,6 @@
 // 가짜 대시캠(HTTP 80역할 + RTSP 554역할) + 폰 에이전트(Kotlin Tunnel과 같은 프레임 규약)로 서버를 검증
 const http = require('http'), net = require('net'), assert = require('assert');
-const WebSocket = require(process.argv[2] + '/node_modules/ws');
+const WebSocket = require(require('path').resolve(process.argv[2] || '.', 'node_modules/ws'));
 const BASE = 'http://127.0.0.1:8099', TOKEN = 'agenttok', AUTH = 'Basic ' + Buffer.from('admin:viewpass').toString('base64');
 
 // 가짜 카메라 RTSP
