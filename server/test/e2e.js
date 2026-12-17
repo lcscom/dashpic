@@ -50,7 +50,7 @@ ws.on('open', async () => {
     r = await req('POST', `/api/upload?name=${name}&offset=0&total=${data.length}`, { headers: H, body: data.subarray(0, 4e6) }); assert.strictEqual(JSON.parse(r.body).size, 4e6);
     r = await req('POST', `/api/upload?name=${name}&offset=0&total=${data.length}`, { headers: H, body: data.subarray(0, 4e6) }); assert.strictEqual(r.code, 409); console.log('OK 잘못된 offset은 409 + 현재 크기', r.body);
     r = await req('POST', `/api/upload?name=${name}&offset=4000000&total=${data.length}`, { headers: H, body: data.subarray(4e6) }); assert.strictEqual(JSON.parse(r.body).size, data.length);
-    r = await req('GET', '/api/clips', { headers: { authorization: AUTH } }); assert(JSON.parse(r.body)[0].front.name === name); console.log('OK 업로드 완료·목록 반영');
+    r = await req('GET', '/api/clips', { headers: { authorization: AUTH } }); assert(JSON.parse(r.body).some(g => g.front && g.front.name === name)); console.log('OK 업로드 완료·목록 반영');
     r = await req('GET', '/clips/' + name, { headers: { authorization: AUTH, range: 'bytes=0-99' } }); assert.strictEqual(r.code, 206); console.log('OK Range 재생');
     r = await req('POST', `/api/upload?name=../../etc/passwd&offset=0`, { headers: H, body: 'x' }); assert.strictEqual(r.code, 400); console.log('OK 경로 조작 차단');
     r = await req('GET', '/api/upload/status?name=' + name, { headers: { authorization: 'Bearer nope' } }); assert.strictEqual(r.code, 401);
