@@ -36,7 +36,8 @@ main { padding:14px 16px 40px; max-width:1500px; margin:0 auto; }
 .kv > span:nth-child(odd) { color:var(--mut); } .kv > span:nth-child(even) { text-align:right; word-break:break-all; }
 video { width:100%; background:#000; border-radius:10px; aspect-ratio:16/9; display:block; }
 button.b, select, input { background:var(--card2); color:var(--txt); border:1px solid #333b47; border-radius:9px; padding:8px 12px; font:inherit; }
-button.b { cursor:pointer; } button.b:hover { border-color:var(--acc); } button.b.p { background:var(--acc); border-color:var(--acc); color:#fff; }
+button.b, a.b { cursor:pointer; } button.b:hover, a.b:hover { border-color:var(--acc); } button.b.p, a.b.p { background:var(--acc); border-color:var(--acc); color:#fff; }
+a.b { display:inline-block; text-decoration:none; border:1px solid #333b47; border-radius:9px; padding:8px 12px; }
 .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:8px; }
 .mut { color:var(--mut); font-size:12px; }
 pre { margin:0; font:11.5px/1.4 ui-monospace, Menlo, monospace; color:#b8c2cc; white-space:pre-wrap; word-break:break-all; max-height:360px; overflow:auto; }

@@ -37,6 +37,8 @@ class Prefs(ctx: Context) {
     var maxLocalGb by long("maxLocalGb", 20L)
     /** 하루 LTE 업로드 한도(MB). 넘으면 일반 주행 클립은 폰에만 두고, 충격·주차 클립은 계속 올린다. 0 = 무제한 */
     var dailyCapMb by long("dailyCapMb", 2000L)
+    /** 서버(관리 UI)에서 동작 설정을 받은 적이 있으면 true → 앱 설정 화면은 읽기 전용 */
+    var managed by bool("managed", false)
     /** 앱을 열면 중계를 자동으로 시작 */
     var autoStart by bool("autoStart", true)
 
@@ -93,9 +95,14 @@ data class UiState(
     val pairing: String? = null,
     /** 화면 하단 안내(스낵바) */
     val toast: String? = null,
+    /** 서버에 새 앱 버전이 있을 때 */
+    val update: AppUpdate? = null,
+    val updating: String? = null,
 )
 
-object BuildInfo { const val VERSION = "0.4.0" }
+data class AppUpdate(val versionName: String, val versionCode: Int, val url: String, val size: Long)
+
+object BuildInfo { val VERSION: String = BuildConfig.VERSION_NAME; val CODE: Int = BuildConfig.VERSION_CODE }
 
 /** 하루 단위 데이터 사용량(KST 자정 초기화). 메모리에서 세고 30초마다 저장해 재시작에도 이어진다. */
 class DataMeter(ctx: Context) {

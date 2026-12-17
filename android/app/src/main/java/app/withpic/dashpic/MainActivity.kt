@@ -44,6 +44,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -88,6 +89,7 @@ class MainActivity : ComponentActivity() {
         if (need.isNotEmpty()) perms.launch(need.toTypedArray())
         else if (prefs.autoStart && !Bus.state.value.running) RelayService.start(this)
 
+        lifecycleScope.launch { Updater.check(prefs) }
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(
                 primary = Accent, onPrimary = Color.White, background = Bg, surface = Card, onSurface = Txt,
@@ -179,11 +181,25 @@ private fun App(prefs: Prefs) {
 @Composable
 private fun HomeScreen(st: UiState, prefs: Prefs, goTab: (Int) -> Unit) {
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        st.update?.let { u -> item { UpdateBanner(u, st.updating) } }
         item { StatusHero(st, prefs, goTab) }
         item { Pipeline(st, prefs) }
         item { DriveCard(st) }
         item { StatsRow(st) }
         item { LiveCard(st, prefs) }
+    }
+}
+
+@Composable
+private fun UpdateBanner(u: AppUpdate, updating: String?) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFF1C2A44)).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("새 버전 v${u.versionName}", color = Txt, fontWeight = FontWeight.Bold)
+            Text(updating ?: "현재 v${BuildInfo.VERSION} · %.1f MB".format(u.size / 1e6), color = Muted, fontSize = 12.sp)
+        }
+        Button(enabled = updating == null, onClick = { scope.launch { Updater.install(ctx, u) } }) { Text("업데이트") }
     }
 }
 
@@ -436,7 +452,19 @@ private fun SettingsScreen(prefs: Prefs) {
                 Field("폰 토큰", token, secret = true) { token = it }
             }
         }
-        item {
+        if (prefs.managed) item {
+            Panel("관리자 설정 (서버에서 받음)") {
+                Text("업로드·저장·GPS 설정은 웹 관리 UI(관리 탭 → 폰 동작)에서 바꿉니다. 바꾸면 폰에 바로 적용됩니다.", color = Muted, fontSize = 13.sp)
+                Kv("서버 업로드", when (prefs.uploadPolicy) { "all" -> "전체"; "none" -> "안 함"; else -> "충격·주차만" })
+                Kv("하루 업로드 한도", if (prefs.dailyCapMb == 0L) "무제한" else "${prefs.dailyCapMb} MB")
+                Kv("일반 클립 중 후방 업로드", if (prefs.uploadRearOnNormal) "예" else "아니오")
+                Kv("일반 주행 클립 폰에 받기", if (prefs.downloadNormal) "예" else "아니오")
+                Kv("폰 저장 상한", "${prefs.maxLocalGb} GB")
+                Kv("폰 GPS 전송", if (prefs.phoneGps) "예" else "아니오")
+                Kv("대시캠 상태 주기", "${prefs.telemetrySec}초")
+            }
+        }
+        if (!prefs.managed) item {
             Panel("서버 업로드") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("events" to "충격·주차만", "all" to "전체", "none" to "안 함").forEach { (k, l) ->
@@ -448,7 +476,7 @@ private fun SettingsScreen(prefs: Prefs) {
                 Toggle("일반 주행 클립 중 후방만 업로드", rear) { rear = it }
             }
         }
-        item {
+        if (!prefs.managed) item {
             Panel("폰 저장") {
                 Toggle("일반 주행 클립도 폰에 받기", normal) { normal = it }
                 Field("폰 저장 상한 (GB, 넘으면 오래된 주행 클립부터 삭제)", maxGb, number = true) { maxGb = it.filter(Char::isDigit) }
@@ -457,7 +485,7 @@ private fun SettingsScreen(prefs: Prefs) {
         item {
             Panel("동작") {
                 Toggle("앱을 열면 중계 자동 시작", auto) { auto = it }
-                Toggle("폰 GPS도 함께 전송", phoneGps) { phoneGps = it }
+                if (!prefs.managed) Toggle("폰 GPS도 함께 전송", phoneGps) { phoneGps = it }
             }
         }
         item {
@@ -480,15 +508,17 @@ private fun SettingsScreen(prefs: Prefs) {
         item {
             Button(modifier = Modifier.fillMaxWidth().height(52.dp), onClick = {
                 prefs.serverUrl = server.trim().trimEnd('/'); prefs.agentToken = token.trim()
-                prefs.uploadPolicy = policy; prefs.dailyCapMb = cap.toLongOrNull() ?: 0L; prefs.uploadRearOnNormal = rear
-                prefs.downloadNormal = normal; prefs.maxLocalGb = (maxGb.toLongOrNull() ?: 20L).coerceAtLeast(1)
-                prefs.autoStart = auto; prefs.phoneGps = phoneGps
+                if (!prefs.managed) {
+                    prefs.uploadPolicy = policy; prefs.dailyCapMb = cap.toLongOrNull() ?: 0L; prefs.uploadRearOnNormal = rear
+                    prefs.downloadNormal = normal; prefs.maxLocalGb = (maxGb.toLongOrNull() ?: 20L).coerceAtLeast(1); prefs.phoneGps = phoneGps
+                }
+                prefs.autoStart = auto
                 prefs.ssidManual = if (adv) ssid.trim() else ""; prefs.wifiPass = pass; prefs.camHost = host.trim().ifBlank { prefs.camHost }
                 Bus.set { it.copy(toast = "저장했습니다" + if (it.running) " · 중계를 다시 시작합니다" else "") }
                 if (Bus.state.value.running) restartRelay(ctx)
             }) { Text("저장", fontSize = 16.sp) }
         }
-        item { Text("대시픽 v${BuildInfo.VERSION} · 최신 APK: github.com/lcscom/dashpic/releases", color = Muted, fontSize = 12.sp) }
+        item { Text("대시픽 v${BuildInfo.VERSION} (빌드 ${BuildInfo.CODE}) · 앱 설치 주소 ${prefs.serverUrl}/app", color = Muted, fontSize = 12.sp) }
     }
 }
 

@@ -90,6 +90,21 @@ class Tunnel(
         return b.array().toByteString()
     }
 
+    /** 관리 UI의 '폰 동작' 설정을 적용(서버가 연결 시·변경 시 보냄) */
+    private fun applyConfig(o: JSONObject) {
+        val before = listOf(prefs.uploadPolicy, prefs.dailyCapMb, prefs.uploadRearOnNormal, prefs.downloadNormal, prefs.maxLocalGb, prefs.phoneGps, prefs.telemetrySec)
+        o.optString("uploadPolicy").takeIf { it in setOf("events", "all", "none") }?.let { prefs.uploadPolicy = it }
+        if (o.has("dailyCapMb")) prefs.dailyCapMb = o.optLong("dailyCapMb", prefs.dailyCapMb)
+        if (o.has("uploadRearOnNormal")) prefs.uploadRearOnNormal = o.optBoolean("uploadRearOnNormal")
+        if (o.has("downloadNormal")) prefs.downloadNormal = o.optBoolean("downloadNormal")
+        if (o.has("maxLocalGb")) prefs.maxLocalGb = o.optLong("maxLocalGb", prefs.maxLocalGb).coerceAtLeast(1)
+        if (o.has("phoneGps")) prefs.phoneGps = o.optBoolean("phoneGps")
+        if (o.has("telemetrySec")) prefs.telemetrySec = o.optLong("telemetrySec", prefs.telemetrySec).coerceIn(3, 600)
+        prefs.managed = true
+        val after = listOf(prefs.uploadPolicy, prefs.dailyCapMb, prefs.uploadRearOnNormal, prefs.downloadNormal, prefs.maxLocalGb, prefs.phoneGps, prefs.telemetrySec)
+        if (before != after) { Bus.log("서버 설정 적용: 업로드 ${prefs.uploadPolicy}, 한도 ${prefs.dailyCapMb}MB"); Bus.set { it.copy(toast = "관리자 설정이 적용되었습니다") } }
+    }
+
     private fun closeAll() { socks.values.forEach { runCatching { it.close() } }; socks.clear() }
 
     private val listener = object : WebSocketListener() {
@@ -104,6 +119,7 @@ class Tunnel(
 
         override fun onMessage(webSocket: WebSocket, text: String) {
             val o = runCatching { JSONObject(text) }.getOrNull() ?: return
+            if (o.optString("t") == "config") { applyConfig(o); return }
             if (o.optString("t") == "cmd") scope.launch {
                 val res = runCatching { onCmd(o) }.getOrElse { JSONObject().put("ok", false).put("error", it.message) }
                 webSocket.send(res.put("t", "cmdres").put("id", o.optString("id")).toString())

@@ -89,6 +89,7 @@ class RelayService : Service() {
         scope.launch { telemetryLoop() }
         scope.launch { statusLoop() }
         scope.launch { autoPairLoop() }
+        scope.launch { updateLoop() }
         if (hasLoc && prefs.phoneGps) startPhoneGps()
         return START_STICKY
     }
@@ -156,6 +157,27 @@ class RelayService : Service() {
                 n++
             }
             delay(prefs.telemetrySec * 1000)
+        }
+    }
+
+    /** 서버에 새 앱 버전이 있는지 6시간마다 확인(서버 연결 직후에도 한 번) → 알림 */
+    private suspend fun updateLoop() {
+        delay(20_000)
+        var notified = 0
+        while (scope.isActive) {
+            val u = runCatching { Updater.check(prefs) }.getOrNull()
+            if (u != null && u.versionCode != notified) {
+                notified = u.versionCode
+                val nm = getSystemService(NotificationManager::class.java)
+                nm.createNotificationChannel(NotificationChannel("update", "앱 업데이트", NotificationManager.IMPORTANCE_DEFAULT))
+                nm.notify(2, Notification.Builder(this, "update")
+                    .setContentTitle("대시픽 새 버전 v${u.versionName}")
+                    .setContentText("눌러서 업데이트하세요")
+                    .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                    .setContentIntent(PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+                    .setAutoCancel(true).build())
+            }
+            delay(6 * 3600_000L)
         }
     }
 

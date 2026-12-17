@@ -24,44 +24,51 @@
 - **폰 상태**: 배터리·충전·오늘 업로드·라이브 중계량을 보고하고, 배터리가 15% 이하로 떨어지면 알립니다.
 - **보존 정책**: 일반 클립 7일, 이벤트 클립 180일, 위치 기록 730일이 기본값이고, 클립 전체 용량 상한도 설정할 수 있습니다.
 
-## 1. 서버 VM (원클릭)
+## 1. 서버 VM — 설치는 한 줄, 설정은 전부 관리 UI
 
-권장 사양: Ubuntu 22.04/24.04 또는 Debian 12, 2 vCPU, 2–4 GB RAM. 외부로 여는 포트는 없습니다.
+서버는 받아서 실행만 합니다. VM에는 실행 환경만 깔고, 설정은 모두 웹 관리 UI(관리 탭)에서 합니다.
 
-1. Cloudflare Zero Trust → Networks → Tunnels → **Create tunnel (cloudflared)** → 토큰 복사
-2. 그 터널의 Public Hostname을 `dashpic.withpic.app` → `HTTP` / `hub:8080`으로 설정
-3. VM에서 한 줄 실행:
-   ```bash
-   curl -fsSL https://raw.githubusercontent.com/lcscom/dashpic/main/deploy/install.sh | sudo bash
-   ```
-   토큰을 미리 넘기려면 `... | sudo bash -s -- --cf-token eyJ...`처럼 실행합니다. 토큰을 넘기지 않으면 실행 중에 물어봅니다.
+```bash
+curl -fsSL https://raw.githubusercontent.com/lcscom/dashpic/main/deploy/install.sh | sudo bash
+```
 
-설치 스크립트는 패키지·Docker 설치, 코드 받기(`/opt/dashpic/src`), 비밀값 생성(`/opt/dashpic/.env`), 빌드·실행, hub와 터널·도메인 연결 확인까지 진행합니다. 마지막에 **웹 로그인 정보**와 **폰 앱 설정 QR**을 출력합니다. 다시 실행하면 코드만 갱신하고, 설정과 데이터(`/opt/dashpic/data`)는 유지합니다.
+1. 설치가 끝나면 `http://<VM 내부 IP>:8080`과 **설정 코드(6자리)**가 출력됩니다.
+2. 같은 네트워크의 브라우저로 열어 설정 코드로 **관리자 계정**을 만듭니다.
+3. **관리 탭 → Cloudflare 연결 → 로그인으로 연결**을 누르면 나타나는 링크에서 Cloudflare에 로그인하고 도메인(withpic.app)을 승인합니다. 터널 생성, `dashpic.withpic.app` DNS 연결, 서비스 설치까지 자동으로 진행됩니다. 대시보드에서 직접 만든 터널이 있으면 토큰을 붙여넣어도 됩니다(Public Hostname은 `http://localhost:8080`).
+4. **관리 탭 → 폰 연결**의 QR을 폰 카메라로 찍으면 앱 연결이 끝납니다. 앱 설치 주소는 `https://dashpic.withpic.app/app`입니다.
 
-관리 명령:
+관리 UI에서 하는 일:
 
-| 명령 | 설명 |
+| 영역 | 내용 |
 |---|---|
-| `dashpic status` | 컨테이너 상태·헬스·데이터 용량 |
-| `dashpic logs [hub\|mediamtx\|cloudflared]` | 로그 |
-| `sudo dashpic update` | 최신 코드로 재빌드 |
-| `sudo dashpic qr` | 폰 설정 QR 다시 표시 |
-| `sudo dashpic password [새 비밀번호]` | 웹 비밀번호 변경(기존 세션 만료) |
-| `sudo dashpic token` | 폰 토큰 재발급 |
-| `sudo dashpic tunnel <토큰>` | Cloudflare 터널 설정·교체 |
-| `sudo dashpic backup` | 설정·DB 백업 |
-| `sudo dashpic env` | `.env` 편집 후 적용 |
+| 시스템·자동 업데이트 | 서버 버전·코드 커밋·마지막 확인/업데이트, 자동 업데이트 켜기/끄기·브랜치, 지금 업데이트, 재시작, 에이전트 로그 |
+| Cloudflare 연결 | 공개 주소, 로그인으로 연결(링크 한 번) / 토큰으로 연결 / 해제, 연결 상태 |
+| 폰 연결·앱 배포 | 폰 설정 QR, 토큰 재발급, 폰 상태, 서버의 최신 APK·설치 QR |
+| 폰 동작 | 업로드 범위·하루 한도·후방 업로드·폰 저장 상한·폰 GPS·대시캠 상태 주기 → **저장 즉시 폰에 적용** |
+| 알림 | ntfy·웹훅, 대시캠 전원 알림, 폰 끊김·배터리 기준, 테스트 알림 |
+| 보존·라이브 | 클립·위치 보존 기간, 용량 상한, 라이브 경로(저장 즉시 MediaMTX에 적용) |
+| 지오펜스·계정 | 지오펜스, 관리자 비밀번호 변경 |
 
-푸시 알림을 받으려면 `sudo dashpic env`에서 `NTFY_URL=https://ntfy.sh/<추측하기 어려운 토픽>`을 넣고, 폰의 ntfy 앱에서 그 토픽을 구독하세요. Cloudflare Access를 걸 경우 `/agent`와 `/api/upload*`는 예외로 두세요(폰은 Bearer 토큰으로 인증합니다).
+### 자동 업데이트 구조
+
+```
+GitHub lcscom/dashpic ──(3분마다 확인)──▶ VM 호스트 에이전트(deploy/agent.py, systemd timer)
+   │ server/·deploy/ 변경 → 받아서 docker compose 재빌드          android/만 변경 → 재빌드 없음
+   └ GitHub Actions가 APK 빌드·Release ─▶ 에이전트가 받아 /app 에 배치 ─▶ 폰 앱이 새 버전 안내
+관리 UI 요청(터널 연결·지금 업데이트·재시작) ─파일─▶ 에이전트가 즉시 실행(systemd path)
+```
+
+VM 점검·비상용 명령(`dashpic`): `status`, `logs [hub|mediamtx|agent|cloudflared]`, `sudo dashpic update`, `sudo dashpic setup-code`, `sudo dashpic reset-admin`(비밀번호 분실), `sudo dashpic qr`, `sudo dashpic backup`.
 
 ## 2. 안드로이드 앱
 
 - **빌드**: 이 저장소에 push하면 GitHub Actions(`android-apk`)가 debug APK를 만들어 Artifacts에 올립니다. Android Studio에서 `android/` 폴더를 열어도 됩니다. Android 10 이상이 필요합니다.
-- **서버 연결**: 서버 설치 마지막 화면(또는 웹 → 설정 탭)의 QR을 폰 기본 카메라로 찍으면 앱이 열리면서 서버 주소와 토큰이 자동 저장됩니다(`dashpic://setup` 딥링크).
+- **서버 연결**: 웹 → 관리 탭의 QR을 폰 기본 카메라로 찍으면 앱이 열리면서 서버 주소와 토큰이 자동 저장됩니다(`dashpic://setup` 딥링크).
 - **화면**: 하단 탭 4개
   - 홈: 연결 흐름(대시캠 → 폰 → 서버)과 지금 할 일, 속도, 받음·올림 통계, 실시간 미리보기
   - 클립: 폰에 받은 클립 재생, 서버로 직접 올리기
-  - 설정: 업로드 범위·한도, 폰 저장 상한, 자동 시작
+  - 설정: 서버 연결, 자동 시작, 대시캠 Wi-Fi 직접 지정. 업로드·저장·GPS 설정은 서버(관리 UI)가 내려보내며, 앱에서는 읽기 전용으로 표시합니다.
+- **자동 업데이트**: 앱이 서버의 `/api/app/latest`를 확인해 새 버전이면 홈 배너와 알림으로 안내하고, 누르면 받아서 설치 화면을 엽니다. 덮어 설치하려면 빌드가 고정 서명 키로 서명되어야 하므로, GitHub 비밀값 `DASHPIC_KEYSTORE_B64`·`DASHPIC_KEYSTORE_PASS`가 필요합니다.
   - 진단: 진단 실행, 페어링, 대시캠 상태값, 로그
 - **대시캠 Wi-Fi 자동 연결**(`Links.kt`):
   1. 폰이 이미 시스템 Wi-Fi로 대시캠에 붙어 있으면(SSID가 `70mai`로 시작하거나, 게이트웨이가 알려진 대시캠 IP) 그 연결을 그대로 씁니다.
@@ -95,15 +102,13 @@ A810은 Novatek NT98529 기반이고, 공개 자료만으로는 아래 항목이
 
 | 경로 | 인증 | 설명 |
 |---|---|---|
-| `GET /`, `/login` | 쿠키 세션(또는 Basic) | 웹 뷰어 |
-| `WS /agent` | Bearer | 폰 연결(JSON 메시지 + 터널 바이너리) |
-| `GET/POST /api/upload[/status]` | Bearer | 이어 올리기(offset이 맞지 않으면 409와 현재 크기) |
-| `GET /api/stream` | 세션 | SSE 실시간 |
-| `GET /api/state` `/api/car` `/api/stats` `/api/days` | 세션 | 상태·내 차·통계·날짜 목록 |
-| `GET /api/trips?day=` `/api/track?day=` `?trip=` `?from=&to=` | 세션 | 주행·궤적 |
-| `GET /api/clips?day=&kind=` `/api/clipgps/<이름>` | 세션 | 클립(전·후방 묶음)·클립 구간 위치 |
-| `GET /api/alerts` · `GET/POST/DELETE /api/geofences` | 세션 | 알림·지오펜스 |
-| `POST /api/cmd {cgi, params}` | 세션 | 원격 명령(폰의 허용 목록 안에서만) |
+| `GET /setup` `POST /setup` | 설정 코드 | 첫 실행 관리자 생성 |
+| `GET /`, `/login` | 세션 | 웹 |
+| `GET /app` `/app/dashpic.apk` `/api/app/latest` | 없음 | 앱 설치·자동 업데이트 |
+| `WS /agent` · `/api/upload[/status]` | 폰 토큰 | 폰 연결·클립 이어 올리기 |
+| `GET /api/stream` `/api/state` `/api/car` `/api/stats` `/api/days` `/api/trips` `/api/track` `/api/clips` `/api/clipgps/<이름>` `/api/alerts` | 세션 | 실시간·기록 |
+| `GET/POST/DELETE /api/geofences` · `POST /api/cmd` | 세션 | 지오펜스·원격 명령 |
+| `GET/PUT /api/admin/settings` · `POST /api/admin/token` `/api/admin/password` `/api/admin/control` `/api/admin/test-alert` · `GET /api/admin/system` · `GET /api/setup-qr[?kind=app]` | 세션 | 관리 |
 | `GET /hls/{cam,cam2}/index.m3u8` | 세션 | 라이브 |
 
 ## 5. 개발·테스트
@@ -113,6 +118,7 @@ cd server && npm ci
 PORT=8099 AGENT_TOKEN=agenttok VIEW_PASS=viewpass DATA_DIR=/tmp/dp NTFY_URL=http://127.0.0.1:8098/t PHONE_OFFLINE_ALERT_S=2 node --no-warnings server.js &
 node test/e2e.js .      # 터널·업로드·원격 명령
 node test/e2e2.js .     # 로그인·주행 분할·지오펜스·알림·썸네일·주차·오프라인 버퍼·보존
+# 관리 UI 흐름(새 DB): PORT=8099 DATA_DIR=/tmp/dp3 node --no-warnings server.js &  →  DATA_DIR=/tmp/dp3 node test/e2e3.js .
 ```
 
 ## 참고 자료

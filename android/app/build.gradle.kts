@@ -11,13 +11,25 @@ android {
         applicationId = "app.withpic.dashpic"
         minSdk = 29          // WifiNetworkSpecifier(카메라 Wi-Fi 로컬 연결) 최소 API
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.4.0"
+        versionCode = (System.getenv("VERSION_CODE") ?: "6").toInt()   // CI가 빌드 번호로 채움
+        versionName = "0.5.0"
+    }
+    // 고정 서명 키: CI가 GitHub 비밀값(DASHPIC_KEYSTORE_B64/PASS)을 파일로 풀어 경로를 넘긴다.
+    // 같은 키로 서명해야 새 버전을 덮어 설치(자동 업데이트)할 수 있다. 없으면 기본 디버그 키.
+    val ks = System.getenv("DASHPIC_KEYSTORE")?.let { file(it) }?.takeIf { it.exists() }
+    signingConfigs {
+        if (ks != null) create("dashpic") {
+            storeFile = ks
+            storePassword = System.getenv("DASHPIC_KEYSTORE_PASS")
+            keyAlias = "dashpic"
+            keyPassword = System.getenv("DASHPIC_KEYSTORE_PASS")
+        }
     }
     buildTypes {
+        debug { if (ks != null) signingConfig = signingConfigs.getByName("dashpic") }
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (ks != null) "dashpic" else "debug")
         }
     }
     compileOptions {
@@ -25,7 +37,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
 }
 
 dependencies {

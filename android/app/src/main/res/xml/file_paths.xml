@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- 앱 업데이트 APK(설치 화면에 넘김) -->
+    <cache-path name="updates" path="updates/" />
+</paths>

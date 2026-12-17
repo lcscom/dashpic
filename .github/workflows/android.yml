@@ -14,20 +14,32 @@ jobs:
         with: { distribution: temurin, java-version: "17" }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.11.1" }
+      - name: Signing key
+        env:
+          KS_B64: ${{ secrets.DASHPIC_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KS_B64" ]; then echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/dashpic.jks"; echo "DASHPIC_KEYSTORE=$RUNNER_TEMP/dashpic.jks" >> "$GITHUB_ENV"; echo "고정 서명 키 사용";
+          else echo "::warning::DASHPIC_KEYSTORE_B64 비밀값이 없어 임시 디버그 키로 서명합니다(덮어 설치 불가)"; fi
       - name: Build debug APK
         working-directory: android
+        env:
+          VERSION_CODE: ${{ github.run_number }}0   # 빌드 번호×10: 이전 수동 번호(최대 5)보다 항상 크게
+          DASHPIC_KEYSTORE_PASS: ${{ secrets.DASHPIC_KEYSTORE_PASS }}
         run: gradle --no-daemon assembleDebug
       - name: Name APK
         run: |
           VER=$(grep -oP 'versionName = "\K[^"]+' android/app/build.gradle.kts)
+          CODE="${{ github.run_number }}0"
           echo "VER=$VER" >> "$GITHUB_ENV"
           mkdir -p out
           cp android/app/build/outputs/apk/debug/app-debug.apk "out/dashpic-${VER}-debug.apk"
           cp android/app/build/outputs/apk/debug/app-debug.apk "out/dashpic-debug.apk"
+          # 서버 에이전트가 읽는 버전 정보(앱 자동 업데이트 판단용)
+          printf '{"versionName":"%s","versionCode":%s}\n' "$VER" "$CODE" > out/version.json
       - uses: actions/upload-artifact@v4
         with:
           name: dashpic-debug-apk
-          path: out/*.apk
+          path: out/*
       # 폰에서 바로 받기: https://github.com/lcscom/dashpic/releases/latest/download/dashpic-debug.apk
       - name: Publish release
         if: github.ref == 'refs/heads/main'
@@ -37,4 +49,6 @@ jobs:
           name: 대시픽 ${{ env.VER }} (빌드 ${{ github.run_number }})
           body: "디버그 APK. 폰에서 dashpic-debug.apk를 받아 설치하세요(출처를 알 수 없는 앱 설치 허용 필요)."
           make_latest: "true"
-          files: out/*.apk
+          files: |
+            out/*.apk
+            out/version.json
