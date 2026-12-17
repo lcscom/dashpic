@@ -47,6 +47,10 @@ class CamApi(private val prefs: Prefs, private val http: () -> OkHttpClient?) {
         }
 
         fun ok(body: String?): Boolean = json(body)?.optString("ResultCode") == "0"
+
+        /** 실기기(A810, 2026-12) 확인: 인증 없는 요청·잘못된 서명에 ResultCode -6677로 답한다. */
+        const val RC_AUTH = "-6677"
+        fun needsAuth(body: String?): Boolean = json(body)?.optString("ResultCode") == RC_AUTH
     }
 
     private val base get() = "http://${prefs.camHost}"
@@ -59,17 +63,32 @@ class CamApi(private val prefs: Prefs, private val http: () -> OkHttpClient?) {
         }
     } catch (e: IOException) { if (!timeoutOk) throw e; null }
 
-    /** 서명 요청. 토큰이 없으면 M310 스타일 무인증 요청(-act=get)으로 대체한다. */
+    private var authFails = 0
+
+    /**
+     * 서명 요청. 토큰이 없으면 무인증 요청(-act=get, M310 방식)을 보내 보고, -6677이면 페어링이 필요하다고 표시한다.
+     * 토큰이 있는데 -6677이 연속 3번 오면(대시캠 초기화·다른 폰 페어링 등) 토큰을 버리고 다시 페어링하게 한다.
+     */
     fun call(cgi: String, params: List<Pair<String, String>> = emptyList()): String? {
         val token = prefs.camToken
-        if (token.isEmpty()) {
+        val body = if (token.isEmpty()) {
             val q = (listOf("act" to "get") + params).joinToString("&") { "-${it.first}=${it.second}" }
-            return getText("$base/cgi-bin/$cgi?$q")
+            getText("$base/cgi-bin/$cgi?$q")
+        } else {
+            val ts = System.currentTimeMillis() / 1000
+            val q = (params + ("timestamp" to ts.toString())).joinToString("") { "&-${it.first}=${it.second}" }
+            val sign = md5("$cgi?$q$token")
+            getText("$base/cgi-bin/$cgi?$q&-signkey=$sign")
         }
-        val ts = System.currentTimeMillis() / 1000
-        val q = (params + ("timestamp" to ts.toString())).joinToString("") { "&-${it.first}=${it.second}" }
-        val sign = md5("$cgi?$q$token")
-        return getText("$base/cgi-bin/$cgi?$q&-signkey=$sign")
+        if (needsAuth(body)) {
+            if (token.isEmpty()) Bus.set { it.copy(needPair = true) }
+            else if (++authFails >= 3) {
+                Bus.log("대시캠이 저장된 인증을 거부함 → 다시 페어링 필요")
+                prefs.camToken = ""; authFails = 0
+                Bus.set { it.copy(paired = false, needPair = true) }
+            }
+        } else if (body != null) authFails = 0
+        return body
     }
 
     /**
@@ -83,21 +102,24 @@ class CamApi(private val prefs: Prefs, private val http: () -> OkHttpClient?) {
         val ts = res?.optString("timestamp").orEmpty()
         if (token.isEmpty() || ts.isEmpty()) {
             Bus.log("페어링 실패: BindByBanya 응답 = ${bind?.take(200)}")
+            Bus.set { it.copy(pairing = null) }
             return false
         }
         onWait("대시캠에서 연결 승인 버튼을 눌러 주세요 (60초)")
+        Bus.set { it.copy(pairing = "대시캠 화면·음성 안내에 따라 대시캠 버튼을 눌러 승인하세요 (60초)") }
         repeat(30) {
             val c = getText("$base/cgi-bin/UserconfirmByBanya.cgi?&-timestamp=$ts&-signkey=${md5(ts + SALT)}")
             if (ok(c)) {
                 prefs.camToken = token
                 prefs.camUserId = uid
                 Bus.log("페어링 완료")
-                Bus.set { it.copy(paired = true) }
+                Bus.set { it.copy(paired = true, needPair = false, pairing = null) }
                 return true
             }
             delay(2000)
         }
-        Bus.log("페어링 시간 초과")
+        Bus.log("페어링 시간 초과 — 대시캠 버튼 승인이 없었음")
+        Bus.set { it.copy(pairing = null) }
         return false
     }
 

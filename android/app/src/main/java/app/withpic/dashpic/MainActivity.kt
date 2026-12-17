@@ -87,10 +87,10 @@ private fun Screen(prefs: Prefs) {
                 Button(onClick = { if (st.running) RelayService.stop(ctx) else RelayService.start(ctx) }) {
                     Text(if (st.running) "중지" else "시작")
                 }
-                OutlinedButton(enabled = st.camLinked, onClick = {
+                OutlinedButton(enabled = st.camLinked && st.pairing == null, onClick = {
                     val svc = RelayService.instance ?: return@OutlinedButton
-                    scope.launch(Dispatchers.IO) { svc.api.pair { Bus.log(it) } }
-                }) { Text("페어링") }
+                    scope.launch(Dispatchers.IO) { svc.pairNow("수동") }
+                }) { Text(if (st.paired) "다시 페어링" else "페어링") }
                 OutlinedButton(enabled = st.camLinked, onClick = {
                     val svc = RelayService.instance ?: return@OutlinedButton
                     scope.launch {
@@ -124,6 +124,9 @@ private fun WifiCard(st: UiState) {
     Panel("대시캠 Wi-Fi (자동 검색)") {
         Kv("상태", st.wifiStatus)
         if (st.nearby.isNotEmpty()) Kv("주변 대시캠", st.nearby.joinToString(", "))
+        if (st.pairing != null) Text(st.pairing, color = Color(0xFF5BD69A), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        else if (st.needPair && !st.paired) Text("대시캠 인증이 필요합니다. 정차하면 자동으로 페어링을 요청하고, 대시캠에 승인 안내가 뜨면 대시캠 버튼을 누르세요. 바로 하려면 [페어링]을 누르세요.",
+            color = Color(0xFFFFC35A), fontSize = 12.sp)
         if (st.needPassword) {
             Text("기본 비밀번호(12345678)가 맞지 않습니다. 대시캠 설정 화면의 Wi-Fi 비밀번호를 한 번만 입력하세요.",
                 color = Color(0xFFFFC35A), fontSize = 12.sp)

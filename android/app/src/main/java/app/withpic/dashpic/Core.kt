@@ -85,9 +85,12 @@ data class UiState(
     val wifiStatus: String = "대기",
     val nearby: List<String> = emptyList(),
     val needPassword: Boolean = false,
+    /** 대시캠이 -6677(인증 필요)로 답함 → 페어링 필요 */
+    val needPair: Boolean = false,
+    val pairing: String? = null,
 )
 
-object BuildInfo { const val VERSION = "0.3.0" }
+object BuildInfo { const val VERSION = "0.3.1" }
 
 /** 하루 단위 데이터 사용량(KST 자정 초기화). 메모리에서 세고 30초마다 저장해 재시작에도 이어진다. */
 class DataMeter(ctx: Context) {

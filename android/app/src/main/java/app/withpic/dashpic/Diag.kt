@@ -31,7 +31,9 @@ object Diag {
 
         val savedToken = prefs.camToken
         prefs.camToken = ""
-        out += "무인증 getdeviceattr → ${api.call("getdeviceattr.cgi")?.take(200) ?: "응답 없음"}"
+        val unsigned = api.call("getdeviceattr.cgi")
+        out += "무인증 getdeviceattr → ${unsigned?.take(200) ?: "응답 없음"}" +
+            if (CamApi.needsAuth(unsigned)) "  ← -6677 = 인증 필요(페어링하면 해결)" else ""
         prefs.camToken = savedToken
         if (savedToken.isNotEmpty()) {
             out += "서명 getdeviceattr → ${api.call("getdeviceattr.cgi")?.take(200) ?: "응답 없음"}"

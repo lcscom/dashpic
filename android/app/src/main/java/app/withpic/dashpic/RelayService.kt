@@ -88,6 +88,7 @@ class RelayService : Service() {
         scope.launch { gpsLoop() }
         scope.launch { telemetryLoop() }
         scope.launch { statusLoop() }
+        scope.launch { autoPairLoop() }
         if (hasLoc && prefs.phoneGps) startPhoneGps()
         return START_STICKY
     }
@@ -136,11 +137,14 @@ class RelayService : Service() {
             if (links.camHttp != null) {
                 val data = JSONObject()
                 val short = linkedMapOf<String, String>()
-                val list = CamApi.TELEMETRY + if (n % 6 == 0) CamApi.SLOW else emptyList()
+                // 페어링 전에는 대시캠이 모든 상태 요청을 -6677로 거부한다(A810 실측) → 인증 확인용 1건만 보낸다
+                val list = if (prefs.camToken.isEmpty()) listOf("getdeviceattr.cgi")
+                           else CamApi.TELEMETRY + if (n % 6 == 0) CamApi.SLOW else emptyList()
                 for (cgi in list) {
                     val body = runCatching { api.call(cgi) }.getOrNull() ?: continue
                     val j = CamApi.json(body)
                     if (j != null && j.optString("ResultCode") == "-4444") continue   // 이 모델에 없는 명령
+                    if (CamApi.needsAuth(body)) continue                              // 인증 필요 → 페어링 루프가 처리
                     data.put(cgi.removeSuffix(".cgi"), j ?: body.take(2000))
                     short[cgi.removeSuffix(".cgi")] = (j?.opt("Result") ?: body).toString().take(160)
                 }
@@ -152,6 +156,40 @@ class RelayService : Service() {
                 n++
             }
             delay(prefs.telemetrySec * 1000)
+        }
+    }
+
+    /** 수동(버튼)·자동 페어링이 겹치지 않게 하나만 실행 */
+    private val pairLock = kotlinx.coroutines.sync.Mutex()
+    suspend fun pairNow(source: String): Boolean {
+        if (!pairLock.tryLock()) return false
+        return try {
+            Bus.log("페어링 시작($source)")
+            Bus.set { it.copy(pairing = "대시캠에 연결 승인 요청 중…") }
+            api.pair { Bus.log(it) }.also { if (it) tunnel.send(JSONObject().put("t", "hello").put("paired", true).put("app", BuildInfo.VERSION)) }
+        } finally { Bus.set { it.copy(pairing = null) }; pairLock.unlock() }
+    }
+
+    /**
+     * 대시캠이 인증을 요구하면(-6677) 정차 중일 때 자동으로 페어링을 건다.
+     * 대시캠이 승인 안내를 띄우면 운전자가 버튼을 눌러야 하므로 주행 중(5 km/h 이상)에는 시작하지 않는다.
+     * 실패하면 5분 뒤 다시 시도하고, 대시캠 Wi-Fi가 새로 연결되면 바로 다시 시도한다.
+     */
+    private suspend fun autoPairLoop() {
+        var lastTry = 0L
+        var lastCamNet: android.net.Network? = null
+        while (scope.isActive) {
+            val st = Bus.state.value
+            if (links.cam != lastCamNet) { lastCamNet = links.cam; lastTry = 0 }
+            val speed = st.phoneGps?.takeIf { System.currentTimeMillis() / 1000 - it.ts < 30 }?.speedKmh
+                ?: st.camGps?.takeIf { it.fix }?.speedKmh
+            val stopped = speed == null || speed < 5
+            if (links.camHttp != null && prefs.camToken.isEmpty() && st.needPair && st.pairing == null &&
+                stopped && System.currentTimeMillis() - lastTry > 5 * 60_000) {
+                lastTry = System.currentTimeMillis()
+                pairNow("자동")
+            }
+            delay(5000)
         }
     }
 
