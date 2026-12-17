@@ -5,7 +5,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const { parseClip, now } = require('./util');
 
-function create({ db, env, log, broadcast }) {
+function create({ db, env, cfg, log, broadcast }) {
   const clipsDir = path.join(env.DATA_DIR, 'clips');
   const postersDir = path.join(env.DATA_DIR, 'posters');
   fs.mkdirSync(clipsDir, { recursive: true });
@@ -45,10 +45,10 @@ function create({ db, env, log, broadcast }) {
 
   /** 보존 정책: 일반 주행 N일, 이벤트·주차 M일, 전체 용량 상한(일반 → 오래된 순으로 삭제) */
   function retention() {
-    const t = now();
-    const keepNormal = +(env.RETAIN_DAYS_NORMAL || 7) * 86400;
-    const keepEvent = +(env.RETAIN_DAYS_EVENT || 180) * 86400;
-    const cap = +(env.MAX_CLIPS_GB || 0) * 1e9;
+    const t = now(), s = cfg();
+    const keepNormal = s.retainDaysNormal * 86400;
+    const keepEvent = s.retainDaysEvent * 86400;
+    const cap = s.maxClipsGb * 1e9;
     const del = (row, why) => {
       for (const f of [fileOf(row.name), fileOf(row.name) + '.part', posterOf(row.name)]) if (f && fs.existsSync(f)) fs.rmSync(f);
       db.prepare('DELETE FROM clips WHERE name = ?').run(row.name);
@@ -61,7 +61,7 @@ function create({ db, env, log, broadcast }) {
       const order = db.prepare("SELECT name, size, kind FROM clips WHERE on_server = 1 ORDER BY (kind <> 'NO'), ts").all();
       for (const r of order) { if (used <= cap) break; used -= r.size; del(r, '용량 상한'); }
     }
-    const gpsDays = +(env.RETAIN_DAYS_GPS || 730);
+    const gpsDays = s.retainDaysGps;
     db.prepare('DELETE FROM gps WHERE ts < ?').run(t - gpsDays * 86400);
     // 빈 날짜 폴더 정리
     for (const d of fs.readdirSync(clipsDir)) { const p = path.join(clipsDir, d); if (fs.statSync(p).isDirectory() && !fs.readdirSync(p).length) fs.rmdirSync(p); }

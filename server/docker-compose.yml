@@ -1,17 +1,18 @@
-# dashpic.withpic.app 운영 스택: hub(중계) + mediamtx(RTSP→HLS) + cloudflared(외부 노출)
-# 외부로 여는 포트는 없다. 모든 접속은 Cloudflare Tunnel → hub:8080 로만 들어온다.
+# 대시픽 서버 스택: hub(중계·웹·관리 UI) + mediamtx(라이브 변환)
+# 외부 노출은 호스트의 cloudflared(관리 UI에서 연결)가 맡는다. 8080은 처음 설정용으로 내부망에만 연다.
+# 설정은 .env가 아니라 관리 UI(DB)에서 한다. 코드는 호스트 에이전트가 3분마다 GitHub에서 받아 갱신한다.
 services:
   hub:
     build: .
     restart: unless-stopped
-    env_file: .env
     environment:
       DATA_DIR: /data
       MEDIAMTX_HLS: http://mediamtx:8888
+      MEDIAMTX_API: http://mediamtx:9997
     volumes:
-      - ./data:/data
+      - /opt/dashpic/data:/data
     ports:
-      - "127.0.0.1:8080:8080"   # VM 안에서 점검용(curl localhost:8080/healthz). 외부 비공개
+      - "8080:8080"
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
       interval: 30s
@@ -23,16 +24,3 @@ services:
     restart: unless-stopped
     volumes:
       - ./mediamtx.yml:/mediamtx.yml:ro
-    environment:
-      MTX_PATHS_CAM_SOURCE: rtsp://hub:18554${LIVE_PATH:-/liveRTSP/av4}
-      MTX_PATHS_CAM2_SOURCE: rtsp://hub:18554${LIVE_PATH2:-/liveRTSP/livestream/12}
-
-  cloudflared:            # .env의 COMPOSE_PROFILES=tunnel 일 때만 실행(install.sh가 설정)
-    image: cloudflare/cloudflared:latest
-    profiles: ["tunnel"]
-    restart: unless-stopped
-    command: tunnel --no-autoupdate run
-    environment:
-      TUNNEL_TOKEN: ${CF_TUNNEL_TOKEN}
-    depends_on:
-      - hub

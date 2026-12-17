@@ -1,32 +1,38 @@
 'use strict';
 // 알림: DB 기록 + 뷰어 실시간(SSE) + 선택적 외부 푸시(ntfy / 일반 웹훅)
-//   NTFY_URL=https://ntfy.sh/<비밀토픽>  → 폰 ntfy 앱으로 푸시
-//   WEBHOOK_URL=https://...              → JSON POST (Slack·Discord·자체 봇 등)
+//   관리 UI에서 ntfy 주소(폰 ntfy 앱 푸시) 또는 웹훅(JSON POST)을 설정
 const { now } = require('./util');
 
-function create({ db, broadcast, env, log }) {
+function create({ db, broadcast, cfg, log }) {
   const ins = db.prepare('INSERT INTO alerts(ts, type, level, title, detail, lat, lon, clip) VALUES(?,?,?,?,?,?,?,?)');
   const recent = new Map(); // dedupe key -> ts
 
   async function push(a) {
-    const base = env.PUBLIC_URL || '';
+    const env = cfg();
+    const base = env.publicUrl || '';
     const link = a.clip ? `${base}/#clip=${encodeURIComponent(a.clip)}` : base;
     const tasks = [];
-    if (env.NTFY_URL) {
-      tasks.push(fetch(env.NTFY_URL, {
+    if (env.ntfyUrl) {
+      tasks.push(fetch(env.ntfyUrl, {
         method: 'POST', body: a.detail ? `${a.title}\n${a.detail}` : a.title,
         headers: {
           Title: encodeURIComponent('대시픽'), Priority: a.level === 'critical' ? '5' : a.level === 'warn' ? '4' : '3',
           Tags: a.level === 'critical' ? 'rotating_light' : a.level === 'warn' ? 'warning' : 'car', Click: link,
-          ...(env.NTFY_TOKEN ? { Authorization: `Bearer ${env.NTFY_TOKEN}` } : {}),
+          ...(env.ntfyToken ? { Authorization: `Bearer ${env.ntfyToken}` } : {}),
         },
       }));
     }
-    if (env.WEBHOOK_URL) {
-      tasks.push(fetch(env.WEBHOOK_URL, { method: 'POST', headers: { 'content-type': 'application/json' },
+    if (env.webhookUrl) {
+      tasks.push(fetch(env.webhookUrl, { method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ ...a, text: `[대시픽] ${a.title}${a.detail ? ' — ' + a.detail : ''}`, link }) }));
     }
-    for (const r of await Promise.allSettled(tasks)) if (r.status === 'rejected') log('알림 전송 실패', r.reason?.message);
+    const names = [env.ntfyUrl && 'ntfy', env.webhookUrl && '웹훅'].filter(Boolean);
+    const res = await Promise.allSettled(tasks);
+    return res.map((r, i) => {
+      const ok = r.status === 'fulfilled' && r.value.ok;
+      if (!ok) log('알림 전송 실패', names[i], r.reason?.message || r.value?.status);
+      return { target: names[i], ok, detail: r.status === 'fulfilled' ? `HTTP ${r.value.status}` : r.reason?.message };
+    });
   }
 
   /**
@@ -47,7 +53,7 @@ function create({ db, broadcast, env, log }) {
     return row;
   }
 
-  return { raise };
+  return { raise, test: (row) => push({ id: 0, ts: Math.floor(Date.now() / 1000), type: 'test', level: 'warn', title: '대시픽 테스트 알림', detail: '알림 설정이 정상입니다', ...row }) };
 }
 
 module.exports = { create };

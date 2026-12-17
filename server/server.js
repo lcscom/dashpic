@@ -1,6 +1,7 @@
-// 대시픽 중계 서버 v2 — https://dashpic.withpic.app
-//  폰(에이전트) ─WS /agent─▶ hub ─▶ SQLite(위치·주행·클립·알림), SSE(/api/stream) ─▶ 웹 뷰어
+// 대시픽 중계 서버 — https://dashpic.withpic.app
+//  폰(에이전트) ─WS /agent─▶ hub ─▶ SQLite(위치·주행·클립·알림·설정), SSE(/api/stream) ─▶ 웹
 //  MediaMTX ─rtsp://hub:18554─▶ (폰 터널) ─▶ 대시캠 RTSP
+//  모든 운영 설정은 관리 UI(DB)에서. 호스트 에이전트(deploy/agent.sh)가 자동 업데이트·터널을 맡는다.
 'use strict';
 const http = require('http');
 const fs = require('fs');
@@ -8,24 +9,39 @@ const path = require('path');
 const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 const { parseClip, kstDay, dayRange, num, now } = require('./src/util');
+const PKG = require('./package.json');
 
+// 실행 환경(설정 아님): 포트·경로·내부 주소만. 운영 설정은 DB.
 const env = {
   PORT: 8080, DATA_DIR: path.join(__dirname, 'data'), MEDIAMTX_HLS: 'http://mediamtx:8888',
-  RTSP_TUNNEL_PORT: 18554, HTTP_TUNNEL_PORT: 18080, TUNNEL_BIND: '0.0.0.0', VIEW_USER: 'admin',
-  PUBLIC_URL: 'https://dashpic.withpic.app', PHONE_OFFLINE_ALERT_S: 180,
+  RTSP_TUNNEL_PORT: 18554, HTTP_TUNNEL_PORT: 18080, TUNNEL_BIND: '0.0.0.0',
   ...Object.fromEntries(Object.entries(process.env).filter(([, v]) => v !== '')),
 };
-if (!env.AGENT_TOKEN || !env.VIEW_PASS) { console.error('AGENT_TOKEN, VIEW_PASS 환경변수를 설정하세요'); process.exit(1); }
 fs.mkdirSync(env.DATA_DIR, { recursive: true });
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 const db = require('./src/db').open(env.DATA_DIR);
+const settings = require('./src/settings').create(db, env);
+const cfg = () => settings.get();
 const sse = new Set();
 const broadcast = (o) => { const s = `data: ${JSON.stringify(o)}\n\n`; for (const r of sse) r.write(s); };
-const alerts = require('./src/alerts').create({ db, broadcast, env, log });
+const alerts = require('./src/alerts').create({ db, broadcast, cfg, log });
 const tracker = require('./src/tracker').create({ db, alerts, broadcast });
-const media = require('./src/media').create({ db, env, log, broadcast });
-const auth = require('./src/auth').create(env);
+const media = require('./src/media').create({ db, env, cfg, log, broadcast });
+const auth = require('./src/auth').create({ db, settings, env, log });
+const control = require('./src/control').create({ env, log });
+const mediamtx = require('./src/mediamtx').create({ env, log });
+
+const hostOf = (u) => { try { return new URL(u).host; } catch { return ''; } };
+const syncHost = (s) => control.writeConfig({ autoUpdate: s.autoUpdate, branch: s.updateBranch, hostname: hostOf(s.publicUrl) });
+syncHost(cfg());
+mediamtx.apply(cfg());
+settings.onChange((s, prev) => {
+  syncHost(s);
+  if (s.livePath !== prev.livePath || s.livePath2 !== prev.livePath2) mediamtx.apply(s);
+  if (JSON.stringify(s.phone) !== JSON.stringify(prev.phone)) sendConfig();
+});
+control.watchResetAdmin(() => { const code = auth.resetAdmin(); log('관리자 초기화 — 새 설정 코드 발급', code); });
 
 // ---------- 실시간 상태 ----------
 const state = {
@@ -44,6 +60,13 @@ function snapshot() {
     car: db.kv.get('car'), tripId: tracker.currentTripId(),
     tunnel: { active: tunnel.active(), ...tunnel.stats },
   };
+}
+
+/** 폰에 동작 설정을 내려보낸다(연결 시·설정 변경 시) */
+function sendConfig() {
+  if (!state.agent) return;
+  const s = cfg();
+  state.agent.send(JSON.stringify({ t: 'config', ...s.phone, livePath: s.livePath, publicUrl: s.publicUrl }));
 }
 
 // ---------- 원격 명령 ----------
@@ -86,16 +109,16 @@ function onAgent(o, replay = false) {
       if (was === state.camOnline || replay || (was === null && !o.online)) break;
       if (!o.online) {
         const car = tracker.markParked('cam-off');
-        alerts.raise({ type: 'park', level: 'info', title: '대시캠 꺼짐 · 주차 위치 저장', lat: car?.lat, lon: car?.lon, silent: env.ALERT_CAM_POWER !== '1' });
+        alerts.raise({ type: 'park', level: 'info', title: '대시캠 꺼짐 · 주차 위치 저장', lat: car?.lat, lon: car?.lon, silent: !cfg().alertCamPower });
       } else {
         tracker.markDriving();
-        alerts.raise({ type: 'drive', level: 'info', title: '대시캠 연결됨', silent: env.ALERT_CAM_POWER !== '1' });
+        alerts.raise({ type: 'drive', level: 'info', title: '대시캠 연결됨', silent: !cfg().alertCamPower });
       }
       break;
     }
     case 'status': {   // 폰 상태: 배터리·충전·데이터 사용량
       state.phone = { ...o, at: now() };
-      if (o.battery != null && o.battery <= 15 && !o.charging) alerts.raise({ type: 'battery', level: 'warn', title: `폰 배터리 ${o.battery}%`, detail: '충전기 연결을 확인하세요', dedupe: 3600 });
+      if (o.battery != null && o.battery <= cfg().batteryAlertPct && !o.charging) alerts.raise({ type: 'battery', level: 'warn', title: `폰 배터리 ${o.battery}%`, detail: '충전기 연결을 확인하세요', dedupe: 3600 });
       if (o.capReached) alerts.raise({ type: 'data', level: 'info', title: '오늘 LTE 업로드 한도 도달', detail: '이벤트 클립만 계속 올립니다', dedupe: 43200 });
       break;
     }
@@ -128,7 +151,7 @@ function agentGone() {
     state.offlineAlerted = true;
     const car = db.kv.get('car');
     alerts.raise({ type: 'phone', level: 'warn', title: '폰 연결 끊김', detail: '대시캠은 켜져 있었는데 폰이 응답하지 않습니다', lat: car?.lat, lon: car?.lon, dedupe: 1800 });
-  }, +env.PHONE_OFFLINE_ALERT_S * 1000);
+  }, cfg().phoneOfflineAlertS * 1000);
 }
 
 // ---------- HTTP 도우미 ----------
@@ -138,7 +161,7 @@ const body = (req, max = 8 << 20) => new Promise((ok, no) => {
   req.on('data', (d) => { n += d.length; if (n > max) { no(new Error('too large')); req.destroy(); } else c.push(d); });
   req.on('end', () => ok(Buffer.concat(c))); req.on('error', no);
 });
-const STATIC = { '/': 'index.html', '/index.html': 'index.html', '/login': 'login.html', '/manifest.webmanifest': 'manifest.webmanifest', '/icon.svg': 'icon.svg' };
+const STATIC = { '/': 'index.html', '/index.html': 'index.html', '/login': 'login.html', '/setup': 'setup.html', '/app': 'app.html', '/manifest.webmanifest': 'manifest.webmanifest', '/icon.svg': 'icon.svg' };
 // 외부 CDN 없이 서버가 직접 제공(차량 브라우저·사내망에서도 동작)
 const VENDOR = {
   'leaflet.js': require.resolve('leaflet/dist/leaflet.js'),
@@ -146,7 +169,7 @@ const VENDOR = {
   'hls.min.js': require.resolve('hls.js/dist/hls.min.js'),
 };
 const LEAFLET_IMG = path.join(path.dirname(require.resolve('leaflet/dist/leaflet.js')), 'images');
-const MIME = { '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.html': 'text/html; charset=utf-8', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.jpg': 'image/jpeg', '.mp4': 'video/mp4' };
+const MIME = { '.apk': 'application/vnd.android.package-archive', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.html': 'text/html; charset=utf-8', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.jpg': 'image/jpeg', '.mp4': 'video/mp4' };
 
 function serveFile(req, res, file, cache = 'no-cache') {
   fs.stat(file, (e, st) => {
@@ -225,6 +248,26 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { size });
     }
 
+    // 첫 실행 설정(관리자 계정 생성)
+    if (p === '/setup') {
+      if (!auth.needsSetup()) { res.writeHead(303, { location: '/' }); return res.end(); }
+      if (req.method === 'POST') {
+        const f = new URLSearchParams((await body(req, 4096)).toString());
+        const r = auth.setup(req, f.get('code') || '', (f.get('user') || '').trim(), f.get('pass') || '');
+        if (r.cookie) { res.writeHead(303, { 'set-cookie': r.cookie, location: '/#admin' }); return res.end(); }
+        res.writeHead(303, { location: '/setup?e=' + encodeURIComponent(r.error) }); return res.end();
+      }
+      return serveFile(req, res, path.join(__dirname, 'public', 'setup.html'));
+    }
+    if (auth.needsSetup() && (p === '/' || p === '/login' || p === '/index.html')) { res.writeHead(303, { location: '/setup' }); return res.end(); }
+
+    // 앱 배포: /app (설치 안내), /app/dashpic.apk, /api/app/latest (폰 앱 자동 업데이트 확인)
+    if (p === '/app/dashpic.apk') return serveFile(req, res, path.join(env.DATA_DIR, 'app', 'dashpic.apk'), 'no-cache');
+    if (p === '/api/app/latest') {
+      try { return json(res, 200, { ...JSON.parse(fs.readFileSync(path.join(env.DATA_DIR, 'app', 'version.json'), 'utf8')), url: '/app/dashpic.apk' }); }
+      catch { return json(res, 404, { error: '아직 받은 APK가 없습니다(업데이트 에이전트 확인)' }); }
+    }
+
     // 로그인
     if (p === '/login' && req.method === 'POST') {
       const f = new URLSearchParams((await body(req, 4096)).toString());
@@ -233,7 +276,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(303, { location: r.locked ? '/login?e=locked' : '/login?e=1' }); return res.end();
     }
     if (p === '/logout') { res.writeHead(303, { 'set-cookie': auth.logoutCookie, location: '/login' }); return res.end(); }
-    if (p === '/login' || p === '/manifest.webmanifest' || p === '/icon.svg') return serveFile(req, res, path.join(__dirname, 'public', STATIC[p]));
+    if (p === '/login' || p === '/app' || p === '/manifest.webmanifest' || p === '/icon.svg') return serveFile(req, res, path.join(__dirname, 'public', STATIC[p]));
     if (p.startsWith('/vendor/')) {
       const f = p.slice(8);
       if (VENDOR[f]) return serveFile(req, res, VENDOR[f], 'public, max-age=604800');
@@ -306,7 +349,8 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/car') return json(res, 200, db.kv.get('car') || {});
     if (p === '/api/setup-qr') {   // 폰 앱 설정용 QR: 폰 카메라로 찍으면 앱이 서버 주소·토큰을 자동 저장
-      const link = `dashpic://setup?s=${encodeURIComponent(env.PUBLIC_URL)}&t=${encodeURIComponent(env.AGENT_TOKEN)}`;
+      const link = u.searchParams.get('kind') === 'app' ? `${cfg().publicUrl}/app`
+        : `dashpic://setup?s=${encodeURIComponent(cfg().publicUrl)}&t=${encodeURIComponent(settings.agentToken())}`;
       const svg = await require('qrcode').toString(link, { type: 'svg', margin: 2, errorCorrectionLevel: 'M', color: { dark: '#0e1116', light: '#ffffff' } });
       res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'no-store' });
       return res.end(svg);
@@ -331,6 +375,50 @@ const server = http.createServer(async (req, res) => {
       const clips = db.prepare("SELECT kind, COUNT(*) n, COALESCE(SUM(size),0) bytes FROM clips WHERE on_server = 1 GROUP BY kind").all();
       return json(res, 200, { today, week, clips, disk: media.diskInfo(), phone: state.phone });
     }
+    // ---------- 관리 API ----------
+    if (p === '/api/admin/settings') {
+      if (req.method === 'GET') return json(res, 200, { settings: cfg(), user: auth.user() });
+      if (req.method === 'PUT') {
+        try { return json(res, 200, { settings: settings.update(JSON.parse((await body(req, 65536)).toString() || '{}')) }); }
+        catch (e) { return json(res, 400, { error: e.message }); }
+      }
+      return json(res, 405, {});
+    }
+    if (p === '/api/admin/token' && req.method === 'POST') {   // 폰 토큰 재발급 → 기존 폰 연결 끊김, QR 다시 찍기
+      settings.rotateAgentToken();
+      if (state.agent) state.agent.close(4001, 'token rotated');
+      return json(res, 200, { ok: true });
+    }
+    if (p === '/api/admin/password' && req.method === 'POST') {
+      const o = JSON.parse((await body(req, 4096)).toString() || '{}');
+      const r = auth.changePassword(req, o.old || '', o.new || '');
+      if (r.error) return json(res, 400, r);
+      res.writeHead(200, { 'set-cookie': r.cookie, 'content-type': 'application/json' }); return res.end('{"ok":true}');
+    }
+    if (p === '/api/admin/system') {
+      let appInfo = null; try { appInfo = JSON.parse(fs.readFileSync(path.join(env.DATA_DIR, 'app', 'version.json'), 'utf8')); } catch {}
+      return json(res, 200, {
+        version: PKG.version, uptime: Math.round(process.uptime()), node: process.version,
+        host: control.status(), pending: control.pending(), disk: media.diskInfo(), app: appInfo,
+        phone: { online: !!state.agent, status: state.phone, hello: state.hello }, tunnel: { active: tunnel.active(), ...tunnel.stats },
+      });
+    }
+    if (p === '/api/admin/control' && req.method === 'POST') {
+      const o = JSON.parse((await body(req, 8192)).toString() || '{}');
+      const args = {};
+      if (o.action === 'tunnel_token') {
+        if (!/^[A-Za-z0-9._=-]{40,}$/.test(String(o.token || '').trim())) return json(res, 400, { error: '터널 토큰 형식이 아닙니다' });
+        args.token = String(o.token).trim();
+      }
+      if (o.action === 'tunnel_login' || o.action === 'tunnel_token') args.hostname = hostOf(cfg().publicUrl);
+      try { return json(res, 200, { id: control.request(o.action, args) }); } catch (e) { return json(res, 400, { error: e.message }); }
+    }
+    if (p === '/api/admin/test-alert' && req.method === 'POST') {
+      const s = cfg();
+      if (!s.ntfyUrl && !s.webhookUrl) return json(res, 400, { error: 'ntfy 또는 웹훅 주소를 먼저 저장하세요' });
+      return json(res, 200, { results: await alerts.test() });
+    }
+
     if (p === '/api/cmd' && req.method === 'POST') {
       const o = JSON.parse((await body(req, 8192)).toString() || '{}');
       if (!/^[A-Za-z]+\.cgi$/.test(o.cgi || '')) return json(res, 400, { error: 'cgi 형식 오류' });
@@ -360,6 +448,7 @@ server.on('upgrade', (req, sock, head) => {
     if (state.offlineAlerted) { state.offlineAlerted = false; alerts.raise({ type: 'phone', level: 'info', title: '폰 다시 연결됨', silent: true }); }
     log('폰 연결', req.headers['cf-connecting-ip'] || req.socket.remoteAddress);
     broadcast({ t: 'online', online: true });
+    sendConfig();
     ws.on('message', (d, isBin) => {
       if (isBin) return tunnel.onFrame(d);
       let o; try { o = JSON.parse(d); } catch { return; }
@@ -387,5 +476,8 @@ setInterval(() => tracker.tick(), 30000);
 setInterval(() => { try { media.retention(); } catch (e) { log('정리 오류', e.message); } }, 3600e3);
 setTimeout(() => { try { media.retention(); } catch {} }, 10000);
 
-server.listen(+env.PORT, () => log(`대시픽 서버 :${env.PORT} (${env.PUBLIC_URL})`));
+server.listen(+env.PORT, () => {
+  log(`대시픽 서버 v${PKG.version} :${env.PORT} (${cfg().publicUrl})`);
+  if (auth.needsSetup()) log(`첫 실행: 웹에서 관리자 계정을 만드세요. 설정 코드 ${auth.setupCode()}`);
+});
 module.exports = { server, db };

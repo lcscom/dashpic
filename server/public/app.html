@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0e1116">
+<link rel="icon" href="/icon.svg">
+<title>대시픽 앱 설치</title>
+<style>
+  body { margin:0; min-height:100vh; display:grid; place-items:center; background:#0e1116; color:#e8edf3;
+         font:15px/1.55 -apple-system, "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; }
+  main { width:min(400px, 92vw); background:#171b22; padding:28px; border-radius:18px; display:grid; gap:14px; text-align:center; }
+  h1 { margin:0; font-size:22px; }
+  .ver { color:#8a94a3; font-size:14px; }
+  a.btn { display:block; background:#4f8cff; color:#fff; text-decoration:none; border-radius:12px; padding:15px; font-weight:700; font-size:17px; }
+  a.btn.off { background:#2a313c; pointer-events:none; color:#8a94a3; }
+  ol { text-align:left; color:#8a94a3; font-size:13.5px; padding-left:20px; margin:0; }
+</style>
+</head>
+<body>
+<main>
+  <img src="/icon.svg" width="64" height="64" alt="" style="margin:0 auto">
+  <h1>대시픽 안드로이드 앱</h1>
+  <div class="ver" id="ver">버전 확인 중…</div>
+  <a class="btn off" id="dl" href="/app/dashpic.apk" download>APK 받기</a>
+  <ol>
+    <li>받은 파일을 열고 "출처를 알 수 없는 앱" 설치를 허용합니다(처음 한 번).</li>
+    <li>설치 후 웹 → 관리 탭의 QR을 폰 카메라로 찍으면 서버 연결이 끝납니다.</li>
+    <li>이후 새 버전은 앱이 알아서 안내합니다.</li>
+  </ol>
+</main>
+<script>
+  fetch('/api/app/latest').then((r) => r.ok ? r.json() : Promise.reject()).then((v) => {
+    document.getElementById('ver').textContent = `v${v.versionName} (빌드 ${v.versionCode}) · ${(v.size / 1e6).toFixed(1)} MB`;
+    document.getElementById('dl').classList.remove('off');
+  }).catch(() => { document.getElementById('ver').textContent = '아직 서버에 APK가 없습니다. 잠시 후 다시 확인하세요.'; });
+</script>
+</body>
+</html>

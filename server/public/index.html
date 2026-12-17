@@ -69,6 +69,11 @@ details summary { cursor:pointer; color:#9db4d8; font-size:13px; }
 #toasts > div { background:#232a35; border-left:4px solid var(--acc); padding:11px 14px; border-radius:10px; box-shadow:0 6px 24px rgba(0,0,0,.4); cursor:pointer; }
 #toasts > div.critical { border-color:var(--bad); } #toasts > div.warn { border-color:var(--warn); }
 a { color:var(--acc); }
+.form { display:grid; gap:10px; margin-bottom:12px; }
+.form .f { display:grid; grid-template-columns: 1fr auto; gap:10px; align-items:center; font-size:13.5px; }
+.form .f input[type=number], .form .f select { width:140px; }
+.form .f input[type=text] { width:min(320px, 52vw); }
+.form .f .h { grid-column:1 / -1; color:var(--mut); font-size:12px; margin-top:-6px; }
 </style>
 </head>
 <body>
@@ -87,7 +92,7 @@ a { color:var(--acc); }
     <button data-tab="trips">주행 기록</button>
     <button data-tab="clips">클립</button>
     <button data-tab="alerts">알림<span id="alertBadge" class="badge" style="display:none"></span></button>
-    <button data-tab="settings">설정</button>
+    <button data-tab="settings">관리</button>
   </nav>
 </header>
 
@@ -183,41 +188,97 @@ a { color:var(--acc); }
     </div>
   </section>
 
-  <!-- 설정 -->
+  <!-- 관리 -->
   <section class="tab" id="tab-settings">
+    <div class="grid">
+      <div>
+        <div class="card" id="cSys">
+          <h2>시스템 · 자동 업데이트 <span id="sysBadge" class="pill">-</span></h2>
+          <div class="kv" id="sysKv"></div>
+          <div class="row" style="margin-top:10px">
+            <label class="row" style="margin:0"><input type="checkbox" id="autoUpdate"> 3분마다 GitHub에서 자동 업데이트</label>
+            <input id="updateBranch" style="width:110px" placeholder="main">
+            <button class="b" id="saveUpdate">저장</button>
+          </div>
+          <div class="row">
+            <button class="b p" data-ctl="update_now">지금 업데이트</button>
+            <button class="b" data-ctl="restart">서버 재시작</button>
+            <span class="mut" id="ctlMsg"></span>
+          </div>
+          <details><summary>에이전트 로그</summary><pre id="sysLog" style="margin-top:8px"></pre></details>
+        </div>
+
+        <div class="card">
+          <h2>Cloudflare 연결 <span id="cfBadge" class="pill">-</span></h2>
+          <div class="row"><input id="publicUrl" style="flex:1" placeholder="https://dashpic.withpic.app"><button class="b" id="savePublic">주소 저장</button></div>
+          <div class="kv" id="cfKv"></div>
+          <div id="cfLogin" style="display:none; margin:10px 0">
+            <a id="cfLoginLink" class="b p" target="_blank" rel="noopener" style="display:inline-block; text-decoration:none; color:#fff; padding:10px 14px">Cloudflare에서 승인하기 ↗</a>
+            <p class="mut">열린 페이지에서 로그인하고 도메인(withpic.app)을 고른 뒤 Authorize를 누르세요. 터널·DNS·서비스는 자동으로 만들어집니다.</p>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <button class="b p" data-ctl="tunnel_login">로그인으로 연결</button>
+            <button class="b" data-ctl="tunnel_remove">연결 해제</button>
+          </div>
+          <details><summary>토큰으로 연결(대시보드에서 터널을 직접 만든 경우)</summary>
+            <div class="row" style="margin-top:8px"><input id="cfToken" style="flex:1" placeholder="eyJ..."><button class="b" id="cfTokenBtn">적용</button></div>
+            <p class="mut">대시보드의 Public Hostname은 <code>http://localhost:8080</code>으로 지정하세요.</p>
+          </details>
+        </div>
+
+        <div class="card">
+          <h2>폰 연결 · 앱 배포 <span id="phoneBadge" class="pill">-</span></h2>
+          <div class="row" style="align-items:flex-start; gap:14px">
+            <img id="setupQr" alt="폰 설정 QR" style="width:170px; height:170px; border-radius:10px; background:#fff">
+            <div style="flex:1; min-width:170px">
+              <p class="mut" style="margin-top:0; line-height:1.6">폰 기본 카메라로 찍으면 대시픽 앱이 열리고 서버 주소·토큰이 자동 저장됩니다. 토큰이 들어 있으니 공유하지 마세요.</p>
+              <div class="kv" id="phoneKv"></div>
+              <div class="row" style="margin-top:8px"><button class="b" id="rotateToken">토큰 재발급</button></div>
+            </div>
+          </div>
+          <div class="row" style="align-items:flex-start; gap:14px; margin-top:8px; border-top:1px solid var(--line); padding-top:12px">
+            <img id="appQr" alt="앱 설치 QR" style="width:110px; height:110px; border-radius:10px; background:#fff">
+            <div style="flex:1">
+              <div class="kv" id="appKv"></div>
+              <p class="mut">앱 설치 주소 <a id="appLink" target="_blank"></a> · 새 버전은 GitHub 빌드 후 서버가 받아 오고, 앱이 업데이트를 안내합니다.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="card" id="secPhone"><h2>폰 동작 <span class="mut">서버가 폰으로 내려보냄</span></h2><div class="form"></div><button class="b p">저장</button></div>
+        <div class="card" id="secAlert"><h2>알림 <button class="b" id="testAlert">테스트 알림</button></h2><div class="form"></div><button class="b p">저장</button>
+          <p class="mut">ntfy: 폰에 ntfy 앱을 깔고 추측하기 어려운 토픽(예: https://ntfy.sh/dashpic-랜덤문자)을 구독한 뒤 같은 주소를 넣으세요.</p></div>
+        <div class="card" id="secRetain"><h2>보존</h2><div class="form"></div><button class="b p">저장</button></div>
+        <div class="card" id="secLive"><h2>라이브 경로 <span class="mut">폰 앱 진단 결과의 경로</span></h2><div class="form"></div><button class="b p">저장</button></div>
+        <div class="card">
+          <h2>관리자 계정 <span class="mut" id="adminUser"></span></h2>
+          <div class="row"><input id="pwOld" type="password" placeholder="현재 비밀번호" style="flex:1"></div>
+          <div class="row"><input id="pwNew" type="password" placeholder="새 비밀번호(8자 이상)" style="flex:1"><input id="pwNew2" type="password" placeholder="새 비밀번호 확인" style="flex:1"></div>
+          <button class="b" id="pwSave">비밀번호 변경</button>
+          <p class="mut">비밀번호를 잊으면 VM에서 <code>sudo dashpic reset-admin</code></p>
+        </div>
+      </div>
+    </div>
+
     <div class="grid">
       <div class="card">
         <h2>지오펜스 <span class="mut">지도 클릭 → 중심 지정</span></h2>
         <div id="fenceMap" class="map" style="height:420px"></div>
       </div>
-      <div>
-        <div class="card">
-          <h2>새 지오펜스</h2>
-          <div class="row"><input id="fName" placeholder="이름 (예: 집)" style="flex:1"><input id="fRadius" type="number" value="300" min="30" max="50000" style="width:110px"><span class="mut">m</span></div>
-          <div class="row"><input id="fLat" placeholder="위도" style="flex:1"><input id="fLon" placeholder="경도" style="flex:1"></div>
-          <div class="row">
-            <label><input type="checkbox" id="fEnter" checked> 진입 알림</label>
-            <label><input type="checkbox" id="fExit" checked> 이탈 알림</label>
-            <button class="b" id="fHere">내 차 위치</button>
-            <button class="b p" id="fAdd">추가</button>
-          </div>
-          <div class="list" id="fences"></div>
+      <div class="card">
+        <h2>새 지오펜스</h2>
+        <div class="row"><input id="fName" placeholder="이름 (예: 집)" style="flex:1"><input id="fRadius" type="number" value="300" min="30" max="50000" style="width:110px"><span class="mut">m</span></div>
+        <div class="row"><input id="fLat" placeholder="위도" style="flex:1"><input id="fLon" placeholder="경도" style="flex:1"></div>
+        <div class="row">
+          <label><input type="checkbox" id="fEnter" checked> 진입 알림</label>
+          <label><input type="checkbox" id="fExit" checked> 이탈 알림</label>
+          <button class="b" id="fHere">내 차 위치</button>
+          <button class="b p" id="fAdd">추가</button>
         </div>
-        <div class="card">
-          <h2>폰 앱 연결</h2>
-          <div class="row" style="align-items:flex-start; gap:14px">
-            <img id="setupQr" alt="설정 QR" style="width:180px; height:180px; border-radius:10px; background:#fff">
-            <div class="mut" style="flex:1; min-width:160px; line-height:1.6">
-              폰 기본 카메라로 이 QR을 찍으면 대시픽 앱이 열리고 서버 주소·토큰이 자동으로 저장됩니다.<br>
-              QR에는 폰 인증 토큰이 들어 있으니 다른 사람에게 보여 주지 마세요.
-            </div>
-          </div>
-        </div>
-        <div class="card">
-          <h2>서버</h2>
-          <div class="kv" id="srv"></div>
-          <p class="mut">폰 푸시: VM의 <code>.env</code>에 <code>NTFY_URL</code>(ntfy 토픽) 또는 <code>WEBHOOK_URL</code>을 넣으면 충격·주차 이벤트, 지오펜스, 폰 연결 끊김을 보냅니다.</p>
-        </div>
+        <div class="list" id="fences"></div>
+        <div class="kv" id="srv" style="margin-top:12px"></div>
       </div>
     </div>
   </section>
@@ -564,8 +625,121 @@ function toast(a) {
 $('notifyBtn').onclick = async () => { if (!window.Notification) return alert('이 브라우저는 알림을 지원하지 않습니다'); const p = await Notification.requestPermission(); $('notifyBtn').textContent = p === 'granted' ? '브라우저 알림 켜짐' : '알림이 차단됨'; };
 if (window.Notification && Notification.permission === 'granted') $('notifyBtn').textContent = '브라우저 알림 켜짐';
 
-// ---------- 설정 ----------
-let fenceMap, fenceLayer, pick;
+// ---------- 관리 ----------
+let fenceMap, fenceLayer, pick, adminCfg = null, sysTimer = null;
+const getp = (o, k) => k.split('.').reduce((a, x) => a?.[x], o);
+const setp = (o, k, v) => { const ks = k.split('.'); let c = o; ks.slice(0, -1).forEach((x) => { c[x] = c[x] || {}; c = c[x]; }); c[ks.at(-1)] = v; return o; };
+const SECTIONS = {
+  secPhone: [
+    ['phone.uploadPolicy', '서버 업로드', 'select', [['events', '충격·주차만'], ['all', '전체'], ['none', '안 함']]],
+    ['phone.dailyCapMb', '하루 LTE 업로드 한도 (MB, 0=무제한)', 'number', null, '넘으면 일반 주행 클립은 폰에만 둡니다. 충격·주차 클립은 항상 올립니다.'],
+    ['phone.uploadRearOnNormal', '일반 클립 중 후방만 업로드', 'bool'],
+    ['phone.downloadNormal', '일반 주행 클립도 폰에 받기', 'bool'],
+    ['phone.maxLocalGb', '폰 저장 상한 (GB)', 'number', null, '넘으면 오래된 주행 클립부터 지웁니다.'],
+    ['phone.phoneGps', '폰 GPS도 전송', 'bool'],
+    ['phone.telemetrySec', '대시캠 상태 읽기 주기 (초)', 'number'],
+  ],
+  secAlert: [
+    ['ntfyUrl', 'ntfy 주소', 'text'], ['ntfyToken', 'ntfy 토큰(선택)', 'text'], ['webhookUrl', '웹훅 주소(선택, JSON POST)', 'text'],
+    ['alertCamPower', '대시캠 켜짐·꺼짐도 푸시', 'bool'],
+    ['phoneOfflineAlertS', '폰 끊김 알림 (초)', 'number', null, '대시캠은 켜져 있는데 폰이 이 시간 동안 응답이 없으면 알립니다.'],
+    ['batteryAlertPct', '폰 배터리 알림 (%)', 'number'],
+  ],
+  secRetain: [
+    ['retainDaysNormal', '일반 클립 보존 (일)', 'number'], ['retainDaysEvent', '충격·주차 클립 보존 (일)', 'number'],
+    ['retainDaysGps', '위치 기록 보존 (일)', 'number'], ['maxClipsGb', '클립 전체 용량 상한 (GB, 0=무제한)', 'number'],
+  ],
+  secLive: [['livePath', '기본 경로 (cam)', 'text'], ['livePath2', '대체 경로 (cam2)', 'text', null, '저장하면 라이브 변환기에 바로 적용됩니다.']],
+};
+function renderForms() {
+  for (const [id, fields] of Object.entries(SECTIONS)) {
+    const box = $(id).querySelector('.form');
+    box.innerHTML = fields.map(([k, label, type, opts, hint], i) => {
+      const v = getp(adminCfg, k), name = `${id}-${i}`;
+      const input = type === 'bool' ? `<input type="checkbox" id="${name}" ${v ? 'checked' : ''}>`
+        : type === 'select' ? `<select id="${name}">${opts.map(([ov, ol]) => `<option value="${ov}" ${ov === v ? 'selected' : ''}>${ol}</option>`).join('')}</select>`
+        : `<input type="${type === 'number' ? 'number' : 'text'}" id="${name}" value="${esc(v ?? '')}">`;
+      return `<div class="f"><label for="${name}">${label}</label>${input}${hint ? `<div class="h">${hint}</div>` : ''}</div>`;
+    }).join('');
+    $(id).querySelector(':scope > button.p').onclick = () => {
+      const patch = {};
+      fields.forEach(([k, , type], i) => { const el = $(`${id}-${i}`); setp(patch, k, type === 'bool' ? el.checked : type === 'number' ? +el.value : el.value.trim()); });
+      saveSettings(patch, $(id).querySelector('h2').firstChild.textContent.trim());
+    };
+  }
+  $('publicUrl').value = adminCfg.publicUrl;
+  $('autoUpdate').checked = adminCfg.autoUpdate; $('updateBranch').value = adminCfg.updateBranch;
+}
+async function saveSettings(patch, what) {
+  const r = await fetch('/api/admin/settings', { method:'PUT', headers:{ 'content-type':'application/json' }, body:JSON.stringify(patch) });
+  const j = await r.json();
+  if (!r.ok) { toast({ level:'warn', title:'저장 실패', detail:j.error }); return false; }
+  adminCfg = j.settings; renderForms(); toast({ level:'info', title:`${what || '설정'} 저장됨` }); return true;
+}
+$('saveUpdate').onclick = () => saveSettings({ autoUpdate:$('autoUpdate').checked, updateBranch:$('updateBranch').value.trim() || 'main' }, '업데이트 설정');
+$('savePublic').onclick = async () => { if (await saveSettings({ publicUrl:$('publicUrl').value.trim() }, '공개 주소')) { $('setupQr').src = '/api/setup-qr?' + Date.now(); loadSystem(); } };
+async function ctl(action, extra = {}) {
+  if (action === 'restart' && !confirm('서버를 재시작할까요? 잠시 연결이 끊깁니다.')) return;
+  if (action === 'tunnel_remove' && !confirm('Cloudflare 연결을 해제할까요? 외부에서 접속할 수 없게 됩니다.')) return;
+  const r = await api('/api/admin/control', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ action, ...extra }) });
+  if (r.error) return toast({ level:'warn', title:'요청 실패', detail:r.error });
+  $('ctlMsg').textContent = '요청 전달됨 — VM 에이전트가 곧 실행합니다'; loadSystem(true);
+}
+document.querySelectorAll('[data-ctl]').forEach((b) => b.onclick = () => ctl(b.dataset.ctl));
+$('cfTokenBtn').onclick = () => ctl('tunnel_token', { token:$('cfToken').value.trim() });
+$('rotateToken').onclick = async () => {
+  if (!confirm('폰 토큰을 새로 만들면 지금 폰 연결이 끊기고, 폰에서 새 QR을 다시 찍어야 합니다. 계속할까요?')) return;
+  await api('/api/admin/token', { method:'POST' }); $('setupQr').src = '/api/setup-qr?' + Date.now(); toast({ level:'info', title:'토큰 재발급 — 폰에서 QR을 다시 찍으세요' });
+};
+$('testAlert').onclick = async () => {
+  const r = await fetch('/api/admin/test-alert', { method:'POST' }); const j = await r.json();
+  if (!r.ok) return toast({ level:'warn', title:'테스트 불가', detail:j.error });
+  toast({ level:j.results.every((x) => x.ok) ? 'info' : 'warn', title:'테스트 알림', detail:j.results.map((x) => `${x.target} ${x.ok ? '성공' : '실패'} (${x.detail})`).join(' · ') });
+};
+$('pwSave').onclick = async () => {
+  if ($('pwNew').value !== $('pwNew2').value) return toast({ level:'warn', title:'새 비밀번호 확인이 다릅니다' });
+  const r = await fetch('/api/admin/password', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ old:$('pwOld').value, new:$('pwNew').value }) });
+  const j = await r.json();
+  if (!r.ok) return toast({ level:'warn', title:'변경 실패', detail:j.error });
+  ['pwOld', 'pwNew', 'pwNew2'].forEach((x) => $(x).value = ''); toast({ level:'info', title:'비밀번호 변경됨 — 다른 기기는 다시 로그인해야 합니다' });
+};
+
+const TUN = { none:['연결 안 됨', ''], login_wait:['로그인 대기', 'warn'], connecting:['연결 중', 'warn'], running:['확인 필요', 'warn'], connected:['연결됨', 'ok'], error:['오류', 'bad'] };
+async function loadSystem(fast) {
+  clearTimeout(sysTimer);
+  const s = await api('/api/admin/system');
+  const h = s.host || {}, t = h.tunnel || {}, ago2 = (x) => x ? ago(x) : '-';
+  const agentOk = h.lastRun && Date.now() / 1000 - h.lastRun < 600;
+  pill('sysBadge', agentOk ? 'ok' : 'bad', agentOk ? '에이전트 동작' : '에이전트 응답 없음');
+  $('sysKv').innerHTML = [
+    ['서버', `v${s.version} · 가동 ${dur(s.uptime)}`],
+    ['코드', h.commit ? `${esc(h.commit)} ${esc(h.commitMsg || '')}` : '-'],
+    ['마지막 확인', `${ago2(h.lastCheck)} · ${esc(h.lastResult || '')}`],
+    ['마지막 업데이트', ago2(h.lastUpdate)],
+    ['에이전트', h.lastRun ? `마지막 실행 ${ago(h.lastRun)}` : 'VM에서 아직 실행 기록 없음'],
+    ['대기 중인 요청', s.pending.length ? s.pending.map((p) => p.action).join(', ') : '없음'],
+    ['디스크', `클립 ${mb(s.disk.clipsBytes || 0)} · 남은 공간 ${s.disk.freeBytes != null ? mb(s.disk.freeBytes) : '-'}`],
+  ].map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('');
+  $('sysLog').textContent = (h.log || []).join('\n') || '-';
+  const [tl, tc] = TUN[t.state || 'none'] || [t.state, ''];
+  pill('cfBadge', tc, tl);
+  $('cfKv').innerHTML = [
+    ['방식', t.mode === 'login' ? '로그인(자동 구성)' : t.mode === 'token' ? '토큰' : '-'],
+    ['호스트', esc(t.hostname || '-')], ['cloudflared', h.cloudflared ? '동작 중' : '멈춤/미설치'],
+    ...(t.error ? [['오류', `<span style="color:var(--bad)">${esc(t.error)}</span>`]] : []),
+  ].map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('');
+  $('cfLogin').style.display = t.state === 'login_wait' && t.url ? '' : 'none';
+  if (t.url) $('cfLoginLink').href = t.url;
+  const ph = s.phone || {}, ps = ph.status || {};
+  pill('phoneBadge', ph.online ? 'ok' : '', ph.online ? '폰 연결됨' : '폰 오프라인');
+  $('phoneKv').innerHTML = [['앱', esc(ps.app || ph.hello?.app || '-')], ['배터리', ps.battery != null ? `${ps.battery}%${ps.charging ? ' · 충전 중' : ''}` : '-'], ['오늘 업로드', mb(ps.upBytesToday || 0)]]
+    .map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('');
+  $('appKv').innerHTML = [['서버의 최신 APK', s.app ? `v${esc(s.app.versionName)} (빌드 ${s.app.versionCode}) · ${(s.app.size / 1e6).toFixed(1)} MB` : (h.apk?.error ? esc(h.apk.error) : '아직 없음')]]
+    .map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('');
+  const busy = s.pending.length || ['login_wait', 'connecting'].includes(t.state) || h.updating;
+  if (tab === 'settings') sysTimer = setTimeout(loadSystem, fast || busy ? 2500 : 15000);
+}
+
 async function loadSettings() {
   if (!fenceMap) {
     fenceMap = makeMap('fenceMap'); fenceLayer = L.layerGroup().addTo(fenceMap);
@@ -573,7 +747,12 @@ async function loadSettings() {
     fenceMap.on('click', (e) => { $('fLat').value = e.latlng.lat.toFixed(6); $('fLon').value = e.latlng.lng.toFixed(6); previewFence(); });
     if (st.car?.lat) fenceMap.setView([st.car.lat, st.car.lon], 14);
   }
-  if (!$('setupQr').src) $('setupQr').src = '/api/setup-qr';
+  const cfgRes = await api('/api/admin/settings');
+  adminCfg = cfgRes.settings; $('adminUser').textContent = cfgRes.user || ''; renderForms();
+  $('setupQr').src = '/api/setup-qr?' + Date.now();
+  $('appQr').src = '/api/setup-qr?kind=app&' + Date.now();
+  $('appLink').href = adminCfg.publicUrl + '/app'; $('appLink').textContent = adminCfg.publicUrl + '/app';
+  loadSystem();
   const [fences, stats] = await Promise.all([api('/api/geofences'), api('/api/stats')]);
   fenceLayer.clearLayers();
   $('fences').innerHTML = fences.map((f) => {
@@ -582,11 +761,8 @@ async function loadSettings() {
   }).join('') || '<div class="mut">등록된 지오펜스가 없습니다</div>';
   document.querySelectorAll('[data-del]').forEach((b) => b.onclick = async (e) => { e.stopPropagation(); await api('/api/geofences?id=' + b.dataset.del, { method:'DELETE' }); loadSettings(); });
   const clipsBy = Object.fromEntries((stats.clips || []).map((c) => [c.kind, c]));
-  $('srv').innerHTML = [
-    ['서버 클립', ['EV', 'PA', 'NO'].map((k) => `${KIND[k]} ${clipsBy[k]?.n || 0}`).join(' · ')],
-    ['클립 용량', mb(stats.disk.clipsBytes || 0)],
-    ['남은 디스크', stats.disk.freeBytes != null ? mb(stats.disk.freeBytes) : '-'],
-  ].map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('');
+  $('srv').innerHTML = [['서버 클립', ['EV', 'PA', 'NO'].map((k) => `${KIND[k]} ${clipsBy[k]?.n || 0}`).join(' · ')]]
+    .map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('');
 }
 function previewFence() {
   const lat = +$('fLat').value, lon = +$('fLon').value, r = +$('fRadius').value;
@@ -607,6 +783,7 @@ api('/api/car').then((c) => { if (c.lat != null) { st.car = c; renderCar(); } lo
 renderLive();
 const h = new URLSearchParams(location.hash.slice(1)).get('clip');
 if (h) openClip(h);
+if (location.hash === '#admin') { history.replaceState(null, '', '/'); show('settings'); }
 </script>
 </body>
 </html>

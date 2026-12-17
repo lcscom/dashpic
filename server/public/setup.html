@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0e1116">
+<link rel="icon" href="/icon.svg">
+<title>대시픽 처음 설정</title>
+<style>
+  body { margin:0; min-height:100vh; display:grid; place-items:center; background:#0e1116; color:#e8edf3;
+         font:15px/1.5 -apple-system, "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; }
+  form { width:min(380px, 92vw); background:#171b22; padding:28px; border-radius:18px; display:grid; gap:12px; }
+  h1 { margin:0; font-size:22px; display:flex; gap:10px; align-items:center; }
+  p { margin:0 0 4px; color:#8a94a3; font-size:13.5px; }
+  label { font-size:13px; color:#9db4d8; }
+  input { background:#0e1116; color:#e8edf3; border:1px solid #303845; border-radius:10px; padding:12px; font:inherit; width:100%; box-sizing:border-box; }
+  input.code { letter-spacing:6px; font-size:20px; text-align:center; }
+  button { background:#4f8cff; color:#fff; border:0; border-radius:10px; padding:13px; font:inherit; font-weight:600; cursor:pointer; }
+  .err { color:#ff8a8a; font-size:13px; min-height:1em; }
+  code { background:#0e1116; padding:2px 6px; border-radius:6px; }
+</style>
+</head>
+<body>
+<form method="post" action="/setup" id="f">
+  <h1><img src="/icon.svg" width="30" height="30" alt="">대시픽 처음 설정</h1>
+  <p>관리자 계정을 만듭니다. 설정 코드는 VM 설치가 끝날 때 화면에 나왔고, VM에서 <code>sudo dashpic setup-code</code>로 다시 볼 수 있습니다.</p>
+  <label>설정 코드 (6자리)</label>
+  <input name="code" class="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required>
+  <label>관리자 아이디</label>
+  <input name="user" value="admin" autocomplete="username" required>
+  <label>비밀번호 (8자 이상)</label>
+  <input name="pass" id="p1" type="password" minlength="8" autocomplete="new-password" required>
+  <input id="p2" type="password" minlength="8" placeholder="비밀번호 확인" autocomplete="new-password" required>
+  <div class="err" id="err"></div>
+  <button>시작하기</button>
+</form>
+<script>
+  const e = new URLSearchParams(location.search).get('e');
+  if (e) document.getElementById('err').textContent = e;
+  document.getElementById('f').onsubmit = (ev) => {
+    if (document.getElementById('p1').value !== document.getElementById('p2').value) { ev.preventDefault(); document.getElementById('err').textContent = '비밀번호 확인이 다릅니다'; }
+  };
+</script>
+</body>
+</html>

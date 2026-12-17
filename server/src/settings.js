@@ -1,0 +1,113 @@
+'use strict';
+// 모든 운영 설정은 DB(kv 'settings')에 둔다. 관리자 UI에서 바꾸면 즉시 반영(재시작 불필요).
+// 환경변수는 처음 한 번 기본값을 채우는 용도로만 읽는다(이전 .env 방식에서 옮겨 오기).
+const crypto = require('crypto');
+
+const DEFAULTS = {
+  publicUrl: 'https://dashpic.withpic.app',
+  // 알림
+  ntfyUrl: '', ntfyToken: '', webhookUrl: '',
+  alertCamPower: false, phoneOfflineAlertS: 180, batteryAlertPct: 15,
+  // 보존
+  retainDaysNormal: 7, retainDaysEvent: 180, retainDaysGps: 730, maxClipsGb: 0,
+  // 라이브(MediaMTX가 폰 터널로 당길 대시캠 RTSP 경로)
+  livePath: '/liveRTSP/av4', livePath2: '/liveRTSP/livestream/12',
+  // 폰 앱에 내려보내는 동작 설정
+  phone: {
+    uploadPolicy: 'events',      // events | all | none
+    dailyCapMb: 2000,
+    uploadRearOnNormal: false,
+    downloadNormal: true,
+    maxLocalGb: 20,
+    phoneGps: true,
+    telemetrySec: 10,
+  },
+  // 업데이트
+  autoUpdate: true,
+  updateBranch: 'main',
+};
+
+const ENV_MAP = {
+  PUBLIC_URL: 'publicUrl', NTFY_URL: 'ntfyUrl', NTFY_TOKEN: 'ntfyToken', WEBHOOK_URL: 'webhookUrl',
+  PHONE_OFFLINE_ALERT_S: 'phoneOfflineAlertS', RETAIN_DAYS_NORMAL: 'retainDaysNormal', RETAIN_DAYS_EVENT: 'retainDaysEvent',
+  RETAIN_DAYS_GPS: 'retainDaysGps', MAX_CLIPS_GB: 'maxClipsGb', LIVE_PATH: 'livePath', LIVE_PATH2: 'livePath2',
+};
+
+function merge(base, over) {
+  const out = { ...base };
+  for (const [k, v] of Object.entries(over || {})) {
+    if (v && typeof v === 'object' && !Array.isArray(v) && base[k] && typeof base[k] === 'object') out[k] = merge(base[k], v);
+    else if (k in base) out[k] = v;
+  }
+  return out;
+}
+
+/** 값 검증·정규화. 잘못된 값은 Error */
+function validate(s) {
+  const int = (v, lo, hi, name) => { const n = Math.round(+v); if (!Number.isFinite(n) || n < lo || n > hi) throw new Error(`${name}: ${lo}~${hi}`); return n; };
+  const url = (v, name, allowEmpty = true) => {
+    v = String(v || '').trim();
+    if (!v && allowEmpty) return '';
+    if (!/^https?:\/\/[^\s]+$/.test(v)) throw new Error(`${name}: http(s) 주소`);
+    return v.replace(/\/+$/, '');
+  };
+  const path = (v, name) => { v = String(v || '').trim(); if (!/^\/[\w./-]*$/.test(v)) throw new Error(`${name}: /로 시작하는 경로`); return v; };
+  return {
+    ...s,
+    publicUrl: url(s.publicUrl, '공개 주소', false),
+    ntfyUrl: url(s.ntfyUrl, 'ntfy 주소'), webhookUrl: url(s.webhookUrl, '웹훅 주소'), ntfyToken: String(s.ntfyToken || '').trim(),
+    alertCamPower: !!s.alertCamPower,
+    phoneOfflineAlertS: int(s.phoneOfflineAlertS, 30, 86400, '폰 끊김 알림(초)'),
+    batteryAlertPct: int(s.batteryAlertPct, 0, 100, '배터리 알림(%)'),
+    retainDaysNormal: int(s.retainDaysNormal, 1, 3650, '일반 클립 보존(일)'),
+    retainDaysEvent: int(s.retainDaysEvent, 1, 3650, '이벤트 클립 보존(일)'),
+    retainDaysGps: int(s.retainDaysGps, 1, 36500, '위치 보존(일)'),
+    maxClipsGb: int(s.maxClipsGb, 0, 100000, '클립 용량 상한(GB)'),
+    livePath: path(s.livePath, '기본 라이브 경로'), livePath2: path(s.livePath2, '대체 라이브 경로'),
+    phone: {
+      uploadPolicy: ['events', 'all', 'none'].includes(s.phone.uploadPolicy) ? s.phone.uploadPolicy : 'events',
+      dailyCapMb: int(s.phone.dailyCapMb, 0, 1000000, '하루 업로드 한도(MB)'),
+      uploadRearOnNormal: !!s.phone.uploadRearOnNormal,
+      downloadNormal: !!s.phone.downloadNormal,
+      maxLocalGb: int(s.phone.maxLocalGb, 1, 2000, '폰 저장 상한(GB)'),
+      phoneGps: !!s.phone.phoneGps,
+      telemetrySec: int(s.phone.telemetrySec, 3, 600, '대시캠 상태 주기(초)'),
+    },
+    autoUpdate: !!s.autoUpdate,
+    updateBranch: /^[\w./-]{1,60}$/.test(s.updateBranch || '') ? s.updateBranch : 'main',
+  };
+}
+
+function create(db, env) {
+  let cur = db.kv.get('settings');
+  if (!cur) {
+    cur = { ...DEFAULTS };
+    for (const [e, k] of Object.entries(ENV_MAP)) if (env[e]) cur[k] = typeof DEFAULTS[k] === 'number' ? +env[e] : env[e];
+    db.kv.set('settings', cur);
+  }
+  cur = merge(DEFAULTS, cur);
+  const listeners = [];
+
+  // 비밀값: 폰 토큰·세션 키. 처음 실행 때 생성(이전 .env 값이 있으면 이어받음)
+  if (!db.kv.get('agentToken')) db.kv.set('agentToken', env.AGENT_TOKEN || crypto.randomBytes(24).toString('hex'));
+  if (!db.kv.get('sessionSecret')) db.kv.set('sessionSecret', crypto.randomBytes(32).toString('hex'));
+
+  return {
+    get: () => cur,
+    /** 부분 갱신. 검증 실패 시 Error */
+    update(patch) {
+      const next = validate(merge(cur, patch));
+      const prev = cur; cur = next;
+      db.kv.set('settings', cur);
+      for (const f of listeners) { try { f(cur, prev); } catch {} }
+      return cur;
+    },
+    onChange(f) { listeners.push(f); },
+    agentToken: () => db.kv.get('agentToken'),
+    rotateAgentToken() { const t = crypto.randomBytes(24).toString('hex'); db.kv.set('agentToken', t); return t; },
+    sessionSecret: () => db.kv.get('sessionSecret'),
+    rotateSessionSecret() { db.kv.set('sessionSecret', crypto.randomBytes(32).toString('hex')); },
+  };
+}
+
+module.exports = { create, DEFAULTS, validate };
