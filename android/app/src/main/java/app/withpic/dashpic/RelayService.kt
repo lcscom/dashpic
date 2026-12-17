@@ -52,6 +52,7 @@ class RelayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        CrashLog.install(this)
         instance = this
         prefs = Prefs(this)
         links = Links(this, prefs)
@@ -60,6 +61,10 @@ class RelayService : Service() {
         meter = DataMeter(this)
         tunnel = Tunnel(prefs, links, meter, ::onCmd)
         clips = ClipSync(this, prefs, api, links, meter) { tunnel.send(it) }
+        // 서버에 연결될 때마다: 지난번 앱 오류 보고
+        tunnel.onConnected = { ws ->
+            for ((ts, text) in CrashLog.drain(this)) ws.send(JSONObject().put("t", "crash").put("ts", ts / 1000).put("text", text).toString())
+        }
         // 대시캠 Wi-Fi 연결/해제 = 대시캠 전원 켜짐/꺼짐 → 서버가 주차 위치를 고정한다
         links.onChange = {
             val cam = links.cam != null
@@ -90,6 +95,7 @@ class RelayService : Service() {
         scope.launch { statusLoop() }
         scope.launch { autoPairLoop() }
         scope.launch { updateLoop() }
+        scope.launch { logLoop() }
         if (hasLoc && prefs.phoneGps) startPhoneGps()
         return START_STICKY
     }
@@ -158,6 +164,28 @@ class RelayService : Service() {
             }
             delay(prefs.telemetrySec * 1000)
         }
+    }
+
+    /** 폰 로그를 5초마다 서버로(관리 UI의 '폰 로그'에서 실시간으로 봄) */
+    private suspend fun logLoop() {
+        while (scope.isActive) {
+            delay(5000)
+            val lines = generateSequence { Bus.outbox.poll() }.take(300).toList()
+            if (lines.isNotEmpty()) tunnel.send(JSONObject().put("t", "logs").put("lines", org.json.JSONArray(lines)))
+        }
+    }
+
+    /** 진단 실행(폰 화면 버튼·관리 UI 원격 요청 공통). 결과는 서버로도 보낸다. */
+    fun runDiag(source: String): List<DiagItem> {
+        Bus.set { it.copy(probing = true) }
+        val r = runCatching { Diag.run(prefs, links, api) }.getOrElse { listOf(DiagItem(false, "진단 오류", it.message ?: "")) }
+        Bus.set { it.copy(probe = r, probing = false) }
+        Bus.log("진단 완료($source): 문제 ${r.count { it.ok == false }}건")
+        val items = org.json.JSONArray(r.map { JSONObject().put("ok", it.ok ?: JSONObject.NULL).put("title", it.title).put("detail", it.detail) })
+        val live = r.any { it.title == "실시간 영상(RTSP)" && it.ok == true }
+        tunnel.send(JSONObject().put("t", "diag").put("ts", System.currentTimeMillis() / 1000).put("source", source).put("items", items)
+            .put("paired", prefs.camToken.isNotEmpty()).put("livePath", if (live) prefs.livePath else JSONObject.NULL))
+        return r
     }
 
     /** 서버에 새 앱 버전이 있는지 6시간마다 확인(서버 연결 직후에도 한 번) → 알림 */
@@ -255,6 +283,14 @@ class RelayService : Service() {
 
     /** 서버에서 온 원격 명령. 허용 목록 밖은 거부. */
     private fun onCmd(o: JSONObject): JSONObject {
+        when (o.optString("op")) {
+            "diag" -> {
+                if (links.camHttp == null) return JSONObject().put("ok", false).put("error", "대시캠 Wi-Fi 미연결")
+                val r = runDiag("원격")
+                return JSONObject().put("ok", true).put("items", r.size)
+            }
+            "logs" -> return JSONObject().put("ok", true).put("lines", org.json.JSONArray(Bus.logs.value.take(300)))
+        }
         val cgi = o.optString("cgi")
         if (cgi !in CamApi.REMOTE_ALLOW) return JSONObject().put("ok", false).put("error", "허용되지 않은 명령: $cgi")
         if (links.camHttp == null) return JSONObject().put("ok", false).put("error", "대시캠 Wi-Fi 미연결")

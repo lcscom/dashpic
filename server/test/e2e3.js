@@ -65,6 +65,29 @@ const jsonb = (o) => ({ body: JSON.stringify(o), headers: { 'content-type': 'app
     const c0 = cookie; cookie = ''; r = await req('GET', '/app/dashpic.apk'); assert.strictEqual(r.code, 200); assert.strictEqual(r.h['content-type'], 'application/vnd.android.package-archive');
     r = await req('GET', '/app'); assert(r.body.includes('대시픽 안드로이드 앱')); cookie = c0; console.log('OK 앱 배포(/app, APK, 최신 버전 API)');
 
+    // 폰 로그·진단·오류 → 관리 UI, 원격 진단, 라이브 경로 자동 적용
+    ws.on('message', (d, bin) => {
+      if (bin) return; const m = JSON.parse(d);
+      if (m.t === 'cmd' && m.op === 'diag') {
+        ws.send(JSON.stringify({ t: 'diag', ts: Math.floor(Date.now() / 1000), source: '원격', paired: true, livePath: '/livestream/12',
+          items: [{ ok: true, title: '인증(페어링)', detail: '정상' }, { ok: true, title: '실시간 영상(RTSP)', detail: 'H264' }] }));
+        ws.send(JSON.stringify({ t: 'cmdres', id: m.id, ok: true, items: 2 }));
+      }
+    });
+    ws.send(JSON.stringify({ t: 'logs', lines: ['08:01 페어링 요청 형식1 응답: {"ResultCode":"-6677"}', '08:02 페어링 완료(요청 형식2)'] }));
+    ws.send(JSON.stringify({ t: 'crash', ts: 1, text: 'java.lang.IllegalStateException: 테스트\n\tat app.withpic.dashpic.X' }));
+    await sleep(200);
+    r = await req('POST', '/api/admin/phone/diag'); assert.strictEqual(r.json.ok, true);
+    await sleep(200);
+    r = await req('GET', '/api/admin/phone');
+    assert(r.json.logs.some((l) => l.includes('형식2'))); assert.strictEqual(r.json.diag.items.length, 2); assert.strictEqual(r.json.crashes.length, 1);
+    r = await req('GET', '/api/admin/settings'); assert.strictEqual(r.json.settings.livePath, '/livestream/12');
+    r = await req('GET', '/api/alerts'); assert(r.json.some((a) => a.title === '폰 앱 오류 보고'));
+    console.log('OK 폰 로그·원격 진단·오류 보고, 진단 경로 라이브 자동 적용');
+    await req('PUT', '/api/admin/settings', jsonb({ liveAutoFromPhone: false }));
+    ws.send(JSON.stringify({ t: 'diag', ts: 2, livePath: '/other', items: [] })); await sleep(150);
+    r = await req('GET', '/api/admin/settings'); assert.strictEqual(r.json.settings.livePath, '/livestream/12'); console.log('OK 자동 적용 끄면 유지');
+
     // 토큰 재발급 → 폰 연결 끊김
     const closed = new Promise((ok) => ws.on('close', (code) => ok(code)));
     r = await req('POST', '/api/admin/token'); assert.strictEqual(await closed, 4001); console.log('OK 토큰 재발급 시 기존 폰 연결 종료');

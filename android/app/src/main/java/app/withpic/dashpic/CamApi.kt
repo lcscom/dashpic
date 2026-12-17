@@ -5,7 +5,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.IOException
-import java.security.MessageDigest
 
 /**
  * 70mai 대시캠 로컬 HTTP API.
@@ -21,7 +20,7 @@ import java.security.MessageDigest
 class CamApi(private val prefs: Prefs, private val http: () -> OkHttpClient?) {
 
     companion object {
-        const val SALT = "73VpsAfdety8FDd0"
+        const val SALT = Proto.SALT
 
         /** 주기적으로 읽는 읽기 전용 상태 API */
         val TELEMETRY = listOf(
@@ -39,8 +38,7 @@ class CamApi(private val prefs: Prefs, private val http: () -> OkHttpClient?) {
             "photo.cgi", "setrearview.cgi", "setwifistream.cgi",
         )).toSet()
 
-        fun md5(s: String): String = MessageDigest.getInstance("MD5")
-            .digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
+        fun md5(s: String): String = Proto.md5(s)
 
         fun json(body: String?): JSONObject? = body?.let {
             runCatching { JSONObject(it.replace(",\n]}", "]}").replace(",]}", "]}")) }.getOrNull()
@@ -75,10 +73,7 @@ class CamApi(private val prefs: Prefs, private val http: () -> OkHttpClient?) {
             val q = (listOf("act" to "get") + params).joinToString("&") { "-${it.first}=${it.second}" }
             getText("$base/cgi-bin/$cgi?$q")
         } else {
-            val ts = System.currentTimeMillis() / 1000
-            val q = (params + ("timestamp" to ts.toString())).joinToString("") { "&-${it.first}=${it.second}" }
-            val sign = md5("$cgi?$q$token")
-            getText("$base/cgi-bin/$cgi?$q&-signkey=$sign")
+            getText("$base/cgi-bin/$cgi" + Proto.signedQuery(cgi, params, System.currentTimeMillis() / 1000, token))
         }
         if (needsAuth(body)) {
             if (token.isEmpty()) Bus.set { it.copy(needPair = true) }
@@ -96,26 +91,46 @@ class CamApi(private val prefs: Prefs, private val http: () -> OkHttpClient?) {
      */
     suspend fun pair(onWait: (String) -> Unit): Boolean {
         val uid = (1_000_000..9_999_999).random().toString()
-        val bind = getText("$base/cgi-bin/BindByBanya.cgi?&-usr=$uid&-signkey=${md5(uid + SALT)}")
-        val res = json(bind)?.optJSONObject("Result")
-        val token = res?.optString("Token").orEmpty()
-        val ts = res?.optString("timestamp").orEmpty()
-        if (token.isEmpty() || ts.isEmpty()) {
-            Bus.log("페어링 실패: BindByBanya 응답 = ${bind?.take(200)}")
+        val now = System.currentTimeMillis() / 1000
+        // 1번이 A500S 캡처로 검증된 형식. A810(Novatek) 펌웨어 차이에 대비해 변형을 차례로 시도하고 응답을 모두 기록한다.
+        val bindForms = listOf(
+            "?&-usr=$uid&-signkey=${Proto.pairKey(uid)}",
+            "?&-usr=$uid&-timestamp=$now&-signkey=${Proto.pairKey(uid)}",
+            "?-act=set&-usr=$uid&-signkey=${Proto.pairKey(uid)}",
+        )
+        var token = ""; var ts = ""; var form = -1
+        for ((i, q) in bindForms.withIndex()) {
+            val bind = getText("$base/cgi-bin/BindByBanya.cgi$q")
+            Bus.log("페어링 요청 형식${i + 1} 응답: ${bind?.take(160) ?: "없음"}")
+            val res = json(bind)?.optJSONObject("Result")
+            token = res?.optString("Token").orEmpty(); ts = res?.optString("timestamp").orEmpty()
+            if (token.isNotEmpty() && ts.isNotEmpty()) { form = i; break }
+        }
+        if (form < 0) {
+            Bus.log("페어링 실패: 대시캠이 어떤 요청 형식도 받지 않음(위 응답을 서버 관리 UI의 폰 로그에서 확인)")
             Bus.set { it.copy(pairing = null) }
             return false
         }
         onWait("대시캠에서 연결 승인 버튼을 눌러 주세요 (60초)")
         Bus.set { it.copy(pairing = "대시캠 화면·음성 안내에 따라 대시캠 버튼을 눌러 승인하세요 (60초)") }
-        repeat(30) {
-            val c = getText("$base/cgi-bin/UserconfirmByBanya.cgi?&-timestamp=$ts&-signkey=${md5(ts + SALT)}")
-            if (ok(c)) {
-                prefs.camToken = token
-                prefs.camUserId = uid
-                Bus.log("페어링 완료")
-                Bus.set { it.copy(paired = true, needPair = false, pairing = null) }
-                return true
+        val confirmForms = listOf(
+            "?&-timestamp=$ts&-signkey=${Proto.pairKey(ts)}",
+            "?&-usr=$uid&-timestamp=$ts&-signkey=${Proto.pairKey(ts)}",
+        )
+        var lastResp: String? = null
+        repeat(30) { n ->
+            for (q in confirmForms) {
+                val c = getText("$base/cgi-bin/UserconfirmByBanya.cgi$q")
+                if (c != lastResp) { lastResp = c; Bus.log("승인 대기 응답: ${c?.take(120) ?: "없음"}") }
+                if (ok(c)) {
+                    prefs.camToken = token
+                    prefs.camUserId = uid
+                    Bus.log("페어링 완료(요청 형식${form + 1})")
+                    Bus.set { it.copy(paired = true, needPair = false, pairing = null) }
+                    return true
+                }
             }
+            if (n % 5 == 4) Bus.set { it.copy(pairing = "대시캠 버튼을 눌러 승인하세요 (${60 - (n + 1) * 2}초 남음)") }
             delay(2000)
         }
         Bus.log("페어링 시간 초과 — 대시캠 버튼 승인이 없었음")

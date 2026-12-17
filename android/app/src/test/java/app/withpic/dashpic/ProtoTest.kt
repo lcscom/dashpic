@@ -1,0 +1,62 @@
+package app.withpic.dashpic
+
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ProtoTest {
+    // 근거: alu.dog "Reverse engineering the 70mai app" 캡처 로그
+    //   BindByBanya.cgi?&-usr=1935132&-signkey=b2426fa07ce70ff41695914749e2aa98
+    //   UserconfirmByBanya.cgi?&-timestamp=1609430587&-signkey=6a75e5041f9c63626c7df138aa20cdfd
+    @Test fun pairingKeysMatchCapturedTraffic() {
+        assertEquals("b2426fa07ce70ff41695914749e2aa98", Proto.pairKey("1935132"))
+        assertEquals("6a75e5041f9c63626c7df138aa20cdfd", Proto.pairKey("1609430587"))
+    }
+
+    @Test fun signedQueryHashesCgiQueryAndToken() {
+        val q = Proto.signedQuery("setaccessalbum.cgi", listOf("enable" to "1"), 1638893029, "TOKEN")
+        val expect = "&-enable=1&-timestamp=1638893029"
+        assertEquals("?$expect&-signkey=" + Proto.md5("setaccessalbum.cgi?${expect}TOKEN"), q)
+    }
+
+    // 근거: Mapillary 포럼의 A810 계열 GPSData000001.txt 샘플, GPXSee·dashcam-gpx-converter의 [5]=0.01 m/s 해석
+    @Test fun parsesGpsLine() {
+        val g = Proto.parseGpsLine("1739607152,A,-34.913266,-56.175650,34700,138,-2,84,46,0,0,0,0")!!
+        assertEquals(1739607152L, g.ts)
+        assertTrue(g.fix)
+        assertEquals(-34.913266, g.lat, 1e-9)
+        assertEquals(-56.175650, g.lon, 1e-9)
+        assertEquals(4.968, g.speedKmh!!, 1e-9)
+        assertNull(g.clip)
+    }
+
+    // 근거: davewins/70mai-dashcam-sync README의 A800SE 줄 형식(줄 끝에 녹화 중 클립 이름)
+    @Test fun parsesClipNameAndNoFix() {
+        val g = Proto.parseGpsLine("1790845997,A,51.98,-2.14,0,500,0,0,0,NO20261001-181229-008817F.MP4,0,0,0")!!
+        assertEquals("NO20261001-181229-008817F.MP4", g.clip)
+        assertFalse(Proto.parseGpsLine("1790845997,V,0.000000,0.000000,0,0,0,0,0,0,0,0,0")!!.fix)
+        assertNull(Proto.parseGpsLine("\$V02"))
+        assertNull(Proto.parseGpsLine("garbage"))
+        assertNull(Proto.parseGpsLine(""))
+    }
+
+    @Test fun clipFileNames() {
+        val m = Proto.FILE_RE.matchEntire("EV20261218-080100-000110R.MP4")!!
+        assertEquals("EV", m.groupValues[1]); assertEquals("R", m.groupValues[5])
+        assertNull(Proto.FILE_RE.matchEntire("../etc/passwd"))
+    }
+
+    @Test fun tunnelFrameRoundTrip() {
+        val payload = "554".toByteArray()
+        val f = Proto.unframe(Proto.frame(1, 0x7fff_fff0, payload))!!
+        assertEquals(1, f.type); assertEquals(0x7fff_fff0, f.id); assertArrayEquals(payload, f.payload)
+        val d = Proto.unframe(Proto.frame(2, 7, ByteArray(10) { it.toByte() }, 2, 5))!!
+        assertArrayEquals(byteArrayOf(2, 3, 4, 5, 6), d.payload)
+        assertNull(Proto.unframe(byteArrayOf(1, 2)))
+        // 서버(Node) 쪽 형식과 동일: [type:1][id:4 big-endian]
+        assertArrayEquals(byteArrayOf(3, 0, 0, 1, 0), Proto.frame(3, 256))
+    }
+}

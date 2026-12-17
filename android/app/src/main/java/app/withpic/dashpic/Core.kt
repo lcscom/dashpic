@@ -129,10 +129,15 @@ object Bus {
     val logs = MutableStateFlow<List<String>>(emptyList())
     private val fmt = SimpleDateFormat("HH:mm:ss", Locale.KOREA)
 
+    /** 서버로 보낼 로그 대기열(관리 UI의 '폰 로그'). 서비스가 5초마다 비운다. */
+    val outbox = java.util.concurrent.ConcurrentLinkedQueue<String>()
+
     fun log(msg: String) {
         val line = "${fmt.format(Date())} $msg"
-        android.util.Log.i("DashPic", msg)
+        runCatching { android.util.Log.i("DashPic", msg) }
         logs.update { (listOf(line) + it).take(300) }
+        outbox.add(line)
+        while (outbox.size > 1000) outbox.poll()
     }
 
     fun set(f: (UiState) -> UiState) = state.update(f)

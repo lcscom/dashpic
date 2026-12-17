@@ -25,7 +25,7 @@ jobs:
         env:
           VERSION_CODE: ${{ github.run_number }}0   # 빌드 번호×10: 이전 수동 번호(최대 5)보다 항상 크게
           DASHPIC_KEYSTORE_PASS: ${{ secrets.DASHPIC_KEYSTORE_PASS }}
-        run: gradle --no-daemon assembleDebug
+        run: gradle --no-daemon testDebugUnitTest assembleDebug   # 단위 테스트 실패 시 빌드·배포 중단
       - name: Name APK
         run: |
           VER=$(grep -oP 'versionName = "\K[^"]+' android/app/build.gradle.kts)

@@ -20,7 +20,6 @@ class GpsTail(private val api: CamApi) {
     }
     private val candidates = CANDIDATES
     private var lastProbe = 0L
-    private val clipRe = Regex("\\b(NO|PA|EV)(\\d{8}-\\d{6})-(\\d{6})F\\.MP4")
 
     var path: String? = null; private set
     private var offset = -1L
@@ -51,22 +50,13 @@ class GpsTail(private val api: CamApi) {
         val finished = mutableListOf<String>()
         var seg = false
         for (raw in lines.dropLast(1)) {
-            val line = raw.trim()
-            if (line.isEmpty()) continue
-            if (line.startsWith("\$V")) { seg = true; continue }
-            val f = line.split(',')
-            if (f.size < 6) continue
-            val ts = f[0].toLongOrNull() ?: continue
-            val clip = clipRe.find(line)?.value
-            if (clip != null && clip != currentClip) {
+            if (raw.trim().startsWith("\$V")) { seg = true; continue }
+            val g = Proto.parseGpsLine(raw) ?: continue
+            if (g.clip != null && g.clip != currentClip) {
                 currentClip?.let { finished += it }
-                currentClip = clip
+                currentClip = g.clip
             }
-            val lat = f[2].toDoubleOrNull() ?: continue
-            val lon = f[3].toDoubleOrNull() ?: continue
-            val fixed = f[1] == "A" && !(lat == 0.0 && lon == 0.0)
-            val speed = f[5].toLongOrNull()?.let { it * 0.036 }   // 0.01 m/s → km/h
-            last = GpsFix("cam", ts, fixed, lat, lon, speed, clip, line)
+            last = GpsFix("cam", g.ts, g.fix, g.lat, g.lon, g.speedKmh, g.clip, g.raw)
         }
         return Result(last, finished, seg)
     }

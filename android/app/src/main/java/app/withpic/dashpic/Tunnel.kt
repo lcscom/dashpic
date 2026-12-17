@@ -14,7 +14,6 @@ import okio.ByteString.Companion.toByteString
 import org.json.JSONObject
 import java.net.InetSocketAddress
 import java.net.Socket
-import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -34,7 +33,9 @@ class Tunnel(
     /** LTE가 끊긴 동안(터널·지하주차장) 위치·클립·카메라 상태를 쌓아 두었다가 재연결 시 batch로 보낸다. */
     private val buffer = ArrayDeque<String>()
     private val bufferMax = 20_000
-    private val bufferTypes = setOf("gps", "clip", "cam")
+    private val bufferTypes = setOf("gps", "clip", "cam", "logs", "diag", "crash")
+    /** 연결될 때마다 실행(쌓인 오류 보고·최근 로그 전송 등) */
+    var onConnected: (WebSocket) -> Unit = {}
     val buffered: Int get() = synchronized(buffer) { buffer.size }
 
     private val allowedPorts = setOf(80, 554)
@@ -84,11 +85,8 @@ class Tunnel(
         }
     }
 
-    private fun frame(type: Int, id: Int, payload: ByteArray = ByteArray(0), off: Int = 0, len: Int = payload.size): ByteString {
-        val b = ByteBuffer.allocate(5 + len)
-        b.put(type.toByte()); b.putInt(id); b.put(payload, off, len)
-        return b.array().toByteString()
-    }
+    private fun frame(type: Int, id: Int, payload: ByteArray = ByteArray(0), off: Int = 0, len: Int = payload.size): ByteString =
+        Proto.frame(type, id, payload, off, len).toByteString()
 
     /** 관리 UI의 '폰 동작' 설정을 적용(서버가 연결 시·변경 시 보냄) */
     private fun applyConfig(o: JSONObject) {
@@ -114,6 +112,7 @@ class Tunnel(
                 .put("livePath", prefs.livePath).put("app", BuildInfo.VERSION).toString())
             val n = buffered
             flush(webSocket)
+            runCatching { onConnected(webSocket) }
             if (n > 0) Bus.log("오프라인 동안 쌓인 ${n}건 전송")
         }
 
@@ -127,10 +126,7 @@ class Tunnel(
         }
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-            if (bytes.size < 5) return
-            val bb = bytes.asByteBuffer()
-            val type = bb.get().toInt(); val id = bb.getInt()
-            val payload = ByteArray(bb.remaining()).also { bb.get(it) }
+            val (type, id, payload) = Proto.unframe(bytes.toByteArray()) ?: return
             when (type) {
                 1 -> scope.launch { open(webSocket, id, String(payload).toIntOrNull() ?: -1) }
                 2 -> socks[id]?.let { s -> runCatching { s.getOutputStream().write(payload) }.onFailure { close(webSocket, id) } }

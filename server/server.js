@@ -47,6 +47,7 @@ control.watchResetAdmin(() => { const code = auth.resetAdmin(); log('관리자 �
 const state = {
   agent: null, hello: null, phone: null, telemetry: null, lastSeen: 0,
   gps: { cam: null, phone: null }, camOnline: null, offlineTimer: null, offlineAlerted: false,
+  phoneLogs: [],   // 폰이 5초마다 보내는 로그(최근 1000줄)
 };
 const tunnel = require('./src/tunnel').create({
   getAgent: () => state.agent, bind: env.TUNNEL_BIND, log,
@@ -71,13 +72,13 @@ function sendConfig() {
 
 // ---------- 원격 명령 ----------
 const pending = new Map();
-function sendCmd(cgi, params) {
+function sendCmd(cgi, params, op = null, timeoutMs = 20000) {
   return new Promise((resolve) => {
     if (!state.agent) return resolve({ ok: false, error: '폰 오프라인' });
     const id = crypto.randomUUID();
-    const t = setTimeout(() => { pending.delete(id); resolve({ ok: false, error: '시간 초과' }); }, 20000);
+    const t = setTimeout(() => { pending.delete(id); resolve({ ok: false, error: '시간 초과' }); }, timeoutMs);
     pending.set(id, (r) => { clearTimeout(t); resolve(r); });
-    state.agent.send(JSON.stringify({ t: 'cmd', id, cgi, params: params || {} }));
+    state.agent.send(JSON.stringify({ t: 'cmd', id, cgi: cgi || '', params: params || {}, ...(op ? { op } : {}) }));
   });
 }
 
@@ -136,6 +137,29 @@ function onAgent(o, replay = false) {
         });
       }
       break;
+    }
+    case 'logs': {     // 폰 로그(관리 UI 실시간 표시)
+      const lines = (o.lines || []).map(String).slice(-500);
+      state.phoneLogs.push(...lines);
+      if (state.phoneLogs.length > 1000) state.phoneLogs.splice(0, state.phoneLogs.length - 1000);
+      broadcast({ t: 'phonelogs', lines });
+      return;
+    }
+    case 'diag': {     // 폰 진단 결과 → 보관, 영상 있는 경로를 찾았으면 라이브 기본 경로에 자동 적용
+      const d = { ts: o.ts || now(), source: o.source, paired: !!o.paired, livePath: o.livePath || null, items: (o.items || []).slice(0, 60) };
+      db.kv.set('phoneDiag', d);
+      if (d.livePath && cfg().liveAutoFromPhone && d.livePath !== cfg().livePath) {
+        try { settings.update({ livePath: d.livePath }); alerts.raise({ type: 'live', level: 'info', title: '라이브 경로 자동 적용', detail: d.livePath, silent: true }); } catch {}
+      }
+      broadcast({ t: 'phonediag', diag: d });
+      return;
+    }
+    case 'crash': {    // 폰 앱 오류 보고
+      const c = { ts: o.ts || now(), text: String(o.text || '').slice(0, 8000) };
+      const list = [c, ...(db.kv.get('phoneCrashes') || [])].slice(0, 20);
+      db.kv.set('phoneCrashes', list);
+      alerts.raise({ type: 'crash', level: 'warn', title: '폰 앱 오류 보고', detail: c.text.split('\n').slice(0, 2).join(' · ').slice(0, 200), dedupe: 600 });
+      return;
     }
     case 'cmdres': { const f = pending.get(o.id); if (f) { pending.delete(o.id); f(o); } return; }
     default: return;
@@ -413,6 +437,13 @@ const server = http.createServer(async (req, res) => {
       if (o.action === 'tunnel_login' || o.action === 'tunnel_token') args.hostname = hostOf(cfg().publicUrl);
       try { return json(res, 200, { id: control.request(o.action, args) }); } catch (e) { return json(res, 400, { error: e.message }); }
     }
+    if (p === '/api/admin/phone') {
+      return json(res, 200, { online: !!state.agent, logs: state.phoneLogs.slice(-500), diag: db.kv.get('phoneDiag'), crashes: db.kv.get('phoneCrashes') || [] });
+    }
+    if (p === '/api/admin/phone/diag' && req.method === 'POST') {   // 폰에 진단 실행 요청(결과는 'diag' 메시지로 따로 도착)
+      return json(res, 200, await sendCmd('', {}, 'diag', 90000));
+    }
+    if (p === '/api/admin/phone/crashes' && req.method === 'DELETE') { db.kv.set('phoneCrashes', []); return json(res, 200, { ok: true }); }
     if (p === '/api/admin/test-alert' && req.method === 'POST') {
       const s = cfg();
       if (!s.ntfyUrl && !s.webhookUrl) return json(res, 400, { error: 'ntfy 또는 웹훅 주소를 먼저 저장하세요' });

@@ -12,6 +12,7 @@ const DEFAULTS = {
   retainDaysNormal: 7, retainDaysEvent: 180, retainDaysGps: 730, maxClipsGb: 0,
   // 라이브(MediaMTX가 폰 터널로 당길 대시캠 RTSP 경로)
   livePath: '/liveRTSP/av4', livePath2: '/liveRTSP/livestream/12',
+  liveAutoFromPhone: true,   // 폰 진단이 영상 있는 경로를 찾으면 기본 경로에 자동 적용
   // 폰 앱에 내려보내는 동작 설정
   phone: {
     uploadPolicy: 'events',      // events | all | none
@@ -64,6 +65,7 @@ function validate(s) {
     retainDaysGps: int(s.retainDaysGps, 1, 36500, '위치 보존(일)'),
     maxClipsGb: int(s.maxClipsGb, 0, 100000, '클립 용량 상한(GB)'),
     livePath: path(s.livePath, '기본 라이브 경로'), livePath2: path(s.livePath2, '대체 라이브 경로'),
+    liveAutoFromPhone: !!s.liveAutoFromPhone,
     phone: {
       uploadPolicy: ['events', 'all', 'none'].includes(s.phone.uploadPolicy) ? s.phone.uploadPolicy : 'events',
       dailyCapMb: int(s.phone.dailyCapMb, 0, 1000000, '하루 업로드 한도(MB)'),

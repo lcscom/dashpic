@@ -81,6 +81,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
+        CrashLog.install(this)
         handleSetupLink(intent)
         val need = buildList {
             add(Manifest.permission.ACCESS_FINE_LOCATION)
@@ -182,11 +183,33 @@ private fun App(prefs: Prefs) {
 private fun HomeScreen(st: UiState, prefs: Prefs, goTab: (Int) -> Unit) {
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         st.update?.let { u -> item { UpdateBanner(u, st.updating) } }
+        item { BatteryBanner() }
         item { StatusHero(st, prefs, goTab) }
         item { Pipeline(st, prefs) }
         item { DriveCard(st) }
         item { StatsRow(st) }
         item { LiveCard(st, prefs) }
+    }
+}
+
+/** 배터리 최적화 예외가 없으면 삼성 등에서 화면이 꺼진 뒤 중계가 멈춘다 → 해제 안내 */
+@Composable
+private fun BatteryBanner() {
+    val ctx = LocalContext.current
+    val pm = ctx.getSystemService(android.os.PowerManager::class.java)
+    var ignoring by remember { mutableStateOf(pm.isIgnoringBatteryOptimizations(ctx.packageName)) }
+    LaunchedEffect(Unit) { while (true) { delay(3000); ignoring = pm.isIgnoringBatteryOptimizations(ctx.packageName) } }
+    if (ignoring) return
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFF3A2F14)).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("배터리 최적화 예외가 필요해요", color = Txt, fontWeight = FontWeight.Bold)
+            Text("화면이 꺼져도 중계가 멈추지 않게 대시픽을 '제한 없음'으로 둡니다.", color = Muted, fontSize = 12.sp)
+        }
+        Button(onClick = {
+            runCatching {
+                ctx.startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}")))
+            }.onFailure { ctx.startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+        }) { Text("해제") }
     }
 }
 
@@ -534,10 +557,7 @@ private fun DiagScreen(st: UiState, prefs: Prefs) {
                 Button(enabled = st.camLinked && !st.probing, modifier = Modifier.weight(1f), onClick = {
                     val svc = RelayService.instance ?: return@Button
                     Bus.set { it.copy(probing = true) }
-                    scope.launch {
-                        val r = withContext(Dispatchers.IO) { runCatching { Diag.run(prefs, svc.links, svc.api) }.getOrElse { listOf(DiagItem(false, "진단 오류", it.message ?: "")) } }
-                        Bus.set { it.copy(probe = r, probing = false) }
-                    }
+                    scope.launch(Dispatchers.IO) { svc.runDiag("폰") }
                 }) { Text(if (st.probing) "진단 중…" else "진단 실행") }
                 OutlinedButton(enabled = st.camLinked && st.pairing == null, modifier = Modifier.weight(1f), onClick = {
                     RelayService.instance?.let { s -> scope.launch(Dispatchers.IO) { s.pairNow("수동") } }

@@ -263,6 +263,24 @@ a { color:var(--acc); }
       </div>
     </div>
 
+    <div class="card">
+      <h2>폰 진단 · 로그 <span class="row" style="margin:0"><button class="b p" id="pdRun">원격 진단 실행</button><button class="b" id="pdCopy">진단·로그 복사</button></span></h2>
+      <div class="grid" style="gap:14px">
+        <div>
+          <div class="mut" id="pdMeta">진단 기록 없음</div>
+          <div class="list" id="pdItems" style="margin-top:6px"></div>
+          <div id="pdCrashWrap" style="display:none; margin-top:12px">
+            <h2 style="margin:0 0 6px">앱 오류 보고 <button class="b" id="pdCrashClear">지우기</button></h2>
+            <pre id="pdCrash" style="max-height:200px"></pre>
+          </div>
+        </div>
+        <div>
+          <div class="mut" style="margin-bottom:6px">폰 로그(실시간, 최근 500줄)</div>
+          <pre id="pdLogs" style="max-height:420px; background:#0b0e13; padding:10px; border-radius:10px"></pre>
+        </div>
+      </div>
+    </div>
+
     <div class="grid">
       <div class="card">
         <h2>지오펜스 <span class="mut">지도 클릭 → 중심 지정</span></h2>
@@ -455,6 +473,8 @@ function connect() {
         break;
       case 'clip': case 'poster': if (tab === 'clips') debounceClips(); break;
       case 'trip': if (tab === 'trips') loadTrips(); break;
+      case 'phonelogs': pdData.logs.push(...o.lines); if (pdData.logs.length > 1000) pdData.logs.splice(0, pdData.logs.length - 1000); if (tab === 'settings') renderPhoneDiag(); break;
+      case 'phonediag': pdData.diag = o.diag; if (tab === 'settings') { renderPhoneDiag(); toast({ level:'info', title:'폰 진단 결과 도착', detail:`문제 ${o.diag.items.filter((x) => x.ok === false).length}건` }); } break;
     }
   };
   es.onerror = () => { pill('pPhone', 'bad', '서버 재연결 중'); };
@@ -650,7 +670,8 @@ const SECTIONS = {
     ['retainDaysNormal', '일반 클립 보존 (일)', 'number'], ['retainDaysEvent', '충격·주차 클립 보존 (일)', 'number'],
     ['retainDaysGps', '위치 기록 보존 (일)', 'number'], ['maxClipsGb', '클립 전체 용량 상한 (GB, 0=무제한)', 'number'],
   ],
-  secLive: [['livePath', '기본 경로 (cam)', 'text'], ['livePath2', '대체 경로 (cam2)', 'text', null, '저장하면 라이브 변환기에 바로 적용됩니다.']],
+  secLive: [['livePath', '기본 경로 (cam)', 'text'], ['livePath2', '대체 경로 (cam2)', 'text', null, '저장하면 라이브 변환기에 바로 적용됩니다.'],
+    ['liveAutoFromPhone', '폰 진단이 찾은 경로를 기본 경로에 자동 적용', 'bool']],
 };
 function renderForms() {
   for (const [id, fields] of Object.entries(SECTIONS)) {
@@ -741,6 +762,35 @@ async function loadSystem(fast) {
   if (tab === 'settings') sysTimer = setTimeout(loadSystem, fast || busy ? 2500 : 15000);
 }
 
+// 폰 진단·로그
+let pdData = { logs:[], diag:null, crashes:[] };
+function renderPhoneDiag() {
+  const d = pdData.diag;
+  $('pdMeta').textContent = d ? `${KST(d.ts, true)} · ${d.source || ''} 진단 · 페어링 ${d.paired ? '됨' : '안 됨'}${d.livePath ? ' · 영상 경로 ' + d.livePath : ''}` : '진단 기록 없음 — 폰이 대시캠에 연결된 상태에서 원격 진단을 실행하세요';
+  $('pdItems').innerHTML = (d?.items || []).map((x) => `<div style="cursor:default"><span><span class="tag ${x.ok === true ? 'NO' : x.ok === false ? 'warn' : ''}" style="${x.ok === true ? 'background:#1d3b2c;color:#8fe3b8' : ''}">${x.ok === true ? '정상' : x.ok === false ? '확인' : '정보'}</span><b>${esc(x.title)}</b><br><span class="mut" style="white-space:pre-wrap">${esc(x.detail)}</span></span></div>`).join('');
+  $('pdCrashWrap').style.display = pdData.crashes.length ? '' : 'none';
+  $('pdCrash').textContent = pdData.crashes.map((c) => `[${KST(c.ts, true)}]\n${c.text}`).join('\n\n');
+  const el = $('pdLogs'), atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 30;
+  el.textContent = pdData.logs.slice(-500).join('\n') || '-';
+  if (atBottom) el.scrollTop = el.scrollHeight;
+}
+async function loadPhoneDiag() { pdData = await api('/api/admin/phone'); renderPhoneDiag(); }
+$('pdRun').onclick = async () => {
+  $('pdRun').disabled = true; $('pdRun').textContent = '진단 중…(최대 1분)';
+  const r = await api('/api/admin/phone/diag', { method:'POST' });
+  $('pdRun').disabled = false; $('pdRun').textContent = '원격 진단 실행';
+  if (!r.ok) toast({ level:'warn', title:'원격 진단 실패', detail:r.error });
+};
+$('pdCopy').onclick = async () => {
+  const d = pdData.diag;
+  const text = ['[대시픽 폰 진단]', d ? `${KST(d.ts, true)} 페어링 ${d.paired ? '됨' : '안 됨'}` : '진단 없음',
+    ...(d?.items || []).map((x) => `- ${x.ok === true ? 'OK' : x.ok === false ? '!!' : '..'} ${x.title}: ${x.detail}`),
+    '', '[폰 로그]', ...pdData.logs.slice(-200), ...(pdData.crashes.length ? ['', '[앱 오류]', pdData.crashes[0].text] : [])].join('\n');
+  try { await navigator.clipboard.writeText(text); toast({ level:'info', title:'복사됨 — 대화창에 붙여넣으면 됩니다' }); }
+  catch { const w = window.open('', '_blank'); w.document.write('<pre>' + esc(text) + '</pre>'); }
+};
+$('pdCrashClear').onclick = async () => { await api('/api/admin/phone/crashes', { method:'DELETE' }); loadPhoneDiag(); };
+
 async function loadSettings() {
   if (!fenceMap) {
     fenceMap = makeMap('fenceMap'); fenceLayer = L.layerGroup().addTo(fenceMap);
@@ -754,6 +804,7 @@ async function loadSettings() {
   $('appQr').src = '/api/setup-qr?kind=app&' + Date.now();
   $('appLink').href = adminCfg.publicUrl + '/app'; $('appLink').textContent = adminCfg.publicUrl + '/app';
   loadSystem();
+  loadPhoneDiag();
   const [fences, stats] = await Promise.all([api('/api/geofences'), api('/api/stats')]);
   fenceLayer.clearLayers();
   $('fences').innerHTML = fences.map((f) => {
