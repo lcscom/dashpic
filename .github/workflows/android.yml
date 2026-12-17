@@ -3,19 +3,38 @@ on:
   push:
     paths: ["android/**", ".github/workflows/android.yml"]
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: "17" }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.11.1" }
       - name: Build debug APK
         working-directory: android
         run: gradle --no-daemon assembleDebug
+      - name: Name APK
+        run: |
+          VER=$(grep -oP 'versionName = "\K[^"]+' android/app/build.gradle.kts)
+          echo "VER=$VER" >> "$GITHUB_ENV"
+          mkdir -p out
+          cp android/app/build/outputs/apk/debug/app-debug.apk "out/dashpic-${VER}-debug.apk"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "out/dashpic-debug.apk"
       - uses: actions/upload-artifact@v4
         with:
           name: dashpic-debug-apk
-          path: android/app/build/outputs/apk/debug/*.apk
+          path: out/*.apk
+      # 폰에서 바로 받기: https://github.com/lcscom/dashpic/releases/latest/download/dashpic-debug.apk
+      - name: Publish release
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VER }}-b${{ github.run_number }}
+          name: 대시픽 ${{ env.VER }} (빌드 ${{ github.run_number }})
+          body: "디버그 APK. 폰에서 dashpic-debug.apk를 받아 설치하세요(출처를 알 수 없는 앱 설치 허용 필요)."
+          make_latest: "true"
+          files: out/*.apk
