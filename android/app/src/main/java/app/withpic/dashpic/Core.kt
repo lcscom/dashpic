@@ -12,7 +12,11 @@ import java.util.Locale
 class Prefs(ctx: Context) {
     private val sp: SharedPreferences = ctx.getSharedPreferences("dashpic", Context.MODE_PRIVATE)
 
-    var ssid by str("ssid", "70mai_")
+    /** 마지막으로 연결된 대시캠 SSID(자동 기록). */
+    var ssid by str("ssid", "")
+    /** 고급: 특정 SSID로 고정하고 싶을 때만. 비어 있으면 주변 70mai* 중 신호가 가장 센 것을 자동 선택 */
+    var ssidManual by str("ssidManual", "")
+    /** 비어 있으면 공식 기본값(12345678)부터 시도 */
     var wifiPass by str("wifiPass", "")
     var camHost by str("camHost", "192.168.0.1")
     var serverUrl by str("serverUrl", "https://dashpic.withpic.app")
@@ -78,9 +82,12 @@ data class UiState(
     val queue: Int = 0,
     val telemetry: Map<String, String> = emptyMap(),
     val probe: List<String> = emptyList(),
+    val wifiStatus: String = "대기",
+    val nearby: List<String> = emptyList(),
+    val needPassword: Boolean = false,
 )
 
-object BuildInfo { const val VERSION = "0.2.0" }
+object BuildInfo { const val VERSION = "0.3.0" }
 
 /** 하루 단위 데이터 사용량(KST 자정 초기화). 메모리에서 세고 30초마다 저장해 재시작에도 이어진다. */
 class DataMeter(ctx: Context) {

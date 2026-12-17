@@ -69,6 +69,8 @@ private fun Screen(prefs: Prefs) {
             }
         }
 
+        item { WifiCard(st) }
+
         item {
             Panel("위치·주행") {
                 val g = st.camGps
@@ -117,10 +119,24 @@ private fun Screen(prefs: Prefs) {
 }
 
 @Composable
+private fun WifiCard(st: UiState) {
+    var pass by remember { mutableStateOf("") }
+    Panel("대시캠 Wi-Fi (자동 검색)") {
+        Kv("상태", st.wifiStatus)
+        if (st.nearby.isNotEmpty()) Kv("주변 대시캠", st.nearby.joinToString(", "))
+        if (st.needPassword) {
+            Text("기본 비밀번호(12345678)가 맞지 않습니다. 대시캠 설정 화면의 Wi-Fi 비밀번호를 한 번만 입력하세요.",
+                color = Color(0xFFFFC35A), fontSize = 12.sp)
+            Field("대시캠 Wi-Fi 비밀번호", pass, secret = true) { pass = it }
+            Button(enabled = pass.length >= 8, onClick = { RelayService.instance?.links?.retryWithPassword(pass) }) { Text("연결") }
+        }
+        if (!st.running) Text("시작을 누르면 주변의 70mai 대시캠을 찾아 자동으로 연결합니다. 위치 권한과 위치 서비스가 켜져 있어야 Wi-Fi 검색이 됩니다.",
+            color = Color.Gray, fontSize = 12.sp)
+    }
+}
+
+@Composable
 private fun Settings(prefs: Prefs) {
-    var ssid by remember { mutableStateOf(prefs.ssid) }
-    var pass by remember { mutableStateOf(prefs.wifiPass) }
-    var host by remember { mutableStateOf(prefs.camHost) }
     var server by remember { mutableStateOf(prefs.serverUrl) }
     var token by remember { mutableStateOf(prefs.agentToken) }
     var policy by remember { mutableStateOf(prefs.uploadPolicy) }
@@ -128,15 +144,16 @@ private fun Settings(prefs: Prefs) {
     var rear by remember { mutableStateOf(prefs.uploadRearOnNormal) }
     var phoneGps by remember { mutableStateOf(prefs.phoneGps) }
     var cap by remember { mutableStateOf(prefs.dailyCapMb.toString()) }
+    var advanced by remember { mutableStateOf(false) }
+    var ssidManual by remember { mutableStateOf(prefs.ssidManual) }
+    var pass by remember { mutableStateOf(prefs.wifiPass) }
+    var host by remember { mutableStateOf(prefs.camHost) }
     Panel("설정 (변경 후 저장 → 중지/시작)") {
-        Field("대시캠 SSID", ssid) { ssid = it }
-        Field("대시캠 Wi-Fi 비밀번호", pass, secret = true) { pass = it }
-        Field("대시캠 IP", host) { host = it }
         Field("서버 주소", server) { server = it }
         Field("에이전트 토큰", token, secret = true) { token = it }
         Text("서버 업로드", color = Color.Gray, fontSize = 12.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("events" to "이벤트·주차만", "all" to "전체", "none" to "안 함").forEach { (k, label) ->
+            listOf("events" to "충격·주차만", "all" to "전체", "none" to "안 함").forEach { (k, label) ->
                 FilterChip(selected = policy == k, onClick = { policy = k }, label = { Text(label) })
             }
         }
@@ -144,11 +161,17 @@ private fun Settings(prefs: Prefs) {
         Toggle("일반 클립 중 후방만 업로드", rear) { rear = it }
         Toggle("폰 GPS도 함께 송출", phoneGps) { phoneGps = it }
         Field("하루 LTE 업로드 한도 MB (0=무제한, 충격·주차는 항상 전송)", cap) { cap = it.filter(Char::isDigit) }
+        Toggle("고급: 대시캠 Wi-Fi 직접 지정", advanced) { advanced = it }
+        if (advanced) {
+            Field("SSID 고정 (비우면 자동 선택)", ssidManual) { ssidManual = it }
+            Field("Wi-Fi 비밀번호 (비우면 기본값 시도)", pass, secret = true) { pass = it }
+            Field("대시캠 IP (연결 시 자동 갱신)", host) { host = it }
+        }
         Button(onClick = {
-            prefs.ssid = ssid.trim(); prefs.wifiPass = pass; prefs.camHost = host.trim()
             prefs.serverUrl = server.trim(); prefs.agentToken = token.trim(); prefs.uploadPolicy = policy
             prefs.downloadNormal = normal; prefs.uploadRearOnNormal = rear; prefs.phoneGps = phoneGps
             prefs.dailyCapMb = cap.toLongOrNull() ?: 0L
+            prefs.ssidManual = ssidManual.trim(); prefs.wifiPass = pass; prefs.camHost = host.trim()
             Bus.log("설정 저장")
         }) { Text("저장") }
     }
