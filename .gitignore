@@ -7,3 +7,5 @@ android/app/build/
 android/local.properties
 *.apk
 server/test/*.log
+__pycache__/
+*.pyc

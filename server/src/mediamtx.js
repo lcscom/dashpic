@@ -8,8 +8,8 @@ function create({ env, log }) {
 
   async function setPath(name, source) {
     const body = JSON.stringify({ source, rtspTransport: 'tcp', sourceOnDemand: true, sourceOnDemandStartTimeout: '20s', sourceOnDemandCloseAfter: '15s' });
-    let r = await fetch(`${api}/v3/config/paths/patch/${name}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body });
-    if (r.status === 404 || r.status === 400) r = await fetch(`${api}/v3/config/paths/add/${name}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+    let r = await fetch(`${api}/v3/config/paths/patch/${name}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(5000) });
+    if (r.status === 404 || r.status === 400) r = await fetch(`${api}/v3/config/paths/add/${name}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(5000) });
     if (!r.ok) throw new Error(`${name}: HTTP ${r.status} ${await r.text().catch(() => '')}`);
   }
 
@@ -27,6 +27,6 @@ function create({ env, log }) {
       return false;
     }
   }
-  return { apply };
+  return { apply, stop: () => clearTimeout(pendingTimer) };
 }
 module.exports = { create };

@@ -14,7 +14,7 @@ function create({ db, broadcast, cfg, log }) {
     const tasks = [];
     if (env.ntfyUrl) {
       tasks.push(fetch(env.ntfyUrl, {
-        method: 'POST', body: a.detail ? `${a.title}\n${a.detail}` : a.title,
+        method: 'POST', signal: AbortSignal.timeout(10000), body: a.detail ? `${a.title}\n${a.detail}` : a.title,
         headers: {
           Title: encodeURIComponent('대시픽'), Priority: a.level === 'critical' ? '5' : a.level === 'warn' ? '4' : '3',
           Tags: a.level === 'critical' ? 'rotating_light' : a.level === 'warn' ? 'warning' : 'car', Click: link,
@@ -23,7 +23,7 @@ function create({ db, broadcast, cfg, log }) {
       }));
     }
     if (env.webhookUrl) {
-      tasks.push(fetch(env.webhookUrl, { method: 'POST', headers: { 'content-type': 'application/json' },
+      tasks.push(fetch(env.webhookUrl, { method: 'POST', signal: AbortSignal.timeout(10000), headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ ...a, text: `[대시픽] ${a.title}${a.detail ? ' — ' + a.detail : ''}`, link }) }));
     }
     const names = [env.ntfyUrl && 'ntfy', env.webhookUrl && '웹훅'].filter(Boolean);
@@ -44,9 +44,13 @@ function create({ db, broadcast, cfg, log }) {
     const win = a.dedupe ?? 60;
     if (win > 0 && recent.has(key) && ts - recent.get(key) < win) return null;
     recent.set(key, ts);
-    if (recent.size > 500) for (const [k, t] of recent) if (ts - t > 3600) recent.delete(k);
-    const r = ins.run(ts, a.type, a.level || 'info', a.title, a.detail || null, a.lat ?? null, a.lon ?? null, a.clip || null);
-    const row = { id: Number(r.lastInsertRowid), ts, type: a.type, level: a.level || 'info', title: a.title, detail: a.detail || null, lat: a.lat ?? null, lon: a.lon ?? null, clip: a.clip || null };
+    if (recent.size > 500) for (const [k, t] of recent) if (ts - t > 86400) recent.delete(k);
+    if (recent.size > 5000) recent.clear();   // 상한(메모리 보호)
+    const level = ['info', 'warn', 'critical'].includes(a.level) ? a.level : 'info';
+    const title = String(a.title || '').slice(0, 200), detail = a.detail ? String(a.detail).slice(0, 1000) : null;
+    const fin = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+    const r = ins.run(ts, String(a.type), level, title, detail, fin(a.lat), fin(a.lon), a.clip ? String(a.clip).slice(0, 64) : null);
+    const row = { id: Number(r.lastInsertRowid), ts, type: String(a.type), level, title, detail, lat: fin(a.lat), lon: fin(a.lon), clip: a.clip ? String(a.clip).slice(0, 64) : null };
     broadcast({ t: 'alert', ...row });
     log('알림', row.level, row.title, row.detail || '');
     if (!a.silent) push(row).catch(() => {});

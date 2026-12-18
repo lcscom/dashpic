@@ -1,27 +1,40 @@
 #!/usr/bin/env bash
 # 대시픽 VM 관리 명령. 설정은 웹 관리 UI에서 하고, 이 명령은 점검·비상용이다.
 set -Eeuo pipefail
-ROOT=/opt/dashpic
+ROOT="${DASHPIC_ROOT:-/opt/dashpic}"
 SRV="$ROOT/src/server"
 CTL="$ROOT/data/control"
 [ -d "$SRV" ] || { echo "대시픽이 설치되어 있지 않습니다"; exit 1; }
 need_root() { [ "$(id -u)" -eq 0 ] || { echo "sudo 로 실행하세요: sudo dashpic $*"; exit 1; }; }
 dc() { ( cd "$SRV" && docker compose "$@" ); }
+# 검증된 에이전트 사본(bin)을 우선 사용, 없으면 코드 폴더의 것
+AGENT="$ROOT/bin/agent.py"; [ -f "$AGENT" ] || AGENT="$ROOT/src/deploy/agent.py"
 lan_ip() { hostname -I 2>/dev/null | awk '{print $1}'; }
 dbval() { python3 -c "import sqlite3,json,sys; r=sqlite3.connect('$ROOT/data/dashpic.db').execute('select v from kv where k=?',(sys.argv[1],)).fetchone(); v=json.loads(r[0]) if r else None; print(v if isinstance(v,str) else json.dumps(v))" "$1" 2>/dev/null; }
 
 case "${1:-help}" in
   status)
-    python3 - <<'EOF'
-import json, time
-s = json.load(open('/opt/dashpic/data/control/status.json')) if __import__('os').path.exists('/opt/dashpic/data/control/status.json') else {}
+    DASHPIC_STATUS="$CTL/status.json" python3 - <<'EOF'
+import json, os, time
+p = os.environ['DASHPIC_STATUS']
+try:
+    s = json.load(open(p))
+except Exception:
+    s = {}
 ago = lambda t: f"{int(time.time()-t)}초 전" if t else "-"
 t = s.get('tunnel') or {}
-print(f"코드      {s.get('commit','-')} {s.get('commitMsg','')}")
+h = s.get('health') or {}
+rb = s.get('rollback') or {}
+print(f"코드      {s.get('commit','-')} {s.get('commitMsg','')}  (검증된 버전 {str(s.get('goodCommit') or '-')[:7]})")
 print(f"자동 업데이트 {'켜짐' if s.get('autoUpdate', True) else '꺼짐'} · 마지막 확인 {ago(s.get('lastCheck'))} · {s.get('lastResult','')}")
+if s.get('badCommit'):
+    print(f"실패 버전  {s['badCommit'][:7]} ({s.get('badCount',1)}회) {s.get('badReason','')[:120]}")
+if rb:
+    print(f"마지막 롤백 {ago(rb.get('at'))} {str(rb.get('from') or '')[:7]} → {str(rb.get('to') or '')[:7]} {'성공' if rb.get('ok') else '실패'}")
+print(f"서버 응답  {'정상' if h.get('ok') else '이상'} (연속 실패 {h.get('fails',0)}회)")
 print(f"터널      {t.get('state','none')} {t.get('hostname') or ''} {t.get('error') or ''}")
-print(f"앱 APK    {(s.get('apk') or {}).get('tag','-')}")
-print(f"에이전트  마지막 실행 {ago(s.get('lastRun'))}")
+print(f"앱 APK    {(s.get('apk') or {}).get('tag','-')} {(s.get('apk') or {}).get('error') or ''}")
+print(f"에이전트  {s.get('agentVersion','-')} · 마지막 실행 {ago(s.get('lastRun'))}")
 EOF
     echo; dc ps
     echo; curl -fsS http://127.0.0.1:8080/healthz && echo || echo "hub 응답 없음"
@@ -29,11 +42,12 @@ EOF
     ;;
   logs)
     case "${2:-hub}" in
-      agent) journalctl -u dashpic-agent -u dashpic-requests -n 200 --no-pager ;;
+      agent) if [ -f "$ROOT/log/agent.log" ]; then tail -n 200 "$ROOT/log/agent.log"; else journalctl -u dashpic-agent -u dashpic-requests -n 200 --no-pager; fi ;;
       cloudflared) journalctl -u cloudflared -n 200 --no-pager ;;
       *) dc logs -f --tail 200 "${2:-hub}" ;;
     esac ;;
-  update) need_root "$@"; python3 "$ROOT/src/deploy/agent.py" update; dashpic status | head -3 ;;
+  update) need_root "$@"; python3 "$AGENT" update; "$0" status | head -4 ;;
+  rollback) need_root "$@"; python3 "$AGENT" rollback; "$0" status | head -4 ;;
   restart) need_root "$@"; dc restart ;;
   setup-code)
     need_root "$@"
@@ -58,7 +72,8 @@ EOF
 설정은 웹 관리 UI(관리 탭)에서 합니다. 이 명령은 점검·비상용입니다.
   dashpic status            코드 버전·자동 업데이트·터널·컨테이너 상태
   dashpic logs [hub|mediamtx|agent|cloudflared]
-  sudo dashpic update       지금 GitHub 최신으로 업데이트(평소엔 3분마다 자동)
+  sudo dashpic update       지금 GitHub 최신으로 업데이트(평소엔 3분마다 자동, 실패 시 자동 롤백)
+  sudo dashpic rollback     마지막으로 검증된 버전으로 되돌리기
   sudo dashpic restart      컨테이너 재시작
   sudo dashpic setup-code   처음 설정 코드 보기
   sudo dashpic reset-admin  관리자 계정 초기화(비밀번호 분실 시)

@@ -1,7 +1,7 @@
 // 관리 UI 흐름 통합 테스트: 첫 설정(설정 코드)·설정 검증·폰 설정 실시간 전달·토큰 재발급·관리 요청·앱 배포·비밀번호·관리자 초기화
 const http = require('http'), fs = require('fs'), path = require('path'), assert = require('assert');
 const WebSocket = require(require('path').resolve(process.argv[2] || '.', 'node_modules/ws'));
-const DATA = process.env.DATA_DIR, BASE = 'http://127.0.0.1:8099';
+const DATA = process.env.DATA_DIR, BASE = 'http://127.0.0.1:' + (process.env.PORT || 8099);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let cookie = '';
 const req = (method, p, { body, headers = {} } = {}) => new Promise((ok, no) => {

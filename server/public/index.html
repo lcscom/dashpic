@@ -334,7 +334,7 @@ a { color:var(--acc); }
 'use strict';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
-const api = async (u, o) => { const r = await fetch(u, o); if (r.status === 401) { location.href = '/login'; throw new Error('login'); } return r.json(); };
+const api = async (u, o) => { const r = await fetch(u, o); if (r.status === 401) { location.href = '/login'; throw new Error('login'); } try { return await r.json(); } catch { return { ok:false, error:`HTTP ${r.status}` }; } };
 const KST = (ts, withDate) => ts ? new Date(ts * 1000).toLocaleString('ko-KR', { timeZone:'Asia/Seoul', hour12:false, ...(withDate ? { month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit' } : { hour:'2-digit', minute:'2-digit', second:'2-digit' }) }) : '-';
 const ago = (ts) => { if (!ts) return '-'; const s = Math.max(0, Math.round(Date.now() / 1000 - ts)); return s < 60 ? `${s}초 전` : s < 3600 ? `${Math.floor(s / 60)}분 전` : s < 86400 ? `${Math.floor(s / 3600)}시간 전` : `${Math.floor(s / 86400)}일 전`; };
 const km = (m) => (m / 1000).toFixed(m < 10000 ? 1 : 0) + ' km';
@@ -389,7 +389,7 @@ liveMap.on('dragstart', () => { $('follow').checked = false; });
 function best() { return st.cam && st.cam.fix && Date.now() / 1000 - st.cam.ts < 15 ? st.cam : st.phone; }
 function renderLive() {
   const g = best();
-  $('speed').innerHTML = `${g && g.kmh != null ? Math.round(g.kmh) : '-'}<small>km/h</small>`;
+  $('speed').innerHTML = `${g && g.kmh != null && Number.isFinite(+g.kmh) ? Math.round(g.kmh) : '-'}<small>km/h</small>`;
   $('drive').innerHTML = [
     ['위치 출처', g ? (g.src === 'cam' ? '대시캠 GPS' : '폰 GPS') : '-'],
     ['좌표', g ? `${(+g.lat).toFixed(6)}, ${(+g.lon).toFixed(6)}` : '-'],
@@ -408,7 +408,7 @@ function renderCar() {
   const c = st.car; if (!c || c.lat == null) { $('car').innerHTML = '<span>위치 기록 없음</span><span></span>'; return; }
   $('car').innerHTML = [
     ['상태', c.parkedAt ? `주차 (${ago(c.parkedAt)})` : c.moving ? '주행 중' : '정차'],
-    ['마지막 위치', `${c.lat.toFixed(6)}, ${c.lon.toFixed(6)}`],
+    ['마지막 위치', `${(+c.lat).toFixed(6)}, ${(+c.lon).toFixed(6)}`],
     ['기록 시각', KST(c.ts, true)],
   ].map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('');
   $('carAge').textContent = ago(c.ts);
@@ -420,12 +420,12 @@ function renderPhone() {
   const p = st.phoneStatus;
   if (!p) { $('phone').innerHTML = '<span>-</span><span></span>'; $('pBatt').style.display = 'none'; return; }
   $('phone').innerHTML = [
-    ['배터리', `${p.battery ?? '-'}%${p.charging ? ' · 충전 중' : ''}`],
-    ['오늘 업로드', mb(p.upBytesToday || 0) + (p.capMb ? ` / 한도 ${p.capMb} MB` : '')],
-    ['오늘 라이브 중계', mb(p.tunnelBytesToday || 0)],
-    ['받음 / 올림', `${p.downloaded ?? 0} / ${p.uploaded ?? 0}`],
-    ['받기 대기 / 올리기 대기', `${p.queue ?? 0} / ${p.upQueue ?? 0}`],
-    ['오프라인 버퍼', `${p.buffered ?? 0}건`],
+    ['배터리', `${esc(p.battery ?? '-')}%${p.charging ? ' · 충전 중' : ''}`],
+    ['오늘 업로드', mb(+p.upBytesToday || 0) + (p.capMb ? ` / 한도 ${esc(p.capMb)} MB` : '')],
+    ['오늘 라이브 중계', mb(+p.tunnelBytesToday || 0)],
+    ['받음 / 올림', `${esc(p.downloaded ?? 0)} / ${esc(p.uploaded ?? 0)}`],
+    ['받기 대기 / 올리기 대기', `${esc(p.queue ?? 0)} / ${esc(p.upQueue ?? 0)}`],
+    ['오프라인 버퍼', `${esc(p.buffered ?? 0)}건`],
     ['앱 버전', esc(p.app || '-')],
   ].map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('');
   const b = $('pBatt'); b.style.display = '';
@@ -778,12 +778,12 @@ async function loadSystem(fast) {
     ...(t.error ? [['오류', `<span style="color:var(--bad)">${esc(t.error)}</span>`]] : []),
   ].map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('');
   $('cfLogin').style.display = t.state === 'login_wait' && t.url ? '' : 'none';
-  if (t.url) $('cfLoginLink').href = t.url;
+  if (t.url && /^https:\/\//.test(t.url)) $('cfLoginLink').href = t.url;
   const ph = s.phone || {}, ps = ph.status || {};
   pill('phoneBadge', ph.online ? 'ok' : '', ph.online ? '폰 연결됨' : '폰 오프라인');
-  $('phoneKv').innerHTML = [['앱', esc(ps.app || ph.hello?.app || '-')], ['배터리', ps.battery != null ? `${ps.battery}%${ps.charging ? ' · 충전 중' : ''}` : '-'], ['오늘 업로드', mb(ps.upBytesToday || 0)]]
+  $('phoneKv').innerHTML = [['앱', esc(ps.app || ph.hello?.app || '-')], ['배터리', ps.battery != null ? `${esc(ps.battery)}%${ps.charging ? ' · 충전 중' : ''}` : '-'], ['오늘 업로드', mb(+ps.upBytesToday || 0)]]
     .map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('');
-  $('appKv').innerHTML = [['서버의 최신 APK', s.app ? `v${esc(s.app.versionName)} (빌드 ${s.app.versionCode}) · ${(s.app.size / 1e6).toFixed(1)} MB` : (h.apk?.error ? esc(h.apk.error) : '아직 없음')]]
+  $('appKv').innerHTML = [['서버의 최신 APK', s.app ? `v${esc(s.app.versionName)} (빌드 ${esc(s.app.versionCode)}) · ${(+s.app.size / 1e6).toFixed(1)} MB` : (h.apk?.error ? esc(h.apk.error) : '아직 없음')]]
     .map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('');
   const busy = s.pending.length || ['login_wait', 'connecting'].includes(t.state) || h.updating;
   if (tab === 'settings') sysTimer = setTimeout(loadSystem, fast || busy ? 2500 : 15000);
@@ -835,7 +835,7 @@ async function loadSettings() {
   const [fences, stats] = await Promise.all([api('/api/geofences'), api('/api/stats')]);
   fenceLayer.clearLayers();
   $('fences').innerHTML = fences.map((f) => {
-    L.circle([f.lat, f.lon], { radius:f.radius_m, color:f.inside ? '#5bd69a' : '#9db4d8', weight:2, fillOpacity:.12 }).bindTooltip(f.name).addTo(fenceLayer);
+    L.circle([f.lat, f.lon], { radius:f.radius_m, color:f.inside ? '#5bd69a' : '#9db4d8', weight:2, fillOpacity:.12 }).bindTooltip(esc(f.name)).addTo(fenceLayer);
     return `<div><span><b>${esc(f.name)}</b> <span class="mut">${Math.round(f.radius_m)}m · ${f.on_enter ? '진입' : ''}${f.on_enter && f.on_exit ? '/' : ''}${f.on_exit ? '이탈' : ''} 알림 · 지금 ${f.inside === 1 ? '안' : f.inside === 0 ? '밖' : '-'}</span></span><button class="b" data-del="${f.id}">삭제</button></div>`;
   }).join('') || '<div class="mut">등록된 지오펜스가 없습니다</div>';
   document.querySelectorAll('[data-del]').forEach((b) => b.onclick = async (e) => { e.stopPropagation(); await api('/api/geofences?id=' + b.dataset.del, { method:'DELETE' }); loadSettings(); });

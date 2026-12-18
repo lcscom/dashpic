@@ -71,12 +71,19 @@ function create({ db, alerts, broadcast }) {
 
   /** 앱이 보낸 gps 메시지 하나 처리. replay=true면 오프라인 버퍼에서 늦게 온 데이터. */
   function ingest(o, replay = false) {
-    const ts = num(o.ts); if (!ts) return null;
+    let ts = num(o.ts); if (!ts) return null;
+    ts = Math.floor(ts);
+    if (ts < 946684800 || ts > now() + 86400) return null;    // 2000년 이전·미래 시각(시계 오류)은 버림
     const src = o.src === 'phone' ? 'phone' : 'cam';
-    const fix = o.fix ? 1 : 0;
-    const p = { ts, src, fix, lat: num(o.lat), lon: num(o.lon), kmh: num(o.kmh), acc: num(o.acc), bearing: num(o.bearing), alt: num(o.alt), clip: o.clip || null };
-    insGps.run(ts, src, fix, p.lat, p.lon, p.kmh, p.acc, p.bearing, p.alt, p.clip, o.raw || null);
-    if (!fix || p.lat === null || p.lon === null) return p;
+    const fin = (v) => { const n = num(v); return n !== null && Number.isFinite(n) ? n : null; };
+    let lat = fin(o.lat), lon = fin(o.lon);
+    if (lat === null || lon === null || Math.abs(lat) > 90 || Math.abs(lon) > 180) { lat = null; lon = null; }
+    const fix = o.fix && lat !== null ? 1 : 0;
+    const clip = typeof o.clip === 'string' && o.clip ? o.clip.slice(0, 64) : null;
+    const raw = typeof o.raw === 'string' ? o.raw.slice(0, 2000) : null;
+    const p = { ts, src, fix, lat, lon, kmh: fin(o.kmh), acc: fin(o.acc), bearing: fin(o.bearing), alt: fin(o.alt), clip };
+    insGps.run(ts, src, fix, p.lat, p.lon, p.kmh, p.acc, p.bearing, p.alt, p.clip, raw);
+    if (!fix) return p;
     if (src === 'cam') lastCamFix = Math.max(lastCamFix, ts);
     else if (ts - lastCamFix < 10) return p;   // 카메라 GPS가 살아 있으면 폰 위치는 기록만
     tripStep(p);

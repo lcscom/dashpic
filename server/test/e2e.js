@@ -1,13 +1,13 @@
 // 가짜 대시캠(HTTP 80역할 + RTSP 554역할) + 폰 에이전트(Kotlin Tunnel과 같은 프레임 규약)로 서버를 검증
 const http = require('http'), net = require('net'), assert = require('assert');
 const WebSocket = require(require('path').resolve(process.argv[2] || '.', 'node_modules/ws'));
-const BASE = 'http://127.0.0.1:8099', TOKEN = 'agenttok', AUTH = 'Basic ' + Buffer.from('admin:viewpass').toString('base64');
+const BASE = 'http://127.0.0.1:' + (process.env.PORT || 8099), TOKEN = 'agenttok', AUTH = 'Basic ' + Buffer.from('admin:viewpass').toString('base64');
 
 // 가짜 카메라 RTSP
 const rtsp = net.createServer(s => s.on('data', d => {
   const l = d.toString(); if (l.startsWith('DESCRIBE')) s.write(`RTSP/1.0 200 OK\r\nCSeq: 1\r\nContent-Length: 4\r\n\r\nv=0\n`);
-})).listen(15554);
-const camPorts = { 554: 15554 };
+})).listen(+(process.env.CAM_PORT || 15554));
+const camPorts = { 554: +(process.env.CAM_PORT || 15554) };
 
 // 폰 에이전트
 const socks = new Map();
@@ -36,11 +36,11 @@ ws.on('open', async () => {
     assert((await got).includes('37.5')); console.log('OK SSE gps 전달');
 
     // 2) 터널: 서버 18554로 RTSP DESCRIBE → 폰 → 카메라 → 응답
-    const line = await new Promise((ok, no) => { const c = net.connect(18554, '127.0.0.1', () => c.write('DESCRIBE rtsp://hub:18554/liveRTSP/av4 RTSP/1.0\r\nCSeq: 1\r\n\r\n')); c.on('data', d => { ok(d.toString().split('\r\n')[0]); c.destroy(); }); c.on('error', no); setTimeout(() => no(new Error('timeout')), 3000); });
+    const line = await new Promise((ok, no) => { const c = net.connect(+(process.env.RTSP_TUNNEL_PORT || 18554), '127.0.0.1', () => c.write('DESCRIBE rtsp://hub:18554/liveRTSP/av4 RTSP/1.0\r\nCSeq: 1\r\n\r\n')); c.on('data', d => { ok(d.toString().split('\r\n')[0]); c.destroy(); }); c.on('error', no); setTimeout(() => no(new Error('timeout')), 3000); });
     assert.strictEqual(line, 'RTSP/1.0 200 OK'); console.log('OK 터널 RTSP 왕복:', line);
 
     // 3) 허용 안 된 포트(18080→80, 카메라 없음) → OPEN_FAIL 후 닫힘
-    const closed = await new Promise(ok => { const c = net.connect(18080, '127.0.0.1'); c.on('close', () => ok(true)); setTimeout(() => ok(false), 3000); });
+    const closed = await new Promise(ok => { const c = net.connect(+(process.env.HTTP_TUNNEL_PORT || 18080), '127.0.0.1'); c.on('close', () => ok(true)); setTimeout(() => ok(false), 3000); });
     assert(closed); console.log('OK 열 수 없는 포트는 즉시 닫힘');
 
     // 4) 이어 올리기

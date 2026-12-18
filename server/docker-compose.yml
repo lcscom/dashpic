@@ -1,10 +1,25 @@
 # 대시픽 서버 스택: hub(중계·웹·관리 UI) + mediamtx(라이브 변환)
 # 외부 노출은 호스트의 cloudflared(관리 UI에서 연결)가 맡는다. 8080은 처음 설정용으로 내부망에만 연다.
 # 설정은 .env가 아니라 관리 UI(DB)에서 한다. 코드는 호스트 에이전트가 3분마다 GitHub에서 받아 갱신한다.
+#
+# 안정화 메모
+#  - hub 이미지는 dashpic-hub:latest 로 고정 이름을 쓴다. 에이전트가 검증된 이미지를 dashpic-hub:good 으로
+#    보관했다가 새 빌드가 헬스체크를 통과하지 못하면 즉시 되돌린다(재빌드 없이 롤백).
+#  - 로그는 컨테이너당 10MB×3개로 제한(디스크가 로그로 차지 않게).
+#  - 프로젝트 이름은 기존 설치와 같게(디렉터리 이름 server) 둔다. 바꾸면 옛 컨테이너와 8080이 충돌한다.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   hub:
     build: .
+    image: dashpic-hub:latest
     restart: unless-stopped
+    init: true
+    stop_grace_period: 20s
     environment:
       DATA_DIR: /data
       MEDIAMTX_HLS: http://mediamtx:8888
@@ -13,14 +28,41 @@ services:
       - /opt/dashpic/data:/data
     ports:
       - "8080:8080"
+    depends_on:
+      mediamtx:
+        condition: service_started   # 라이브가 죽어도 웹·업로드는 살아 있어야 하므로 healthy를 기다리지 않는다
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "-T", "4", "http://127.0.0.1:8080/healthz"]
       interval: 30s
       timeout: 5s
       retries: 3
+      start_period: 40s
+    deploy:
+      resources:
+        limits:
+          memory: 1536M
+          pids: 1024
+    ulimits:
+      nofile: { soft: 65536, hard: 65536 }
+    logging: *logging
 
   mediamtx:
-    image: bluenviron/mediamtx:1
+    # -ffmpeg 변형은 alpine 기반이라 헬스체크용 wget이 있다(기본 이미지는 scratch라 헬스체크 불가)
+    image: bluenviron/mediamtx:1-ffmpeg
     restart: unless-stopped
+    init: true
+    stop_grace_period: 10s
     volumes:
       - ./mediamtx.yml:/mediamtx.yml:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "-T", "4", "http://127.0.0.1:9997/v3/paths/list"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          pids: 512
+    logging: *logging

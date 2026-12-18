@@ -27,15 +27,17 @@ function create({ env, log }) {
     try { return JSON.parse(fs.readFileSync(path.join(dir, 'status.json'), 'utf8')); } catch { return null; }
   }
   function pending() {
-    try { return fs.readdirSync(reqDir).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(fs.readFileSync(path.join(reqDir, f), 'utf8'))); } catch { return []; }
+    let list = []; try { list = fs.readdirSync(reqDir).filter((f) => f.endsWith('.json')); } catch { return []; }
+    return list.map((f) => { try { return JSON.parse(fs.readFileSync(path.join(reqDir, f), 'utf8')); } catch { return null; } }).filter(Boolean);
   }
   function writeConfig(cfg) {
     const f = path.join(dir, 'config.json');
-    fs.writeFileSync(f + '.tmp', JSON.stringify(cfg, null, 1)); fs.renameSync(f + '.tmp', f);
+    try { fs.writeFileSync(f + '.tmp', JSON.stringify(cfg, null, 1)); fs.renameSync(f + '.tmp', f); }
+    catch (e) { log('에이전트 설정 파일 쓰기 실패', e.code || e.message); }
   }
   function watchResetAdmin(fn) {
     const f = path.join(dir, 'reset-admin');
-    setInterval(() => { if (fs.existsSync(f)) { fs.rmSync(f, { force: true }); fn(); } }, 3000);
+    return setInterval(() => { try { if (fs.existsSync(f)) { fs.rmSync(f, { force: true }); fn(); } } catch (e) { log('관리자 초기화 오류', e.message); } }, 3000);
   }
   return { request, status, pending, writeConfig, watchResetAdmin, dir };
 }
