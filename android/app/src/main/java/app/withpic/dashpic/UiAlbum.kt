@@ -1,0 +1,242 @@
+package app.withpic.dashpic
+
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.ui.PlayerView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** 대시캠 SD 카드의 녹화 한 건(같은 시각의 전방·후방 묶음) */
+private data class CamPair(val key: String, val front: Proto.CamFile?, val rear: Proto.CamFile?) {
+    val kind: String get() = key.take(2)
+    val date: String get() = key.substring(2, 10)
+    val time: String get() = key.substring(11, 17).let { "${it.substring(0, 2)}:${it.substring(2, 4)}:${it.substring(4, 6)}" }
+    val size: Long get() = (front?.size ?: 0L) + (rear?.size ?: 0L)
+    val files: List<Proto.CamFile> get() = listOfNotNull(front, rear)
+}
+
+/** 파일명 끝 "F.MP4"/"R.MP4"를 떼어 같은 녹화끼리 묶는다(예: EV20261218-100608-000301) */
+private fun pairUp(list: List<Proto.CamFile>): List<CamPair> =
+    list.groupBy { it.name.dropLast(5) }
+        .map { (k, fs) -> CamPair(k, fs.firstOrNull { it.name.endsWith("F.MP4") }, fs.firstOrNull { it.name.endsWith("R.MP4") }) }
+        .sortedByDescending { it.key.substring(2) }
+
+@kotlin.OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun CamAlbum(st: UiState, prefs: Prefs, pad: PaddingValues) {
+    val c = dc
+    var kind by rememberSaveable { mutableStateOf("1") }
+    var reload by remember { mutableIntStateOf(0) }
+    var playing by remember { mutableStateOf<CamPair?>(null) }
+    val ready = st.camLinked && st.paired
+    val result by produceState<Pair<List<Proto.CamFile>, String?>?>(null, kind, reload, ready) {
+        value = null
+        value = if (!ready) null else withContext(Dispatchers.IO) {
+            RelayService.instance?.clips?.album(kind) ?: (emptyList<Proto.CamFile>() to "중계가 꺼져 있습니다")
+        }
+    }
+    val pairs = remember(result) { pairUp(result?.first.orEmpty()) }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            listOf("1" to "충격", "4" to "주행", "2" to "주차").forEach { (k, l) ->
+                FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(l) }, modifier = Modifier.heightIn(min = 48.dp))
+            }
+            IconButton(onClick = { reload++ }, modifier = Modifier.size(48.dp)) { Icon(Icons.Filled.Refresh, "새로고침", tint = c.muted) }
+        }
+        when {
+            !st.camLinked -> AlbumEmpty("대시캠 Wi-Fi에 연결되면\n대시캠에 저장된 녹화를 볼 수 있습니다.")
+            !st.paired -> AlbumEmpty("대시캠과 페어링하면 녹화 목록을 볼 수 있습니다.\n진단 탭에서 페어링하세요.")
+            result == null -> AlbumEmpty("대시캠에서 목록을 받는 중…", loading = true)
+            pairs.isEmpty() -> AlbumEmpty(result?.second ?: "이 종류의 녹화가 없습니다.")
+            else -> {
+                Text("대시캠 ${pairs.size}건 · ${gb(pairs.sumOf { it.size })}", color = c.muted, fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp))
+                LazyColumn(
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = pad.calculateBottomPadding() + 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    pairs.groupBy { it.date }.forEach { (date, list) ->
+                        stickyHeader(key = "h$date") {
+                            Text(dayLabel(date) + "  ${list.size}건", color = c.muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.fillMaxWidth().background(c.bg).padding(top = 10.dp, bottom = 6.dp, start = 4.dp))
+                        }
+                        items(list, key = { it.key }) { p -> AlbumRow(p, onPlay = { playing = p }) }
+                    }
+                }
+            }
+        }
+    }
+    playing?.let { p -> CamStreamPlayer(p, prefs) { playing = null } }
+}
+
+@Composable
+private fun AlbumEmpty(msg: String, loading: Boolean = false) {
+    val c = dc
+    Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            if (loading) CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp, color = c.accent)
+            else Icon(IcFilm, null, tint = c.muted, modifier = Modifier.size(40.dp))
+            Spacer(Modifier.height(12.dp))
+            Text(msg, color = c.muted, fontSize = 14.sp, lineHeight = 21.sp, textAlign = TextAlign.Center)
+        }
+    }
+}
+
+@Composable
+private fun AlbumRow(p: CamPair, onPlay: () -> Unit) {
+    val c = dc
+    var asked by remember(p.key) { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().background(c.card, CardShape).border(1.dp, c.line, CardShape).clickable(onClick = onPlay)
+            .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(p.time, color = c.txt, style = NumStyle.copy(fontSize = 18.sp))
+                Spacer(Modifier.width(8.dp))
+                Tag(when (p.kind) { "EV" -> "충격"; "PA" -> "주차"; else -> "주행" }, kindColor(p.kind))
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(listOfNotNull(p.front?.let { "전방" }, p.rear?.let { "후방" }).joinToString(" · ") + " · ${gb(p.size)}",
+                color = c.muted, fontSize = 12.sp)
+        }
+        IconButton(onClick = onPlay, modifier = Modifier.size(48.dp)) { Icon(Icons.Filled.PlayArrow, "재생", tint = c.accent) }
+        IconButton(onClick = {
+            val svc = RelayService.instance ?: return@IconButton
+            p.files.forEach { svc.clips.fetchNow(it) }
+            asked = true
+            Bus.set { it.copy(toast = "${p.files.size}개 파일을 폰으로 받는 중 — 폰 보관함에 쌓입니다") }
+        }, enabled = !asked, modifier = Modifier.size(48.dp)) {
+            Icon(Icons.Filled.KeyboardArrowDown, "폰으로 받기", tint = if (asked) c.muted else c.txt)
+        }
+    }
+}
+
+/** 대시캠 Wi-Fi로 바로 스트리밍 재생(받지 않고 봄). 이미 폰에 받은 파일이면 그것을 재생 */
+@OptIn(UnstableApi::class)
+@Composable
+private fun CamStreamPlayer(p: CamPair, prefs: Prefs, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    var rear by remember(p.key) { mutableStateOf(p.front == null) }
+    val cur = (if (rear) p.rear else p.front) ?: p.files.first()
+    var status by remember(cur.url) { mutableStateOf("불러오는 중…") }
+    val player = remember(p.key) { ExoPlayer.Builder(ctx).build().apply { playWhenReady = true } }
+    DisposableEffect(player) {
+        val l = object : Player.Listener {
+            override fun onPlaybackStateChanged(s: Int) { if (s == Player.STATE_READY) status = "" else if (s == Player.STATE_BUFFERING) status = "불러오는 중…" }
+            override fun onPlayerError(e: PlaybackException) {
+                status = "재생 실패: ${e.errorCodeName}"
+                Bus.log("앨범 재생 오류 ${cur.name}: ${e.errorCodeName} · ${e.cause?.message?.take(120) ?: ""}")
+            }
+        }
+        player.addListener(l)
+        onDispose { player.removeListener(l); player.release() }
+    }
+    LaunchedEffect(cur.url) {
+        val pos = player.currentPosition
+        val local = RelayService.instance?.clips?.localFile(cur.name)?.takeIf { it.exists() && (cur.size == null || it.length() == cur.size) }
+        val http = RelayService.instance?.links?.camHttp
+        when {
+            local != null -> player.setMediaItem(MediaItem.fromUri(Uri.fromFile(local)))
+            http != null -> player.setMediaSource(ProgressiveMediaSource.Factory(OkHttpDataSource.Factory(http))
+                .createMediaSource(MediaItem.fromUri("http://${prefs.camHost}${cur.url}")))
+            else -> { status = "대시캠 연결이 끊겼습니다"; return@LaunchedEffect }
+        }
+        player.prepare()
+        if (pos > 0) player.seekTo(pos)
+    }
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Column(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "닫기", tint = Color.White) }
+                Column(Modifier.weight(1f)) {
+                    Text("${p.date.substring(0, 4)}-${p.date.substring(4, 6)}-${p.date.substring(6, 8)} ${p.time}", color = Color.White, style = NumStyle.copy(fontSize = 17.sp))
+                    Text("대시캠에서 바로 재생 · ${gb(cur.size ?: 0L)}", color = Color(0xFFB0B8C4), fontSize = 12.sp)
+                }
+                Tag(when (p.kind) { "EV" -> "충격"; "PA" -> "주차"; else -> "주행" }, kindColor(p.kind))
+                Spacer(Modifier.width(8.dp))
+            }
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                AndroidView(factory = { PlayerView(it).apply { this.player = player } },
+                    modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f), update = { it.player = player })
+                if (status.isNotEmpty()) Text(status, color = Color.White, fontSize = 13.sp,
+                    modifier = Modifier.background(Color(0xB3000000), CardShape).padding(12.dp))
+            }
+            Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+                FilterChip(selected = !rear, enabled = p.front != null, onClick = { rear = false }, label = { Text("전방") }, modifier = Modifier.heightIn(min = 48.dp))
+                FilterChip(selected = rear, enabled = p.rear != null, onClick = { rear = true }, label = { Text("후방") }, modifier = Modifier.heightIn(min = 48.dp))
+                Spacer(Modifier.width(8.dp))
+                TextButton(onClick = {
+                    RelayService.instance?.clips?.let { s -> p.files.forEach { s.fetchNow(it) } }
+                    Bus.set { it.copy(toast = "폰으로 받는 중 — 폰 보관함에 쌓입니다") }
+                }, modifier = Modifier.heightIn(min = 48.dp)) { Text("폰으로 받기", color = Color.White) }
+            }
+            Text(cur.name, color = Color(0xFF8A94A3), fontSize = 11.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp))
+        }
+    }
+}

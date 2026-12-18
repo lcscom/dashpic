@@ -91,9 +91,9 @@ internal fun groupClips(list: List<LocalClip>): List<ClipGroup> =
     }
 
 @Composable
-private fun kindColor(kind: String): Color = when (kind) { "EV" -> dc.bad; "PA" -> dc.warn; else -> dc.accent }
+internal fun kindColor(kind: String): Color = when (kind) { "EV" -> dc.bad; "PA" -> dc.warn; else -> dc.accent }
 
-private fun dayLabel(date: String): String {
+internal fun dayLabel(date: String): String {
     val today = ServiceLogic.kstDay(System.currentTimeMillis())
     val yday = ServiceLogic.kstDay(System.currentTimeMillis() - 86_400_000L)
     return when (date) { today -> "오늘 · $date"; yday -> "어제 · $date"; else -> date }
@@ -103,6 +103,21 @@ private fun dayLabel(date: String): String {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ClipsScreen(st: UiState, prefs: Prefs, pad: PaddingValues) {
+    // 폰 보관함(받은 클립) / 대시캠 앨범(대시캠 SD 카드의 전체 녹화)
+    var cam by rememberSaveable { mutableStateOf(st.paired && st.camLinked) }
+    Column(Modifier.fillMaxSize().padding(top = pad.calculateTopPadding())) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = !cam, onClick = { cam = false }, label = { Text("폰 보관함") }, modifier = Modifier.heightIn(min = 48.dp))
+            FilterChip(selected = cam, onClick = { cam = true }, label = { Text("대시캠 앨범") }, modifier = Modifier.heightIn(min = 48.dp))
+        }
+        val inner = PaddingValues(bottom = pad.calculateBottomPadding())
+        if (cam) CamAlbum(st, prefs, inner) else PhoneClips(st, prefs, inner)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PhoneClips(st: UiState, prefs: Prefs, pad: PaddingValues) {
     val ctx = LocalContext.current
     val c = dc
     val scope = rememberCoroutineScope()

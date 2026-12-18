@@ -437,6 +437,7 @@ class ClipSync(
     private val normalBaseline = HashMap<String, String>()   // 카메라 이름 접두 무관: "F"/"R" → 기준 이름(시각부)
     private var sweepN = 0
     private val pageHint = HashMap<String, Int>()
+    private val sweepLogged = HashSet<String>()
 
     fun sweepWithList() {
         if (prefs.camToken.isEmpty()) return
@@ -449,6 +450,7 @@ class ClipSync(
             .format(java.util.Date(System.currentTimeMillis() - 7 * 86_400_000L))
         for (t in types) {
             val files = listEnds(t)
+            if (sweepLogged.add(t)) Bus.log("대시캠 목록 확인(${t}): ${files.size}개")
             if (files.isEmpty()) continue
             val clips = files.filter { nameRe.matches(it.name) }
             if (t == "Normal") {
@@ -466,6 +468,33 @@ class ClipSync(
                 for (f in clips) if (f.name.substring(2, 10) >= weekAgo && !haveLocal(f)) enqueue(f.name, f.url)
             }
         }
+    }
+
+    /** 대시캠 앨범: 종류 코드(1 충격, 4 주행, 2 주차)의 전체 녹화 목록, 최신 순. (목록, 실패 시 대시캠 응답) */
+    fun album(code: String): Pair<List<Proto.CamFile>, String?> {
+        if (prefs.camToken.isEmpty()) return emptyList<Proto.CamFile>() to "페어링 후 볼 수 있습니다"
+        val out = ArrayList<Proto.CamFile>()
+        var err: String? = null
+        var start = 0
+        for (page in 0 until 30) {
+            val body = api.call("getfilelist.cgi", listOf("start" to "$start", "end" to "${start + 99}", "type" to code))
+            val fl = Proto.parseFileList(body, code)
+            if (fl.rc != Proto.RC_OK) { if (out.isEmpty()) err = "대시캠 응답: ${body?.take(200) ?: "없음"}"; break }
+            out += fl.files
+            if (fl.rawCount < 100) break
+            start += 100
+        }
+        Bus.log("대시캠 앨범(종류 $code): ${out.size}개" + (err?.let { " · $it" } ?: ""))
+        return out.filter { nameRe.matches(it.name) }.distinctBy { it.url }.sortedByDescending { it.name.substring(2) } to err
+    }
+
+    /** 폰에 받아 둘 위치(날짜 폴더) */
+    fun localFile(name: String): File = File(File(root, name.substring(2, 10)), name)
+
+    /** 앨범에서 고른 클립을 지금 받기(이전에 받다 실패했어도 다시) */
+    fun fetchNow(f: Proto.CamFile) {
+        synchronized(seen) { seen.remove(f.name) }
+        enqueue(f.name, f.url)
     }
 
     /** 이미 폰에 다 받은 클립(목록의 크기와 같으면 확실, 크기를 모르면 파일이 있으면) */
