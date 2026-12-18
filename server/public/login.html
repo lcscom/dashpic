@@ -1,28 +1,43 @@
 <!DOCTYPE html>
-<html lang="ko">
+<html lang="ko" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#0e1116">
+<meta name="theme-color" content="#0a0d12">
+<meta name="color-scheme" content="dark light">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg">
 <title>대시픽 로그인</title>
+<script>try{var p=localStorage.getItem('dp.theme');var l=p==='light'||(p!=='dark'&&window.matchMedia&&matchMedia('(prefers-color-scheme: light)').matches);document.documentElement.setAttribute('data-theme',l?'light':'dark');}catch(e){}</script>
 <style>
-  body { margin:0; min-height:100vh; display:grid; place-items:center; background:#0e1116; color:#e8edf3;
-         font:15px/1.5 -apple-system, "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; }
-  form { width:min(340px, 90vw); background:#171b22; padding:28px; border-radius:18px; display:grid; gap:12px; }
-  h1 { margin:0 0 6px; font-size:22px; display:flex; gap:10px; align-items:center; }
-  input { background:#0e1116; color:#e8edf3; border:1px solid #303845; border-radius:10px; padding:12px; font:inherit; }
-  button { background:#4f8cff; color:#fff; border:0; border-radius:10px; padding:12px; font:inherit; font-weight:600; cursor:pointer; }
-  .err { color:#ff8a8a; font-size:13px; min-height:1em; }
+  :root { color-scheme:dark; --bg:#0a0d12; --s1:#11151c; --s2:#0d1117; --line:#20262f; --line-2:#2c3441; --tx:#e9eef5; --mut:#8691a2; --acc:#3b8bff; --bad:#ff6470; --warn:#f6b94a; }
+  :root[data-theme=light] { color-scheme:light; --bg:#f2f4f8; --s1:#fff; --s2:#f7f9fc; --line:#e1e6ed; --line-2:#cfd7e2; --tx:#0f1722; --mut:#5c687a; --acc:#1d6bf5; --bad:#d02c39; --warn:#a76800; }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; display:grid; place-items:center; padding:20px; background:radial-gradient(ellipse at top, rgba(59,139,255,.10), transparent 60%), var(--bg); color:var(--tx);
+         font:15px/1.55 system-ui, -apple-system, "Segoe UI", "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif; }
+  .card { width:min(400px, 100%); background:var(--s1); border:1px solid var(--line); padding:32px 28px; border-radius:20px; display:grid; gap:14px; box-shadow:0 20px 60px rgba(0,0,0,.18); }
+  h1 { margin:0 0 4px; font-size:22px; font-weight:750; letter-spacing:-.02em; display:flex; gap:11px; align-items:center; }
+  h1 img { border-radius:9px; }
+  p, .mut { margin:0; color:var(--mut); font-size:13.5px; }
+  label { font-size:13px; font-weight:600; color:var(--tx); margin-bottom:-6px; }
+  input { width:100%; min-height:48px; background:var(--s2); color:var(--tx); border:1px solid var(--line-2); border-radius:12px; padding:0 14px; font:inherit; }
+  input:focus-visible { outline:none; border-color:var(--acc); box-shadow:0 0 0 3px rgba(59,139,255,.35); }
+  input.code { letter-spacing:8px; font-size:22px; text-align:center; font-variant-numeric:tabular-nums; }
+  button, a.btn { display:block; width:100%; min-height:50px; background:var(--acc); color:#fff; border:0; border-radius:12px; padding:0 14px; font:inherit; font-weight:700; font-size:15.5px; cursor:pointer; text-align:center; text-decoration:none; line-height:50px; }
+  button:focus-visible, a.btn:focus-visible { outline:none; box-shadow:0 0 0 3px rgba(59,139,255,.5); }
+  .err { color:var(--bad); font-size:13px; font-weight:600; min-height:1em; }
+  .err:empty { display:none; }
+  code { font-family:ui-monospace, Menlo, Consolas, monospace; background:var(--s2); border:1px solid var(--line); padding:1px 6px; border-radius:6px; font-size:12.5px; }
+  @media (prefers-reduced-motion:reduce) { * { transition:none !important; } }
 </style>
 </head>
 <body>
-<form method="post" action="/login">
-  <h1><img src="/icon.svg" width="30" height="30" alt="">대시픽</h1>
-  <input name="user" placeholder="아이디" autocomplete="username" required>
-  <input name="pass" type="password" placeholder="비밀번호" autocomplete="current-password" required>
-  <div class="err" id="err"></div>
+<form class="card" method="post" action="/login">
+  <h1><img src="/icon.svg" width="34" height="34" alt="">대시픽</h1>
+  <p>블랙박스 중계 서버에 로그인하세요.</p>
+  <input name="user" placeholder="아이디" aria-label="아이디" autocomplete="username" autocapitalize="none" required autofocus>
+  <input name="pass" type="password" placeholder="비밀번호" aria-label="비밀번호" autocomplete="current-password" required>
+  <div class="err" id="err" role="alert"></div>
   <button>로그인</button>
 </form>
 <script>
