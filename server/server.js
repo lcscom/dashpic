@@ -196,8 +196,12 @@ function onAgent(o, replay = false) {
         .map((x) => ({ ok: x.ok === true ? true : x.ok === false ? false : null, title: str(x.title, 200), detail: str(x.detail, 4000) }));
       const d = { ts: num(o.ts) || now(), source: str(o.source, 40), paired: !!o.paired, livePath: typeof o.livePath === 'string' ? o.livePath.slice(0, 200) : null, items };
       db.kv.set('phoneDiag', d);
-      if (d.livePath && cfg().liveAutoFromPhone && d.livePath !== cfg().livePath) {
-        try { settings.update({ livePath: d.livePath }); alerts.raise({ type: 'live', level: 'info', title: '라이브 경로 자동 적용', detail: d.livePath, silent: true }); } catch {}
+      d.livePath2 = typeof o.livePath2 === 'string' ? o.livePath2.slice(0, 200) : null;
+      const upd = {};
+      if (d.livePath && d.livePath !== cfg().livePath) upd.livePath = d.livePath;
+      if (d.livePath2 && d.livePath2 !== cfg().livePath2) upd.livePath2 = d.livePath2;
+      if (Object.keys(upd).length && cfg().liveAutoFromPhone) {
+        try { settings.update(upd); alerts.raise({ type: 'live', level: 'info', title: '라이브 경로 자동 적용', detail: Object.values(upd).join(' · '), silent: true }); } catch {}
       }
       broadcast({ t: 'phonediag', diag: d });
       return;

@@ -25,13 +25,13 @@ authInternalUsers:
 
 paths:
   cam:
-    source: rtsp://hub:18554/liveRTSP/av4
+    source: rtsp://hub:18554/livestream/12
     rtspTransport: tcp
     sourceOnDemand: yes
     sourceOnDemandStartTimeout: 20s
     sourceOnDemandCloseAfter: 15s
   cam2:
-    source: rtsp://hub:18554/liveRTSP/livestream/12
+    source: rtsp://hub:18554/livestream/13
     rtspTransport: tcp
     sourceOnDemand: yes
     sourceOnDemandStartTimeout: 20s

@@ -69,7 +69,7 @@ const jsonb = (o) => ({ body: JSON.stringify(o), headers: { 'content-type': 'app
     ws.on('message', (d, bin) => {
       if (bin) return; const m = JSON.parse(d);
       if (m.t === 'cmd' && m.op === 'diag') {
-        ws.send(JSON.stringify({ t: 'diag', ts: Math.floor(Date.now() / 1000), source: '원격', paired: true, livePath: '/livestream/12',
+        ws.send(JSON.stringify({ t: 'diag', ts: Math.floor(Date.now() / 1000), source: '원격', paired: true, livePath: '/liveRTSP/av4', livePath2: '/liveRTSP/av5',
           items: [{ ok: true, title: '인증(페어링)', detail: '정상' }, { ok: true, title: '실시간 영상(RTSP)', detail: 'H264' }] }));
         ws.send(JSON.stringify({ t: 'cmdres', id: m.id, ok: true, items: 2 }));
       }
@@ -81,12 +81,12 @@ const jsonb = (o) => ({ body: JSON.stringify(o), headers: { 'content-type': 'app
     await sleep(200);
     r = await req('GET', '/api/admin/phone');
     assert(r.json.logs.some((l) => l.includes('형식2'))); assert.strictEqual(r.json.diag.items.length, 2); assert.strictEqual(r.json.crashes.length, 1);
-    r = await req('GET', '/api/admin/settings'); assert.strictEqual(r.json.settings.livePath, '/livestream/12');
+    r = await req('GET', '/api/admin/settings'); assert.strictEqual(r.json.settings.livePath, '/liveRTSP/av4'); assert.strictEqual(r.json.settings.livePath2, '/liveRTSP/av5');
     r = await req('GET', '/api/alerts'); assert(r.json.some((a) => a.title === '폰 앱 오류 보고'));
     console.log('OK 폰 로그·원격 진단·오류 보고, 진단 경로 라이브 자동 적용');
     await req('PUT', '/api/admin/settings', jsonb({ liveAutoFromPhone: false }));
     ws.send(JSON.stringify({ t: 'diag', ts: 2, livePath: '/other', items: [] })); await sleep(150);
-    r = await req('GET', '/api/admin/settings'); assert.strictEqual(r.json.settings.livePath, '/livestream/12'); console.log('OK 자동 적용 끄면 유지');
+    r = await req('GET', '/api/admin/settings'); assert.strictEqual(r.json.settings.livePath, '/liveRTSP/av4'); console.log('OK 자동 적용 끄면 유지');
 
     // 폰 보유 클립 동기화 → '폰에만' 표시, 웹에서 가져오기 요청 → 폰에 upload 명령
     const A = 'EV20261218-081500-000123F.MP4', B = 'EV20261218-081500-000123R.MP4', C = 'NO20261218-080000-000100F.MP4';

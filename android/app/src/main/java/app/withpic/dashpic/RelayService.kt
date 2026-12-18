@@ -292,7 +292,8 @@ class RelayService : Service() {
         val items = org.json.JSONArray(r.map { JSONObject().put("ok", it.ok ?: JSONObject.NULL).put("title", it.title).put("detail", it.detail) })
         val live = r.any { it.title == "실시간 영상(RTSP)" && it.ok == true }
         tunnel.send(JSONObject().put("t", "diag").put("ts", System.currentTimeMillis() / 1000).put("source", source).put("items", items)
-            .put("paired", prefs.camToken.isNotEmpty()).put("livePath", if (live) prefs.livePath else JSONObject.NULL))
+            .put("paired", prefs.camToken.isNotEmpty()).put("livePath", if (live) prefs.livePath else JSONObject.NULL)
+            .put("livePath2", if (live && prefs.livePathRear.isNotEmpty()) prefs.livePathRear else JSONObject.NULL))
         return r
     }
 

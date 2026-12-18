@@ -71,6 +71,7 @@ object Diag {
         } else {
             val best = (withVideo.firstOrNull { it.first !in REAR_PATHS } ?: withVideo.first()).first
             prefs.livePath = best
+            prefs.livePathRear = withVideo.firstOrNull { it.first in REAR_PATHS && it.first != best }?.first ?: ""
             val rear = withVideo.firstOrNull { it.first in REAR_PATHS }?.first
             out += DiagItem(true, "실시간 영상(RTSP)", "비디오 있는 경로 ${withVideo.size}개 · 후방 ${rear ?: "없음"} · 코덱 ${codecs.joinToString()} · 저장: $best")
             out += DiagItem(null, "경로별", withVideo.joinToString("\n") { "${it.first} → ${it.second.video} (트랙 ${it.second.tracks})" })

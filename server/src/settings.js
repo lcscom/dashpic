@@ -11,7 +11,7 @@ const DEFAULTS = {
   // 보존
   retainDaysNormal: 7, retainDaysEvent: 180, retainDaysGps: 730, maxClipsGb: 0,
   // 라이브(MediaMTX가 폰 터널로 당길 대시캠 RTSP 경로)
-  livePath: '/liveRTSP/av4', livePath2: '/liveRTSP/livestream/12',
+  livePath: '/livestream/12', livePath2: '/livestream/13',
   liveAutoFromPhone: true,   // 폰 진단이 영상 있는 경로를 찾으면 기본 경로에 자동 적용
   // 폰 앱에 내려보내는 동작 설정
   phone: {

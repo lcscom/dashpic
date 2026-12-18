@@ -426,24 +426,74 @@ class ClipSync(
         }
     }
 
-    /** 서명 API가 되면 이벤트 목록을 주기적으로 훑어 GPS 로그에 안 잡힌 클립(주차 중 충격 등)까지 받는다. */
-    private val lastCounts = HashMap<String, Int>()
+    /**
+     * A810 클립 발견(GPS 로그와 무관): 페어링되면 서명 getfilelist로 녹화 목록을 훑어 새 클립을 받는다.
+     * (A810 전용 오픈소스 뷰어 Kino와 같은 호출 — 파일명 NO|EV|PA YYYYMMDD-HHMMSS-카운터F|R.MP4, 경로 //mnt/sd/<종류>/<Front|Rear>)
+     *  - 카메라가 목록을 오래된 순/최신 순 중 어느 쪽으로 주는지 펌웨어마다 다를 수 있어 첫 페이지와 마지막 페이지를 함께 본다.
+     *  - 충격·주차: 최근 7일 안의 클립은 모두 받는다(이미 받은 건 건너뜀).
+     *  - 일반: 처음 훑을 때 가장 최신 이름을 기준으로 삼고 그 뒤에 생긴 것만 받는다(과거 수천 개를 한꺼번에 받지 않게).
+     *    지금 녹화 중인 맨 마지막 클립은 다음 번에 받는다.
+     */
+    private val normalBaseline = HashMap<String, String>()   // 카메라 이름 접두 무관: "F"/"R" → 기준 이름(시각부)
+    private var sweepN = 0
+    private val pageHint = HashMap<String, Int>()
+
     fun sweepWithList() {
         if (prefs.camToken.isEmpty()) return
-        val counts = CamApi.json(api.call("getfilecount.cgi"))?.optJSONArray("Result") ?: return
-        for (i in 0 until counts.length()) {
-            val o = counts.getJSONObject(i)
-            val type = o.optString("type"); val count = o.optString("count").toIntOrNull() ?: continue
-            val before = lastCounts.put(type, count)
-            if (before == null || count <= before) continue
-            val start = maxOf(1, count - (count - before).coerceAtMost(10) + 1)
-            val list = CamApi.json(api.call("getfilelist.cgi", listOf("start" to "$start", "end" to "$count", "type" to type)))
-                ?.optJSONArray("Result") ?: continue
-            for (j in 0 until list.length()) {
-                val e = list.getJSONObject(j)
-                val name = e.optString("name")
-                if (nameRe.matches(name) && (!name.startsWith("NO") || prefs.downloadNormal)) enqueue(name, "//" + e.optString("path") + "/" + name)
+        val n = sweepN++
+        val types = buildList {
+            add("Event"); add("Parking")
+            if (prefs.downloadNormal && n % 3 == 0) add("Normal")       // 일반은 30초마다(텔레메트리 10초 주기 기준)
+        }
+        val weekAgo = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US)
+            .format(java.util.Date(System.currentTimeMillis() - 7 * 86_400_000L))
+        for (t in types) {
+            val files = listEnds(t)
+            if (files.isEmpty()) continue
+            val clips = files.filter { nameRe.matches(it.name) }
+            if (t == "Normal") {
+                for (side in listOf("F", "R")) {
+                    val mine = clips.filter { it.name.endsWith("$side.MP4") }.sortedBy { it.name.substring(2) }
+                    if (mine.isEmpty()) continue
+                    val newest = mine.last().name.substring(2)
+                    val base = normalBaseline[side]
+                    if (base == null) { normalBaseline[side] = newest; continue }
+                    for (f in mine.dropLast(1)) if (f.name.substring(2) > base && !haveLocal(f)) enqueue(f.name, f.url)
+                    // 맨 마지막(녹화 중)을 뺀 것까지 처리했으니 기준을 그 직전으로
+                    mine.dropLast(1).lastOrNull()?.let { if (it.name.substring(2) > base) normalBaseline[side] = it.name.substring(2) }
+                }
+            } else {
+                for (f in clips) if (f.name.substring(2, 10) >= weekAgo && !haveLocal(f)) enqueue(f.name, f.url)
             }
         }
+    }
+
+    /** 이미 폰에 다 받은 클립(목록의 크기와 같으면 확실, 크기를 모르면 파일이 있으면) */
+    private fun haveLocal(f: Proto.CamFile): Boolean {
+        val local = File(File(root, f.name.substring(2, 10)), f.name)
+        return local.exists() && (f.size == null || f.size <= 0 || local.length() == f.size)
+    }
+
+    /** 목록의 첫 페이지와 마지막 페이지(카운트를 알면) — 오래된 순/최신 순 어느 쪽이든 최신 항목이 포함되게 */
+    private fun listEnds(type: String): List<Proto.CamFile> {
+        val code = Proto.FILE_TYPE_CODES[type]
+        for (t in listOfNotNull(type, code).distinct()) {
+            val first = Proto.parseFileList(api.call("getfilelist.cgi", listOf("start" to "0", "end" to "99", "type" to t)), code)
+            if (first.rc != Proto.RC_OK) continue
+            if (first.rawCount < 100) return first.files
+            // 100개 이상: 끝 쪽 페이지를 찾는다(최대 5000개). 지난번 끝 페이지 위치부터 찾아 요청 수를 줄인다.
+            val page = { st: Int -> Proto.parseFileList(api.call("getfilelist.cgi", listOf("start" to "$st", "end" to "${st + 99}", "type" to t)), code) }
+            var start = pageHint[t]?.takeIf { it >= 100 } ?: 100
+            var last = page(start)
+            if (last.rc != Proto.RC_OK || last.rawCount == 0) { start = 100; last = page(start) }   // 루프 녹화로 지워져 줄었으면 처음부터
+            while (last.rc == Proto.RC_OK && last.rawCount >= 100 && start < 4900) {
+                val next = page(start + 100)
+                if (next.rc != Proto.RC_OK || next.rawCount == 0) break
+                start += 100; last = next
+            }
+            pageHint[t] = start
+            return (first.files + (if (last.rc == Proto.RC_OK) last.files else emptyList())).distinctBy { it.url }
+        }
+        return emptyList()
     }
 }

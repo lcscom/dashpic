@@ -36,7 +36,7 @@ ws.on('open', async () => {
     assert((await got).includes('37.5')); console.log('OK SSE gps 전달');
 
     // 2) 터널: 서버 18554로 RTSP DESCRIBE → 폰 → 카메라 → 응답
-    const line = await new Promise((ok, no) => { const c = net.connect(+(process.env.RTSP_TUNNEL_PORT || 18554), '127.0.0.1', () => c.write('DESCRIBE rtsp://hub:18554/liveRTSP/av4 RTSP/1.0\r\nCSeq: 1\r\n\r\n')); c.on('data', d => { ok(d.toString().split('\r\n')[0]); c.destroy(); }); c.on('error', no); setTimeout(() => no(new Error('timeout')), 3000); });
+    const line = await new Promise((ok, no) => { const c = net.connect(+(process.env.RTSP_TUNNEL_PORT || 18554), '127.0.0.1', () => c.write('DESCRIBE rtsp://hub:18554/livestream/12 RTSP/1.0\r\nCSeq: 1\r\n\r\n')); c.on('data', d => { ok(d.toString().split('\r\n')[0]); c.destroy(); }); c.on('error', no); setTimeout(() => no(new Error('timeout')), 3000); });
     assert.strictEqual(line, 'RTSP/1.0 200 OK'); console.log('OK 터널 RTSP 왕복:', line);
 
     // 3) 허용 안 된 포트(18080→80, 카메라 없음) → OPEN_FAIL 후 닫힘

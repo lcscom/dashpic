@@ -106,7 +106,7 @@ a { color:var(--acc); }
         <div class="card">
           <h2>라이브 영상 <span class="mut">보는 동안만 LTE로 전송</span></h2>
           <div class="row">
-            <select id="liveSrc"><option value="cam">기본 스트림</option><option value="cam2">대체 경로(후방 등)</option></select>
+            <select id="liveSrc"><option value="cam">전방</option><option value="cam2">후방</option></select>
             <button class="b p" id="liveBtn">재생</button><button class="b" id="liveStop">정지</button>
             <span class="mut" id="liveMsg"></span>
           </div>
@@ -697,7 +697,7 @@ const SECTIONS = {
     ['retainDaysNormal', '일반 클립 보존 (일)', 'number'], ['retainDaysEvent', '충격·주차 클립 보존 (일)', 'number'],
     ['retainDaysGps', '위치 기록 보존 (일)', 'number'], ['maxClipsGb', '클립 전체 용량 상한 (GB, 0=무제한)', 'number'],
   ],
-  secLive: [['livePath', '기본 경로 (cam)', 'text'], ['livePath2', '대체 경로 (cam2)', 'text', null, '저장하면 라이브 변환기에 바로 적용됩니다.'],
+  secLive: [['livePath', '전방 경로 (cam)', 'text', null, 'A810: /livestream/12'], ['livePath2', '후방 경로 (cam2)', 'text', null, 'A810: /livestream/13 · 저장하면 라이브 변환기에 바로 적용됩니다.'],
     ['liveAutoFromPhone', '폰 진단이 찾은 경로를 기본 경로에 자동 적용', 'bool']],
 };
 function renderForms() {

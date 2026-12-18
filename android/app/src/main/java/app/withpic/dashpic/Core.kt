@@ -42,7 +42,9 @@ class Prefs(ctx: Context) {
     var autoStart by bool("autoStart", true)
 
     /** 라이브 RTSP 경로(카메라 기준). 진단 화면의 탐색 결과로 덮어쓴다. */
-    var livePath by str("livePath", "/liveRTSP/av4")
+    var livePath by str("livePath", "/livestream/12")
+    /** 진단에서 찾은 후방 라이브 경로(없으면 "") */
+    var livePathRear by str("livePathRear", "")
     /** 후방 폴더 이름(Rear / Back). 자동 탐지 후 저장. */
     var rearFolder by str("rearFolder", "")
 
