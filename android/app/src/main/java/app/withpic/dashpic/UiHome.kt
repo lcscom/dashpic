@@ -95,6 +95,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.isActive
+import androidx.compose.ui.graphics.asImageBitmap
 
 // ============================ 홈 ============================
 @Composable
@@ -401,11 +403,13 @@ private fun LiveCard(st: UiState, prefs: Prefs) {
     }) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = !rear, onClick = { rear = false }, label = { Text("전방") })
-            FilterChip(selected = rear, enabled = rearPath.isNotEmpty(), onClick = { rear = true }, label = { Text("후방") })
+            FilterChip(selected = rear, onClick = { rear = true }, label = { Text("후방") })
         }
         when {
             !st.camLinked -> LiveEmpty("대시캠에 연결되면 볼 수 있습니다.")
             !on -> LiveEmpty("대시캠 Wi-Fi로 직접 보므로 LTE 데이터를 쓰지 않습니다.\n경로 $path")
+            // A810 실기기: RTSP는 경로와 상관없이 전방만 준다(/livestream/13도 전방) → 후방은 MJPEG(-sensor=1)로 본다
+            rear -> MjpegView(prefs, 1, retry) { retry++ }
             else -> LivePlayer(prefs, path, retry) { retry++ }
         }
     }
@@ -503,5 +507,69 @@ internal fun DownloadCard(d: DlProgress) {
         Text("${"%.0f".format(d.done / 1e6)} / ${"%.0f".format(d.total / 1e6)} MB · ${"%.1f".format(d.bytesPerSec / 1e6)} MB/s · " +
             (if (eta >= 0) "남은 ${eta / 60}분 ${eta % 60}초" else "속도 측정 중") + " · 연결 ${d.conns}개",
             color = c.muted, style = NumStyle.copy(fontSize = 12.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Normal))
+    }
+}
+
+/** 대시캠 MJPEG 라이브(/cgi-bin/liveMJPEG?-sensor=0|1). 후방 미리보기용. 무서명 → 서명 순으로 시도 */
+@Composable
+private fun MjpegView(prefs: Prefs, sensor: Int, retryKey: Int, onRetry: () -> Unit) {
+    var frame by remember(sensor, retryKey) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    var status by remember(sensor, retryKey) { mutableStateOf("연결 중…") }
+    LaunchedEffect(sensor, retryKey) {
+        withContext(Dispatchers.IO) {
+            val svc = RelayService.instance
+            val http = svc?.links?.camHttp
+            if (svc == null || http == null) { status = "대시캠 연결이 끊겼습니다"; return@withContext }
+            val client = http.newBuilder().readTimeout(10, java.util.concurrent.TimeUnit.SECONDS).build()
+            val urls = listOfNotNull("http://${prefs.camHost}/cgi-bin/liveMJPEG?-sensor=$sensor",
+                svc.api.signedUrlFor("liveMJPEG", listOf("sensor" to "$sensor")))
+            for (u in urls) {
+                try {
+                    client.newCall(okhttp3.Request.Builder().url(u).build()).execute().use { r ->
+                        val ct = r.header("Content-Type") ?: ""
+                        if (!r.isSuccessful || ct.contains("json") || ct.startsWith("text")) {
+                            Bus.log("MJPEG(sensor=$sensor) 거부: HTTP ${r.code} $ct ${r.peekBody(160).string().take(160)}")
+                            return@use
+                        }
+                        Bus.log("MJPEG(sensor=$sensor) 연결: HTTP ${r.code} $ct")
+                        val inp = java.io.BufferedInputStream(r.body!!.byteStream(), 65536)
+                        val buf = java.io.ByteArrayOutputStream(256 * 1024)
+                        var prev = -1
+                        var inJpeg = false
+                        var lastShow = 0L
+                        while (isActive) {
+                            val b = inp.read()
+                            if (b < 0) break
+                            if (!inJpeg) {
+                                if (prev == 0xFF && b == 0xD8) { inJpeg = true; buf.reset(); buf.write(0xFF); buf.write(0xD8) }
+                            } else {
+                                buf.write(b)
+                                if (prev == 0xFF && b == 0xD9) {
+                                    inJpeg = false
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastShow >= 66) {
+                                        val bytes = buf.toByteArray()
+                                        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { frame = it.asImageBitmap(); status = "" }
+                                        lastShow = now
+                                    }
+                                } else if (buf.size() > 4_000_000) { inJpeg = false; buf.reset() }
+                            }
+                            prev = b
+                        }
+                    }
+                } catch (e: Exception) {
+                    if (isActive) Bus.log("MJPEG(sensor=$sensor) 오류: ${e.javaClass.simpleName} ${e.message?.take(100) ?: ""}")
+                }
+                if (frame != null || !isActive) break
+            }
+            if (frame == null && isActive) status = "후방 영상을 받지 못했습니다(진단 탭 로그에 대시캠 응답이 남습니다)"
+        }
+    }
+    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(CardShape).background(Color.Black), contentAlignment = Alignment.Center) {
+        frame?.let { androidx.compose.foundation.Image(it, "후방", modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Fit) }
+        if (status.isNotEmpty()) Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(status, color = Color.White, fontSize = 13.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(16.dp))
+            if (frame == null && status != "연결 중…") TextButton(onClick = onRetry) { Text("다시 시도") }
+        }
     }
 }

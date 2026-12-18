@@ -47,10 +47,12 @@ object Diag {
                 val ok = CamApi.ok(attr)
                 out += DiagItem(ok, "인증(페어링)", if (ok) "정상 · ${CamApi.json(attr)?.optJSONObject("Result")?.let { "${it.optString("name")} ${it.optString("softversion")}" } ?: ""}"
                     else "거부됨: ${CamApi.rcText(attr)} · ${attr?.take(80) ?: ""}")
-                for (cgi in listOf("getgpsstatus.cgi", "getsdstate.cgi", "getdvrstate.cgi", "getadasattr.cgi", "getfilecount.cgi")) {
+                for (cgi in listOf("getgpsstatus.cgi", "getsdstate.cgi", "getdvrstate.cgi", "getadasattr.cgi", "getfilecount.cgi", "getrearstatus.cgi", "getwifi.cgi", "getvideoencode.cgi")) {
                     val b = api.call(cgi)
                     val rc = Proto.resultCode(b)
-                    out += DiagItem(rc == "0", cgi.removeSuffix(".cgi"), if (rc == "0") (CamApi.json(b)?.opt("Result")?.toString() ?: "").take(140) else Proto.rcText(rc))
+                    val optional = cgi in setOf("getrearstatus.cgi", "getwifi.cgi", "getvideoencode.cgi")
+                    out += DiagItem(if (rc == "0") true else if (optional) null else false, cgi.removeSuffix(".cgi"),
+                        if (rc == "0") (CamApi.json(b)?.opt("Result")?.toString() ?: "").take(400) else Proto.rcText(rc) + " " + (b?.take(80) ?: ""))
                 }
             }
             CamApi.needsAuth(unsigned) -> out += DiagItem(false, "인증(페어링)", "필요 — ${CamApi.rcText(unsigned)}. 정차 후 [페어링] → 대시캠 버튼 승인")

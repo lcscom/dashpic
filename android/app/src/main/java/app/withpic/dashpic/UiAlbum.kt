@@ -89,17 +89,22 @@ private fun pairUp(list: List<Proto.CamFile>): List<CamPair> =
 @Composable
 internal fun CamAlbum(st: UiState, prefs: Prefs, pad: PaddingValues) {
     val c = dc
-    var kind by rememberSaveable { mutableStateOf("4") }
+    var kind by rememberSaveable { mutableStateOf("NO") }
     var reload by remember { mutableIntStateOf(0) }
     var playing by remember { mutableStateOf<CamPair?>(null) }
     val ready = st.camLinked && st.paired
-    val result by produceState<Pair<List<Proto.CamFile>, String?>?>(null, kind, reload, ready) {
+    val result by produceState<Pair<List<Proto.CamFile>, String?>?>(null, reload, ready) {
         value = null
         value = if (!ready) null else withContext(Dispatchers.IO) {
-            RelayService.instance?.clips?.album(kind) ?: (emptyList<Proto.CamFile>() to "중계가 꺼져 있습니다")
+            RelayService.instance?.clips?.albumAll(force = reload > 0) ?: (emptyList<Proto.CamFile>() to "중계가 꺼져 있습니다")
         }
     }
-    val pairs = remember(result) { pairUp(result?.first.orEmpty()) }
+    val allPairs = remember(result) { pairUp(result?.first.orEmpty()) }
+    val pairs = remember(allPairs, kind) { allPairs.filter { it.kind == kind } }
+    var albumMode by remember { mutableStateOf(false) }
+    DisposableEffect(Unit) {
+        onDispose { if (albumMode) Thread { runCatching { RelayService.instance?.clips?.albumMode(false) } }.start() }
+    }
     val ctx = LocalContext.current
     val local by produceState(emptySet<String>(), st.downloaded, result) {
         value = withContext(Dispatchers.IO) { ClipStore.list(ctx, 5000).map { it.file.name }.toSet() }
@@ -108,9 +113,14 @@ internal fun CamAlbum(st: UiState, prefs: Prefs, pad: PaddingValues) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            listOf("4" to "주행", "1" to "충격", "2" to "주차", "8" to "타임랩스").forEach { (k, l) ->
-                FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(l) }, modifier = Modifier.heightIn(min = 48.dp))
+            listOf("NO" to "주행", "EV" to "충격", "PA" to "주차").forEach { (k, l) ->
+                val n = allPairs.count { it.kind == k }
+                FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(if (result == null) l else "$l ${n}") }, modifier = Modifier.heightIn(min = 48.dp))
             }
+            FilterChip(selected = albumMode, enabled = ready, onClick = {
+                val want = !albumMode; albumMode = want
+                Thread { val r = RelayService.instance?.clips?.albumMode(want); Bus.set { it.copy(toast = "앨범 모드 ${if (want) "켬" else "끔"}: ${r ?: "-"}") } }.start()
+            }, label = { Text("앨범 모드") }, modifier = Modifier.heightIn(min = 48.dp))
             IconButton(onClick = { reload++ }, modifier = Modifier.size(48.dp)) { Icon(Icons.Filled.Refresh, "새로고침", tint = c.muted) }
         }
         when {
@@ -119,6 +129,8 @@ internal fun CamAlbum(st: UiState, prefs: Prefs, pad: PaddingValues) {
             result == null -> AlbumEmpty("대시캠에서 목록을 받는 중…", loading = true)
             pairs.isEmpty() -> AlbumEmpty(result?.second ?: "이 종류의 녹화가 없습니다.")
             else -> {
+                if (albumMode) Text("앨범 모드: 공식 앱처럼 대시캠이 파일 제공을 우선합니다. 녹화가 멈출 수 있으니 받은 뒤 꺼 주세요.",
+                    color = c.warn, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp))
                 Text("대시캠 ${pairs.size}건 · ${gb(pairs.sumOf { it.size })}", color = c.muted, fontSize = 12.sp,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp))
                 LazyColumn(

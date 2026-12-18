@@ -95,6 +95,10 @@ class CamApi(private val prefs: Prefs, private val http: () -> OkHttpClient?) {
     private fun signedUrl(cgi: String, params: List<Pair<String, String>>, token: String) =
         "$base/cgi-bin/$cgi" + Proto.signedQuery(cgi, params, System.currentTimeMillis() / 1000, token)
 
+    /** 서명된 전체 URL(페어링 전이면 null) — MJPEG 같은 스트림 요청용 */
+    fun signedUrlFor(cgi: String, params: List<Pair<String, String>> = emptyList()): String? =
+        prefs.camToken.takeIf { it.isNotEmpty() }?.let { signedUrl(cgi, params, it) }
+
     /**
      * 서명 요청. 토큰이 없으면 무인증 요청(-act=get, M310 방식)을 보내 보고, -6677이면 페어링이 필요하다고 표시한다.
      * 토큰이 있을 때:

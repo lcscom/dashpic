@@ -586,6 +586,50 @@ class ClipSync(
     /** 폰에 받아 둘 위치(날짜 폴더) */
     fun localFile(name: String): File = File(File(root, name.substring(2, 10)), name)
 
+    /**
+     * 대시캠 앨범 전체(전방+후방, 모든 종류). getfilecount에서 개수가 있는 종류 코드를 모두 훑는다.
+     * A810 실기기: 4 = 주행 전방(625), 8 = 주행 후방(624, 오픈소스 touge-dash의 A810 설정과 일치), 1 = 충격.
+     * 숫자 코드만 쓴다(이름 Lapse가 8로 잘못 매핑되는 문제 방지). 결과는 새로고침 전까지 보관.
+     */
+    @Volatile private var albumCache: List<Proto.CamFile>? = null
+
+    fun albumAll(force: Boolean): Pair<List<Proto.CamFile>, String?> {
+        if (!force) albumCache?.let { return it to null }
+        if (prefs.camToken.isEmpty()) return emptyList<Proto.CamFile>() to "페어링 후 볼 수 있습니다"
+        val fc = api.call("getfilecount.cgi")
+        val codes = Regex("\\{\\s*\"type\"\\s*:\\s*\"?(\\d+)\"?\\s*,\\s*\"count\"\\s*:\\s*\"?(\\d+)\"?").findAll(fc ?: "")
+            .map { it.groupValues[1] to (it.groupValues[2].toIntOrNull() ?: 0) }
+            .filter { it.first != "0" && it.second > 0 }.map { it.first }.toList()
+            .ifEmpty { listOf("1", "2", "4", "8") }
+        val out = ArrayList<Proto.CamFile>()
+        val notes = ArrayList<String>()
+        for (code in codes) {
+            var start = 0
+            var n = 0
+            for (page in 0 until 40) {
+                val body = api.call("getfilelist.cgi", listOf("start" to "$start", "end" to "${start + 99}", "type" to code))
+                val fl = Proto.parseFileList(body, code)
+                if (fl.rc != Proto.RC_OK) { notes += "종류 $code 거부: ${body?.take(80)}"; break }
+                out += fl.files; n += fl.files.size
+                if (fl.rawCount < 100) break
+                start += 100
+            }
+            notes += "종류 $code ${n}개"
+        }
+        Bus.log("대시캠 앨범 전체: ${out.size}개 (" + notes.joinToString(", ") + ")")
+        val list = out.filter { nameRe.matches(it.name) }.distinctBy { it.url }.sortedByDescending { it.name.substring(2) }
+        albumCache = list
+        return list to (if (list.isEmpty()) notes.joinToString("\n") else null)
+    }
+
+    /** 공식 앱의 '앨범 보기' 모드. 대시캠이 파일 제공을 우선할 수 있다(녹화가 멈출 수도 있어 사용자가 켤 때만) */
+    fun albumMode(on: Boolean): String {
+        val r = api.call("setaccessalbum.cgi", listOf("enable" to if (on) "1" else "0"))
+        val rec = api.call("getdvrstate.cgi")
+        Bus.log("앨범 모드 ${if (on) "켬" else "끔"}: ${r?.take(80)} · 녹화 상태 ${rec?.take(120)}")
+        return Proto.rcText(Proto.resultCode(r))
+    }
+
     /** 앨범에서 고른 클립을 지금 받기(이전에 받다 실패했어도 다시) */
     fun fetchNow(f: Proto.CamFile) {
         synchronized(seen) { seen.remove(f.name) }
