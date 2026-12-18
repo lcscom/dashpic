@@ -50,6 +50,40 @@ class Prefs(ctx: Context) {
     /** 후방 폴더 이름(Rear / Back). 자동 탐지 후 저장. */
     var rearFolder by str("rearFolder", "")
 
+    // ---------- 기능(서버 관리 UI → 폰 동작 → 기능에서 바꿈, 서버가 없으면 앱에서) ----------
+    /** 6 대시캠 시계를 폰 시각에 자동 맞춤(5초 넘게 어긋나면) */
+    var fAutoTime by bool("fAutoTime", true)
+    /** 5 속도로 ADAS 프로필 자동 전환(고속도로/시내) */
+    var fAdasAuto by bool("fAdasAuto", false)
+    var fAdasHighKmh by long("fAdasHighKmh", 80L)
+    var fAdasCityKmh by long("fAdasCityKmh", 50L)
+    /** 자동 전환 전 원래 ADAS 값(k=v,k=v). 끄거나 '원래대로'를 누르면 되돌린다 */
+    var fAdasOrig by str("fAdasOrig", "")
+    /** 11 대시캠 보행자 추돌 경고: "" 그대로 / on / off */
+    var fPeopleAdas by str("fPeopleAdas", "")
+    /** 9 조용한 모드(정차 중에만): 시간대(시작~끝 시, 같으면 시간 조건 없음) + 지오펜스 안 */
+    var fQuiet by bool("fQuiet", false)
+    var fQuietStart by long("fQuietStart", 23L)
+    var fQuietEnd by long("fQuietEnd", 6L)
+    /** 서버 지오펜스(lat,lon,반경m;…) */
+    var fQuietZones by str("fQuietZones", "")
+    /** 조용한 모드로 음소거를 걸어 둔 상태(앱이 재시작돼도 풀어 주려고 저장) */
+    var fQuietApplied by bool("fQuietApplied", false)
+    /** 4 주차 감시 매니저: 정차 3분이면 주차 감시 켜기(+감도·차단 전압, 빈 값이면 그대로) */
+    var fParkGuard by bool("fParkGuard", false)
+    var fParkSens by str("fParkSens", "")
+    var fParkVoltage by str("fParkVoltage", "")
+    /** 8 TPMS 경보 기준(kPa, ℃) */
+    var fTpmsLow by long("fTpmsLow", 180L)
+    var fTpmsHigh by long("fTpmsHigh", 300L)
+    var fTpmsTemp by long("fTpmsTemp", 75L)
+    /** 11 사람 감지: 충격·주차 클립에서 사람 찾기 */
+    var fPersonClips by bool("fPersonClips", true)
+    /** 11 주차 중 N초마다 스냅샷을 찍어 사람 감지(0 = 끔). 상시 전원이 있어야 의미 있음 */
+    var fPersonSnapSec by long("fPersonSnapSec", 0L)
+    /** 사람으로 볼 최소 확신도(%) */
+    var fPersonScore by long("fPersonScore", 50L)
+
     private fun str(k: String, d: String) = object : kotlin.properties.ReadWriteProperty<Any?, String> {
         override fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>) = sp.getString(k, d) ?: d
         override fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, value: String) { sp.edit().putString(k, value).apply() }
@@ -107,7 +141,30 @@ data class UiState(
     val dl: DlProgress? = null,
     /** 받기 대기열(파일 이름, 처리 순서대로) */
     val dlQueue: List<String> = emptyList(),
+    /** 기능 10+1개의 현재 상태 */
+    val feat: FeatState = FeatState(),
 )
+
+/** 기능 화면·서버 보고용 상태 */
+data class FeatState(
+    val parked: Boolean = false,
+    val parkedSince: Long = 0,
+    val parkGuard: String? = null,
+    val adasProfile: String? = null,
+    val quiet: Boolean = false,
+    val clock: String? = null,
+    val tpms: List<FeatLogic.Tire> = emptyList(),
+    val tpmsWarn: String? = null,
+    val sd: String? = null,
+    val snap: SnapInfo? = null,
+    val snapping: String? = null,
+    val persons: List<SnapInfo> = emptyList(),
+    val detector: String = "준비 전",
+    val busy: String? = null,
+)
+
+/** 스냅샷·사람 감지 결과(폰에 저장한 JPEG) */
+data class SnapInfo(val file: String, val ts: Long, val source: String, val persons: Int, val score: Int, val note: String)
 
 /** 다운로드 진행 상황. conns = 동시에 받는 연결 수 */
 data class DlProgress(val name: String, val done: Long, val total: Long, val bytesPerSec: Double, val conns: Int) {

@@ -9,3 +9,4 @@ android/local.properties
 server/test/*.log
 __pycache__/
 *.pyc
+android/app/src/main/assets/*.tflite

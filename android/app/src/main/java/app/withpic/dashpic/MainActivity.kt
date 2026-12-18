@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -145,7 +146,7 @@ private fun App(prefs: Prefs) {
     // 다른 탭에서 뒤로 가기 → 홈(예측형 뒤로 가기와도 맞물림). 홈에서는 시스템 기본 동작
     BackHandler(enabled = tab != 0) { tab = 0 }
 
-    val tabs = listOf(TabItem("홈", Icons.Filled.Home), TabItem("클립", IcFilm), TabItem("설정", Icons.Filled.Settings), TabItem("진단", Icons.Filled.Build))
+    val tabs = listOf(TabItem("홈", Icons.Filled.Home), TabItem("클립", IcFilm), TabItem("기능", Icons.Filled.Star), TabItem("설정", Icons.Filled.Settings), TabItem("진단", Icons.Filled.Build))
     val needsAttention = (st.needPair || st.needPassword) && !st.paired
     Scaffold(
         containerColor = c.bg,
@@ -179,7 +180,7 @@ private fun App(prefs: Prefs) {
                 tabs.forEachIndexed { i, t ->
                     NavigationBarItem(
                         selected = tab == i, onClick = { tab = i },
-                        icon = { BadgedBox(badge = { if (i == 3 && needsAttention) Badge(containerColor = c.warn) }) { Icon(t.icon, null) } },
+                        icon = { BadgedBox(badge = { if (i == 4 && needsAttention) Badge(containerColor = c.warn) }) { Icon(t.icon, null) } },
                         label = { Text(t.label) },
                         colors = NavigationBarItemDefaults.colors(selectedIconColor = c.accent, selectedTextColor = c.accent,
                             unselectedIconColor = c.muted, unselectedTextColor = c.muted, indicatorColor = c.accent.copy(alpha = .16f)),
@@ -195,8 +196,9 @@ private fun App(prefs: Prefs) {
                 when (t) {
                     0 -> HomeScreen(st, prefs, pad) { tab = it }
                     1 -> ClipsScreen(st, prefs, pad)
+                    2 -> FeaturesScreen(st, prefs, pad)
                     // QR 딥링크로 서버 값이 바뀌면 입력 상태를 새 값으로 다시 채운다
-                    2 -> key(prefs.serverUrl, prefs.agentToken) { SettingsScreen(prefs, pad) }
+                    3 -> key(prefs.serverUrl, prefs.agentToken) { SettingsScreen(prefs, pad) }
                     else -> DiagScreen(st, prefs, pad)
                 }
             }

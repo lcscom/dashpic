@@ -57,6 +57,7 @@ class RelayService : Service() {
     lateinit var api: CamApi; private set
     private lateinit var gps: GpsTail
     lateinit var clips: ClipSync; private set
+    lateinit var features: Features; private set
     private lateinit var tunnel: Tunnel
     private lateinit var meter: DataMeter
     @Volatile private var lastCam: Boolean? = null
@@ -80,6 +81,8 @@ class RelayService : Service() {
         meter = DataMeter(this)
         tunnel = Tunnel(prefs, links, meter, ::onCmd)
         clips = ClipSync(this, prefs, api, links, meter) { tunnel.send(it) }
+        features = Features(this, prefs, api, links, { clips }) { tunnel.send(it) }
+        clips.onDownloaded = { f -> scope.launch { runCatching { features.onClipDownloaded(f) }.onFailure { Bus.log("사람 감지 오류: ${it.message}") } } }
         runCatching {
             getSystemService(NotificationManager::class.java)
                 .createNotificationChannel(NotificationChannel("relay", "대시캠 중계", NotificationManager.IMPORTANCE_LOW))
@@ -133,6 +136,7 @@ class RelayService : Service() {
         keep("업데이트 확인") { updateLoop() }
         keep("로그 전송") { logLoop() }
         keep("알림") { notifyLoop() }
+        keep("기능") { features.loop() }
         if (loc && prefs.phoneGps) startPhoneGps()
         scope.launch { runCatching { clips.resumeBacklog() }.onFailure { Bus.log("업로드 대기열 복구 오류: ${it.message}") } }
         return START_STICKY
@@ -422,6 +426,8 @@ class RelayService : Service() {
                 return JSONObject().put("ok", n > 0).put("queued", n).apply { if (n == 0) put("error", "폰에 해당 클립이 없습니다(공간 정리로 삭제됐을 수 있음)") }
             }
             "inventory" -> { tunnel.send(clips.inventory()); return JSONObject().put("ok", true) }
+            "snapshot", "live", "clock", "adas", "parking", "quiet" ->
+                return kotlinx.coroutines.runBlocking { features.onRemote(o.optString("op"), o) } ?: JSONObject().put("ok", false)
         }
         val cgi = o.optString("cgi")
         if (cgi !in CamApi.REMOTE_ALLOW) return JSONObject().put("ok", false).put("error", "허용되지 않은 명령: $cgi")

@@ -22,6 +22,17 @@ const DEFAULTS = {
     maxLocalGb: 20,
     phoneGps: true,
     telemetrySec: 10,
+    // 기능(대시캠 API 조합) — 폰 앱 '기능' 탭과 같은 항목
+    features: {
+      autoTime: true,                       // 6 대시캠 시계 자동 맞춤
+      adasAuto: false, adasHighKmh: 80, adasCityKmh: 50,   // 5 ADAS 속도별 프로필
+      peopleAdas: '',                       // 11 대시캠 보행자 경고: '' 그대로 | on | off
+      quiet: false, quietStart: 23, quietEnd: 6, quietFences: true,   // 9 조용한 모드(지오펜스 포함 여부)
+      parkGuard: false, parkSens: '', parkVoltage: '',     // 4 주차 감시 매니저
+      tpmsLow: 180, tpmsHigh: 300, tpmsTemp: 75,           // 8 TPMS 경보
+      personClips: true, personSnapSec: 0, personScore: 50, // 11 사람 감지
+      personAlert: true,                    // 사람 감지 시 외부 푸시
+    },
   },
   // 업데이트
   autoUpdate: true,
@@ -74,6 +85,20 @@ function validate(s) {
       maxLocalGb: int(s.phone.maxLocalGb, 1, 2000, '폰 저장 상한(GB)'),
       phoneGps: !!s.phone.phoneGps,
       telemetrySec: int(s.phone.telemetrySec, 3, 600, '대시캠 상태 주기(초)'),
+      features: (() => {
+        const f = s.phone.features || {};
+        const raw = (v, re) => { v = String(v ?? '').trim(); if (v && !re.test(v)) throw new Error('주차 감도·차단 전압: 숫자(또는 비움)'); return v; };
+        return {
+          autoTime: !!f.autoTime,
+          adasAuto: !!f.adasAuto, adasHighKmh: int(f.adasHighKmh, 40, 200, '고속도로 기준(km/h)'), adasCityKmh: int(f.adasCityKmh, 10, 120, '시내 기준(km/h)'),
+          peopleAdas: ['on', 'off'].includes(f.peopleAdas) ? f.peopleAdas : '',
+          quiet: !!f.quiet, quietStart: int(f.quietStart, 0, 23, '조용한 모드 시작(시)'), quietEnd: int(f.quietEnd, 0, 23, '조용한 모드 끝(시)'), quietFences: !!f.quietFences,
+          parkGuard: !!f.parkGuard, parkSens: raw(f.parkSens, /^\d{1,3}$/), parkVoltage: raw(f.parkVoltage, /^\d{1,3}(\.\d{1,2})?$/),
+          tpmsLow: int(f.tpmsLow, 0, 1000, 'TPMS 낮음(kPa)'), tpmsHigh: int(f.tpmsHigh, 0, 1000, 'TPMS 높음(kPa)'), tpmsTemp: int(f.tpmsTemp, 0, 200, 'TPMS 온도(℃)'),
+          personClips: !!f.personClips, personSnapSec: int(f.personSnapSec, 0, 3600, '주차 감시 주기(초)'), personScore: int(f.personScore, 20, 95, '사람 확신도(%)'),
+          personAlert: !!f.personAlert,
+        };
+      })(),
     },
     autoUpdate: !!s.autoUpdate,
     updateBranch: /^[\w./-]{1,60}$/.test(s.updateBranch || '') ? s.updateBranch : 'main',

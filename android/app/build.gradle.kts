@@ -11,8 +11,8 @@ android {
         applicationId = "app.withpic.dashpic"
         minSdk = 29          // WifiNetworkSpecifier(카메라 Wi-Fi 로컬 연결) 최소 API
         targetSdk = 35
-        versionCode = (System.getenv("VERSION_CODE") ?: "23").toInt()   // CI가 빌드 번호로 채움
-        versionName = "0.12.2"
+        versionCode = (System.getenv("VERSION_CODE") ?: "24").toInt()   // CI가 빌드 번호로 채움
+        versionName = "0.13.0"
     }
     // 고정 서명 키: CI가 GitHub 비밀값(DASHPIC_KEYSTORE_B64/PASS)을 파일로 풀어 경로를 넘긴다.
     // 같은 키로 서명해야 새 버전을 덮어 설치(자동 업데이트)할 수 있다. 없으면 기본 디버그 키.
@@ -39,6 +39,8 @@ android {
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true; buildConfig = true }
     testOptions { unitTests.isReturnDefaultValues = true }
+    // 사람 감지 모델(assets/efficientdet_lite0.tflite)을 압축하지 않아야 MediaPipe가 바로 매핑해 읽는다
+    androidResources { noCompress += "tflite" }
 }
 
 dependencies {
@@ -57,5 +59,6 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.5.1")
     implementation("androidx.media3:media3-datasource-okhttp:1.5.1")
     implementation("com.google.android.gms:play-services-location:21.3.0")
+    implementation("com.google.mediapipe:tasks-vision:0.10.14")   // 사람 감지(EfficientDet-Lite0, 폰 안에서)
     testImplementation("junit:junit:4.13.2")
 }

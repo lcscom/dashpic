@@ -177,7 +177,7 @@ private fun StatusHero(st: UiState, prefs: Prefs, goTab: (Int) -> Unit) {
             st.camLinked && st.needPair && !st.paired && st.pairing == null ->
                 Button(onClick = { RelayService.instance?.let { s -> scope.launch(Dispatchers.IO) { s.pairNow("수동") } } },
                     modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("페어링", fontSize = 16.sp) }
-            prefs.agentToken.isBlank() -> OutlinedButton(onClick = { goTab(2) }, Modifier.fillMaxWidth().height(52.dp)) { Text("직접 입력하기") }
+            prefs.agentToken.isBlank() -> OutlinedButton(onClick = { goTab(3) }, Modifier.fillMaxWidth().height(52.dp)) { Text("직접 입력하기") }
         }
     }
 }

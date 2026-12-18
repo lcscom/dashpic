@@ -51,6 +51,7 @@ const media = require('./src/media').create({ db, env, cfg, log, broadcast });
 const auth = require('./src/auth').create({ db, settings, env, log });
 const control = require('./src/control').create({ env, log });
 const mediamtx = require('./src/mediamtx').create({ env, log });
+const snaps = require('./src/snaps').create({ db, env, log });
 
 const hostOf = (u) => { try { return new URL(u).host; } catch { return ''; } };
 const syncHost = (s) => control.writeConfig({ autoUpdate: s.autoUpdate, branch: s.updateBranch, hostname: hostOf(s.publicUrl) });
@@ -68,6 +69,7 @@ const state = {
   agent: null, hello: null, phone: null, telemetry: null, lastSeen: 0,
   gps: { cam: null, phone: null }, camOnline: null, offlineTimer: null, offlineAlerted: false,
   phoneLogs: [],   // 폰이 5초마다 보내는 로그(최근 1000줄)
+  feat: null,      // 폰 기능 상태(주차·ADAS 프로필·조용한 모드·시계·TPMS·SD·감지 모델)
 };
 const tunnel = require('./src/tunnel').create({
   getAgent: () => state.agent, bind: env.TUNNEL_BIND, log,
@@ -77,7 +79,7 @@ const tunnel = require('./src/tunnel').create({
 function snapshot() {
   return {
     online: !!state.agent, lastSeen: state.lastSeen, hello: state.hello, phone: state.phone,
-    camOnline: state.camOnline, gps: state.gps, telemetry: state.telemetry,
+    camOnline: state.camOnline, gps: state.gps, telemetry: state.telemetry, feat: state.feat,
     car: db.kv.get('car'), tripId: tracker.currentTripId(),
     tunnel: { active: tunnel.active(), ...tunnel.stats },
   };
@@ -95,7 +97,9 @@ function agentSend(o) {
 /** 폰에 동작 설정을 내려보낸다(연결 시·설정 변경 시) */
 function sendConfig() {
   const s = cfg();
-  agentSend({ t: 'config', ...s.phone, livePath: s.livePath, publicUrl: s.publicUrl });
+  const f = s.phone.features;
+  const zones = f.quietFences ? db.prepare('SELECT lat, lon, radius_m FROM geofences').all().map((g) => `${g.lat},${g.lon},${g.radius_m}`).join(';') : '';
+  agentSend({ t: 'config', ...s.phone, features: { ...f, quietZones: zones }, livePath: s.livePath, publicUrl: s.publicUrl });
 }
 
 // ---------- 원격 명령 ----------
@@ -214,6 +218,31 @@ function onAgent(o, replay = false) {
       return;
     }
     case 'cmdres': { const f = typeof o.id === 'string' && pending.get(o.id); if (f) f.done(o); return; }
+    case 'snap': {     // 스냅샷·사람 감지 장면(JPEG base64) → data/snaps에 저장
+      if (replay) return;
+      const s = snaps.save(o);
+      if (!s) return;
+      if (s.persons > 0) {
+        const car = db.kv.get('car');
+        alerts.raise({ type: 'person', level: s.source === '주차 감시' ? 'critical' : 'warn', title: `사람 감지 ${s.persons}명`,
+          detail: `${s.source} · ${s.note} · 확신도 ${s.score}%`, lat: car?.lat, lon: car?.lon, clip: s.clip || undefined,
+          key: `person:${s.clip || s.file}`, dedupe: 120, silent: !cfg().phone.features.personAlert });
+      }
+      broadcast({ t: 'snap', snap: s });
+      return;
+    }
+    case 'feature': {  // 폰 기능 동작 기록(시계 맞춤·ADAS 전환·조용한 모드·TPMS 경보 등)
+      const lv = ['info', 'warn', 'critical'].includes(o.level) ? o.level : 'info';
+      alerts.raise({ type: 'feat-' + str(o.kind, 20), level: lv, title: str(o.title, 120), detail: str(o.detail, 600) || null,
+        silent: o.silent !== false, dedupe: lv === 'info' ? 5 : 1800 });
+      return;
+    }
+    case 'featstate': {  // 기능 현재 상태(바뀔 때만 옴)
+      const { t, ...rest } = o;
+      state.feat = { ...rest, at: now() };
+      broadcast({ t: 'featstate', feat: state.feat });
+      return;
+    }
     default: return;
   }
   broadcast(o);
@@ -574,9 +603,10 @@ const server = http.createServer(async (req, res) => {
         if (!o.name || lat === null || lon === null || !r || r < 30 || r > 50000) return json(res, 400, { error: '이름·좌표·반경(30m~50km)을 확인하세요' });
         const x = db.prepare('INSERT INTO geofences(name, lat, lon, radius_m, on_enter, on_exit) VALUES(?,?,?,?,?,?)')
           .run(String(o.name).slice(0, 40), lat, lon, r, o.on_enter === false ? 0 : 1, o.on_exit === false ? 0 : 1);
+        sendConfig();   // 조용한 모드가 지오펜스를 쓰므로 폰에 다시 보냄
         return json(res, 200, { id: Number(x.lastInsertRowid) });
       }
-      if (req.method === 'DELETE') { db.prepare('DELETE FROM geofences WHERE id = ?').run(num(u.searchParams.get('id'))); return json(res, 200, { ok: true }); }
+      if (req.method === 'DELETE') { db.prepare('DELETE FROM geofences WHERE id = ?').run(num(u.searchParams.get('id'))); sendConfig(); return json(res, 200, { ok: true }); }
       return json(res, 405, {});
     }
     if (p === '/api/stats') {
@@ -643,6 +673,43 @@ const server = http.createServer(async (req, res) => {
       const names = (Array.isArray(o.names) ? o.names : []).filter((n) => parseClip(n)).slice(0, 50);
       if (!names.length) return json(res, 400, { ok: false, error: '클립 이름 없음' });
       return json(res, 200, await sendCmd('', {}, 'upload', 15000, { names }));
+    }
+    // ---------- 기능(대시캠 API 조합) ----------
+    if (p === '/api/feature' && req.method === 'POST') {   // 폰에 기능 실행 요청: snapshot | live | clock | adas | parking | quiet
+      const o = await readJson(req, 4096);
+      const ops = { snapshot: 60000, live: 20000, clock: 20000, adas: 30000, parking: 30000, quiet: 15000 };
+      if (!(o.op in ops)) return json(res, 400, { error: '알 수 없는 기능' });
+      const extra = {};
+      if (o.op === 'live') extra.rear = !!o.rear;
+      if (o.op === 'quiet') extra.on = !!o.on;
+      if (o.op === 'adas') { if (!['highway', 'city', 'restore'].includes(o.profile)) return json(res, 400, { error: '프로필: highway | city | restore' }); extra.profile = o.profile; }
+      const r = await sendCmd('', {}, o.op, ops[o.op], extra);
+      log('기능 실행', o.op, r.ok ? '성공' : r.error || '실패');
+      return json(res, 200, r);
+    }
+    if (p === '/api/snaps') {
+      if (req.method === 'DELETE') return json(res, 200, { ok: snaps.remove(String(u.searchParams.get('file') || '')) });
+      return json(res, 200, snaps.query({ persons: u.searchParams.get('persons') === '1', limit: num(u.searchParams.get('limit')) || 60 }));
+    }
+    if (p.startsWith('/snaps/')) {
+      const f = snaps.fileOf(decode(path.basename(p)));
+      return f ? serveFile(req, res, f, 'private, max-age=86400') : json(res, 404, {});
+    }
+    if (p === '/api/trips/report') {   // 10 주행 리포트: 주행 + 그 시간대의 충격·주차 클립·사람 감지·알림
+      const t = db.prepare('SELECT * FROM trips WHERE id = ?').get(num(u.searchParams.get('id')));
+      if (!t) return json(res, 404, { error: '주행 없음' });
+      const a = t.start_ts - 60, b = t.end_ts + 300;
+      const clipsIn = clipGroups("kind != 'NO' AND ts >= ? AND ts <= ?", [a, b]);
+      const al = db.prepare("SELECT * FROM alerts WHERE ts >= ? AND ts <= ? AND type NOT IN ('drive','park','phone','battery','data') ORDER BY ts").all(a, b);
+      const persons = snaps.between(a, b).filter((s) => s.persons > 0);
+      const mv = t.moving_s || 0;
+      return json(res, 200, {
+        trip: t, durationS: t.end_ts - t.start_ts, movingS: mv,
+        avgKmh: mv > 0 ? +(t.dist_m / mv * 3.6).toFixed(1) : null,
+        clips: clipsIn, alerts: al, persons,
+        summary: { impacts: clipsIn.filter((c) => c.kind === 'EV').length, parking: clipsIn.filter((c) => c.kind === 'PA').length,
+          persons: persons.length, warnings: al.filter((x) => x.level !== 'info').length },
+      });
     }
     if (p === '/api/cmd' && req.method === 'POST') {
       const o = await readJson(req, 8192);

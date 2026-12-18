@@ -326,7 +326,11 @@ class ClipSync(
         }
     }
 
+    /** 클립을 다 받은 뒤(사람 감지 등). 다운로드 루프를 막지 않게 부르는 쪽이 따로 실행한다 */
+    var onDownloaded: (File) -> Unit = {}
+
     private fun afterDownload(f: File) {
+        runCatching { onDownloaded(f) }
         send(JSONObject().put("t", "clip").put("name", f.name).put("kind", f.name.take(2)).put("size", f.length()).put("status", "phone"))
         if (wantsUpload(f) && !ClipStore.markerOf(f).exists()) queueUpload(f)
     }
@@ -533,7 +537,7 @@ class ClipSync(
     private val pageHint = HashMap<String, Int>()
     private val sweepLogged = HashSet<String>()
 
-    fun sweepWithList() {
+    @Synchronized fun sweepWithList() {
         if (prefs.camToken.isEmpty()) return
         val n = sweepN++
         val types = buildList {

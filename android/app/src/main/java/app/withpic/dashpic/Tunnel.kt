@@ -191,9 +191,35 @@ class Tunnel(
         if (o.has("maxLocalGb")) prefs.maxLocalGb = o.optLong("maxLocalGb", prefs.maxLocalGb).coerceAtLeast(1)
         if (o.has("phoneGps")) prefs.phoneGps = o.optBoolean("phoneGps")
         if (o.has("telemetrySec")) prefs.telemetrySec = o.optLong("telemetrySec", prefs.telemetrySec).coerceIn(3, 600)
+        o.optJSONObject("features")?.let { applyFeatures(it) }
         prefs.managed = true
         val after = listOf(prefs.uploadPolicy, prefs.dailyCapMb, prefs.uploadRearOnNormal, prefs.downloadNormal, prefs.maxLocalGb, prefs.phoneGps, prefs.telemetrySec)
         if (before != after) { Bus.log("서버 설정 적용: 업로드 ${prefs.uploadPolicy}, 한도 ${prefs.dailyCapMb}MB"); Bus.set { it.copy(toast = "관리자 설정이 적용되었습니다") } }
+    }
+
+    /** 기능 설정(서버 관리 UI → 폰 동작 → 기능) */
+    private fun applyFeatures(f: JSONObject) {
+        fun b(k: String, set: (Boolean) -> Unit) { if (f.has(k)) set(f.optBoolean(k)) }
+        fun l(k: String, lo: Long, hi: Long, set: (Long) -> Unit) { if (f.has(k)) set(f.optLong(k).coerceIn(lo, hi)) }
+        fun s(k: String, set: (String) -> Unit) { if (f.has(k)) set(f.optString(k).take(2000)) }
+        b("autoTime") { prefs.fAutoTime = it }
+        b("adasAuto") { prefs.fAdasAuto = it }
+        l("adasHighKmh", 40, 200) { prefs.fAdasHighKmh = it }
+        l("adasCityKmh", 10, 120) { prefs.fAdasCityKmh = it }
+        s("peopleAdas") { prefs.fPeopleAdas = if (it in setOf("on", "off")) it else "" }
+        b("quiet") { prefs.fQuiet = it }
+        l("quietStart", 0, 23) { prefs.fQuietStart = it }
+        l("quietEnd", 0, 23) { prefs.fQuietEnd = it }
+        s("quietZones") { prefs.fQuietZones = it }
+        b("parkGuard") { prefs.fParkGuard = it }
+        s("parkSens") { prefs.fParkSens = it.filter(Char::isLetterOrDigit).take(8) }
+        s("parkVoltage") { prefs.fParkVoltage = it.filter { c -> c.isDigit() || c == '.' }.take(8) }
+        l("tpmsLow", 0, 1000) { prefs.fTpmsLow = it }
+        l("tpmsHigh", 0, 1000) { prefs.fTpmsHigh = it }
+        l("tpmsTemp", 0, 200) { prefs.fTpmsTemp = it }
+        b("personClips") { prefs.fPersonClips = it }
+        l("personSnapSec", 0, 3600) { prefs.fPersonSnapSec = it }
+        l("personScore", 20, 95) { prefs.fPersonScore = it }
     }
 
     private fun closeStreams(pred: (Stream) -> Boolean) {

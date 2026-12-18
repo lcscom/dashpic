@@ -1,0 +1,321 @@
+package app.withpic.dashpic
+
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+// ============================ 기능 ============================
+// 대시캠 API를 조합한 기능 10+1개. 설정을 바꾸는 버튼은 정차 중에 누르도록 안내한다.
+
+/** 서버가 관리하면 읽기 전용, 아니면 스위치 */
+@Composable
+private fun FSwitch(prefs: Prefs, label: String, get: () -> Boolean, desc: String? = null, put: (Boolean) -> Unit) {
+    var v by remember { mutableStateOf(get()) }
+    if (prefs.managed) Kv(label, if (v) "켬" else "끔", locked = true)
+    else Toggle(label, v, desc) { v = it; put(it) }
+}
+
+@Composable
+private fun FNum(prefs: Prefs, label: String, get: () -> Long, unit: String, put: (Long) -> Unit) {
+    var v by remember { mutableStateOf(get().toString()) }
+    if (prefs.managed) Kv(label, "${get()} $unit", locked = true)
+    else Field("$label ($unit)", v, number = true) { s -> v = s.filter(Char::isDigit).take(5); v.toLongOrNull()?.let(put) }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Buttons(content: @Composable () -> Unit) =
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { content() }
+
+@Composable
+private fun Act(label: String, enabled: Boolean = true, primary: Boolean = false, onClick: () -> Unit) =
+    if (primary) Button(onClick, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) { Text(label) }
+    else OutlinedButton(onClick, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) { Text(label) }
+
+@Composable
+private fun SnapImage(path: String, modifier: Modifier = Modifier) {
+    val bmp by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, path) {
+        value = withContext(Dispatchers.IO) { runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull() }
+    }
+    Box(modifier.clip(RoundedCornerShape(12.dp)).background(dc.card2), contentAlignment = Alignment.Center) {
+        bmp?.let { Image(it, null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize()) } ?: CircularProgressIndicator(Modifier.size(24.dp))
+    }
+}
+
+private fun timeOf(ts: Long) = java.time.LocalDateTime.ofEpochSecond(ts, 0, java.time.ZoneOffset.ofHours(9))
+    .format(java.time.format.DateTimeFormatter.ofPattern("MM/dd HH:mm:ss"))
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun FeaturesScreen(st: UiState, prefs: Prefs, pad: PaddingValues) {
+    val c = dc
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val f = st.feat
+    val svc = RelayService.instance
+    val ready = svc != null && st.camLinked && st.paired
+    var result by remember { mutableStateOf<String?>(null) }
+    fun exec(label: String, body: suspend (Features) -> String) {
+        val fe = RelayService.instance?.features
+        if (fe == null) { Bus.set { it.copy(toast = "중계를 먼저 켜 주세요") }; return }
+        scope.launch {
+            Bus.set { it.copy(feat = it.feat.copy(busy = label)) }
+            val r = withContext(Dispatchers.IO) { runCatching { body(fe) }.getOrElse { "오류: ${it.message}" } }
+            result = "$label: $r"
+            Bus.set { it.copy(feat = it.feat.copy(busy = null), toast = "$label 완료") }
+        }
+    }
+    var sdCands by remember { mutableStateOf<List<Proto.CamFile>?>(null) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var confirmFormat by remember { mutableStateOf(false) }
+    var formatText by remember { mutableStateOf("") }
+    var people by remember { mutableStateOf(prefs.fPeopleAdas) }
+    var snapSec by remember { mutableStateOf(prefs.fPersonSnapSec) }
+
+    LazyColumn(
+        Modifier.fillMaxSize().padding(top = pad.calculateTopPadding(), bottom = pad.calculateBottomPadding()),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Panel(null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Dot(if (ready) c.ok else c.muted)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (ready) "대시캠 연결됨 · 기능 사용 가능" else "대시캠에 연결·페어링되면 기능이 동작합니다", color = c.txt, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    if (f.parked) Tag("주차 중", c.accent)
+                }
+                if (prefs.managed) Hint("스위치·기준값은 웹 관리 UI(관리 → 기능)에서 바꿉니다. 아래 버튼은 여기서 바로 실행됩니다.")
+                Hint("대시캠 설정을 바꾸는 버튼(ADAS·주차·소리·시계·SD)은 차를 세운 뒤 누르세요.")
+                f.busy?.let { Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)); Text("$it…", color = c.muted, fontSize = 13.sp) } }
+                result?.let { Mono(it) }
+            }
+        }
+
+        // 2·11 스냅샷 + 사람 감지
+        item {
+            Panel("① 스냅샷 · 사람 감지", trailing = { Tag(if (f.detector.startsWith("사용 가능")) "감지 모델 준비" else "감지 모델 확인", if (f.detector.startsWith("사용 가능")) c.ok else c.warn) }) {
+                Buttons {
+                    Act(if (f.snapping != null) "${f.snapping}…" else "지금 찍기", enabled = ready && f.snapping == null, primary = true) {
+                        exec("스냅샷") { fe -> fe.snapshot("폰").let { r -> if (r.optBoolean("ok")) "사진 ${r.optJSONArray("images")?.length() ?: 0}장" else r.optString("error") } }
+                    }
+                }
+                f.snap?.let { s ->
+                    SnapImage(s.file, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+                    Text("${timeOf(s.ts)} · ${s.source} · ${s.note}" + if (s.persons > 0) " · 사람 ${s.persons}명(${s.score}%)" else " · 사람 없음",
+                        color = if (s.persons > 0) c.warn else c.muted, fontSize = 13.sp)
+                }
+                Hint("감지 모델: ${f.detector}")
+                FSwitch(prefs, "충격·주차 클립에서 사람 찾기", { prefs.fPersonClips }, "받은 클립의 장면 4개를 폰에서 분석해 사람이 있으면 서버로 알림") { prefs.fPersonClips = it }
+                Text("주차 중 자동 감시(스냅샷 주기)", color = c.txt, fontSize = 15.sp)
+                if (prefs.managed) Kv("주기", if (snapSec == 0L) "끔" else "${snapSec}초", locked = true)
+                else Buttons { listOf(0L to "끔", 60L to "1분", 300L to "5분", 900L to "15분").forEach { (v, l) -> FilterChip(snapSec == v, { snapSec = v; prefs.fPersonSnapSec = v }, { Text(l) }) } }
+                Hint("상시 전원선(하드와이어)이 있어 주차 중에도 대시캠 Wi-Fi가 켜져 있을 때만 동작합니다. 사람이 있을 때만 알립니다.")
+                Text("대시캠 보행자 추돌 경고", color = c.txt, fontSize = 15.sp)
+                if (prefs.managed) Kv("설정", when (people) { "on" -> "항상 켬"; "off" -> "항상 끔"; else -> "그대로" }, locked = true)
+                else Buttons { listOf("" to "그대로", "on" to "항상 켬", "off" to "항상 끔").forEach { (v, l) -> FilterChip(people == v, { people = v; prefs.fPeopleAdas = v }, { Text(l) }) } }
+                FNum(prefs, "사람 판정 확신도", { prefs.fPersonScore }, "%") { prefs.fPersonScore = it.coerceIn(20, 95) }
+                if (f.persons.isNotEmpty()) {
+                    SectionTitle("최근 사람 감지")
+                    f.persons.take(6).forEach { p ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            SnapImage(p.file, Modifier.width(120.dp).aspectRatio(16f / 9f))
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("사람 ${p.persons}명 · ${p.score}%", color = c.warn, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                Text("${timeOf(p.ts)} · ${p.source}", color = c.muted, fontSize = 12.sp)
+                                Text(p.note, color = c.muted, fontSize = 12.sp, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3 라이브 전환
+        item {
+            Panel("② 원격 라이브 카메라") {
+                Hint("서버 라이브(웹)와 폰 미리보기에 보낼 카메라를 고릅니다(setwifistream).")
+                Buttons {
+                    Act("전방", enabled = ready) { exec("라이브 전방") { it.live(false) } }
+                    Act("후방", enabled = ready) { exec("라이브 후방") { it.live(true) } }
+                }
+            }
+        }
+
+        // 1 충격 즉시 확보
+        item {
+            Panel("③ 충격 즉시 확보") {
+                Kv("받은 클립", "${st.downloaded}개")
+                Kv("서버에 올림", "${st.uploaded}개")
+                Kv("대기", "${st.queue}개")
+                Hint("대시캠의 충격·주차 녹화 개수가 늘면 바로 전·후방을 받아 LTE로 올리고, 서버가 위치와 함께 알립니다.")
+            }
+        }
+
+        // 4 주차 감시
+        item {
+            Panel("④ 주차 감시 매니저", trailing = { f.parkGuard?.let { Tag("적용됨", c.ok) } }) {
+                FSwitch(prefs, "정차 3분이면 주차 감시 켜기", { prefs.fParkGuard }, "주차 충격 감지를 켜고, 아래 값이 있으면 감도·차단 전압도 맞춥니다") { prefs.fParkGuard = it }
+                if (!prefs.managed) {
+                    var sens by remember { mutableStateOf(prefs.fParkSens) }
+                    var volt by remember { mutableStateOf(prefs.fParkVoltage) }
+                    Field("주차 충격 감도(대시캠 값, 비우면 그대로)", sens) { sens = it.take(8); prefs.fParkSens = sens.trim() }
+                    Field("배터리 차단 전압(대시캠 값, 비우면 그대로)", volt) { volt = it.take(8); prefs.fParkVoltage = volt.trim() }
+                } else { Kv("감도", prefs.fParkSens.ifBlank { "그대로" }, locked = true); Kv("차단 전압", prefs.fParkVoltage.ifBlank { "그대로" }, locked = true) }
+                f.parkGuard?.let { Mono(it) }
+                Act("지금 적용", enabled = ready) { exec("주차 감시 적용") { it.applyParking() } }
+                Hint("감도·전압 값의 범위는 A810에서 아직 확인하지 않았습니다. 홈의 대시캠 정보(getparkingattr)에 나오는 값을 기준으로 넣으세요.")
+            }
+        }
+
+        // 5 ADAS 프로필
+        item {
+            Panel("⑤ ADAS 상황별 프로필", trailing = { f.adasProfile?.let { Tag(it.substringBefore(" ·"), c.accent) } }) {
+                FSwitch(prefs, "속도로 자동 전환", { prefs.fAdasAuto }, "고속(기준 이상 1분) → 차선 이탈·추돌 / 시내(기준 미만 2분) → 앞차 출발·보행자·이륜차") { prefs.fAdasAuto = it }
+                FNum(prefs, "고속도로 기준", { prefs.fAdasHighKmh }, "km/h") { prefs.fAdasHighKmh = it }
+                FNum(prefs, "시내 기준", { prefs.fAdasCityKmh }, "km/h") { prefs.fAdasCityKmh = it }
+                f.adasProfile?.let { Mono(it) }
+                Buttons {
+                    Act("고속도로", enabled = ready) { exec("ADAS 고속도로") { it.applyProfile("highway") } }
+                    Act("시내", enabled = ready) { exec("ADAS 시내") { it.applyProfile("city") } }
+                    Act("원래대로", enabled = ready && prefs.fAdasOrig.isNotEmpty()) { exec("ADAS 원래대로") { it.restoreAdas() } }
+                }
+                Hint("처음 바꿀 때 대시캠의 원래 값을 저장해 두었다가 '원래대로'나 자동 전환을 끄면 되돌립니다.")
+            }
+        }
+
+        // 6 시계
+        item {
+            Panel("⑥ 대시캠 시계 맞춤") {
+                FSwitch(prefs, "연결될 때·6시간마다 자동", { prefs.fAutoTime }, "5초 넘게 어긋나면 폰 시각으로 맞춥니다(공식 앱과 같은 setsystime)") { prefs.fAutoTime = it }
+                Kv("상태", f.clock ?: "아직 확인 전")
+                Act("지금 맞추기", enabled = ready) { exec("시계") { it.syncClock(manual = true) } }
+            }
+        }
+
+        // 7 SD
+        item {
+            Panel("⑦ SD 카드 관리") {
+                Kv("사용량", f.sd ?: "확인 전")
+                Buttons {
+                    Act("백업된 충격·주차 클립 찾기", enabled = ready) {
+                        scope.launch {
+                            val fe = RelayService.instance?.features ?: return@launch
+                            Bus.set { it.copy(feat = it.feat.copy(busy = "대시캠 앨범 확인")) }
+                            sdCands = withContext(Dispatchers.IO) { runCatching { fe.sdCleanCandidates() }.getOrDefault(emptyList()) }
+                            Bus.set { it.copy(feat = it.feat.copy(busy = null)) }
+                        }
+                    }
+                    sdCands?.let { l -> Act("${l.size}개 대시캠에서 지우기", enabled = ready && l.isNotEmpty()) { confirmDelete = true } }
+                }
+                sdCands?.let { Hint(if (it.isEmpty()) "서버에 올라간 충격·주차 클립 중 대시캠에 남은 것이 없습니다." else "서버에 올라간 것만 지웁니다. 폰과 서버의 사본은 그대로입니다.") }
+                OutlinedButton({ confirmFormat = true }, enabled = ready, colors = ButtonDefaults.outlinedButtonColors(contentColor = c.bad),
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("SD 카드 포맷") }
+            }
+        }
+
+        // 8 TPMS
+        item {
+            Panel("⑧ 타이어 공기압(TPMS)", trailing = { f.tpmsWarn?.let { Tag("이상", c.bad) } }) {
+                if (f.tpms.isEmpty()) Hint("대시캠에 연결된 TPMS 센서가 없습니다(센서를 등록하면 자동으로 표시·경보).")
+                else f.tpms.forEach { t -> Kv(t.pos.uppercase(), listOfNotNull(t.press?.let { "${it.toInt()} kPa" }, t.temp?.let { "${it.toInt()}℃" }).joinToString(" · ").ifEmpty { "-" }) }
+                f.tpmsWarn?.let { Text(it, color = c.bad, fontSize = 14.sp) }
+                FNum(prefs, "낮음 경보", { prefs.fTpmsLow }, "kPa") { prefs.fTpmsLow = it }
+                FNum(prefs, "높음 경보", { prefs.fTpmsHigh }, "kPa") { prefs.fTpmsHigh = it }
+                FNum(prefs, "온도 경보", { prefs.fTpmsTemp }, "℃") { prefs.fTpmsTemp = it }
+            }
+        }
+
+        // 9 조용한 모드
+        item {
+            Panel("⑨ 조용한 모드", trailing = { if (f.quiet) Tag("음소거 중", c.accent) }) {
+                FSwitch(prefs, "정차 중 자동 음소거", { prefs.fQuiet }, "시간대 안이거나 지오펜스(웹 관리 → 지오펜스) 안에서 1분 넘게 서 있으면. 출발하면 바로 복구") { prefs.fQuiet = it }
+                FNum(prefs, "시작", { prefs.fQuietStart }, "시") { prefs.fQuietStart = it.coerceIn(0, 23) }
+                FNum(prefs, "끝", { prefs.fQuietEnd }, "시") { prefs.fQuietEnd = it.coerceIn(0, 23) }
+                Kv("지오펜스", "${FeatLogic.parseZones(prefs.fQuietZones).size}곳")
+                Buttons {
+                    Act("지금 음소거", enabled = ready) { exec("음소거") { fe -> fe.onRemote("quiet", org.json.JSONObject().put("on", true))?.optString("result") ?: "" } }
+                    Act("소리 켜기", enabled = ready) { exec("소리 켜기") { fe -> fe.onRemote("quiet", org.json.JSONObject().put("on", false))?.optString("result") ?: "" } }
+                }
+            }
+        }
+
+        // 10 주행 리포트
+        item {
+            Panel("⑩ 주행 리포트") {
+                Hint("주행이 끝나면 서버가 경로·거리·최고 속도·충격·사람 감지·알림을 주행별로 묶어 보여 줍니다.")
+                Act("웹에서 열기") { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(prefs.serverUrl.trimEnd('/') + "/#trips"))) } }
+            }
+        }
+    }
+
+    if (confirmDelete) {
+        val n = sdCands?.size ?: 0
+        AlertDialog(onDismissRequest = { confirmDelete = false },
+            title = { Text("대시캠에서 ${n}개 지우기") },
+            text = { Text("서버에 이미 올라간 충격·주차 클립 ${n}개를 대시캠 SD 카드에서 지웁니다. 대시캠의 원본은 되돌릴 수 없습니다(폰·서버 사본은 남음).") },
+            confirmButton = { TextButton({ confirmDelete = false; val l = sdCands ?: emptyList(); sdCands = null; exec("SD 정리") { it.sdDelete(l) } }) { Text("지우기", color = c.bad) } },
+            dismissButton = { TextButton({ confirmDelete = false }) { Text("취소") } })
+    }
+    if (confirmFormat) {
+        AlertDialog(onDismissRequest = { confirmFormat = false; formatText = "" },
+            title = { Text("SD 카드 포맷") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("대시캠 SD 카드의 모든 녹화가 지워지고 되돌릴 수 없습니다. 계속하려면 아래에 '포맷'을 입력하세요.")
+                    OutlinedTextField(formatText, { formatText = it }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = { TextButton({ confirmFormat = false; formatText = ""; exec("SD 포맷") { it.sdFormat() } }, enabled = formatText.trim() == "포맷") { Text("포맷", color = c.bad) } },
+            dismissButton = { TextButton({ confirmFormat = false; formatText = "" }) { Text("취소") } })
+    }
+}

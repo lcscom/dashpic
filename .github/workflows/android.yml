@@ -25,6 +25,13 @@ jobs:
         run: |
           if [ -n "$KS_B64" ]; then echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/dashpic.jks"; echo "DASHPIC_KEYSTORE=$RUNNER_TEMP/dashpic.jks" >> "$GITHUB_ENV"; echo "고정 서명 키 사용";
           else echo "::warning::DASHPIC_KEYSTORE_B64 비밀값이 없어 임시 디버그 키로 서명합니다(덮어 설치 불가)"; fi
+      - name: Person detection model
+        # MediaPipe 공식 모델 저장소의 EfficientDet-Lite0(COCO, 'person' 포함). 받지 못하면 사람 감지만 꺼진 채로 빌드
+        run: |
+          mkdir -p android/app/src/main/assets
+          curl -fsSL --retry 3 -o android/app/src/main/assets/efficientdet_lite0.tflite \
+            https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/int8/1/efficientdet_lite0.tflite \
+            && ls -l android/app/src/main/assets || echo "::warning::사람 감지 모델을 받지 못했습니다"
       - name: Build debug APK
         working-directory: android
         env:
