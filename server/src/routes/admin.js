@@ -4,12 +4,39 @@
 const { NEXT } = require('./next');
 
 function create(ctx) {
-  const { PKG, alerts, auth, cfg, control, db, decode, env, fs, handoffToken, hostOf, json, log, media, ops, parseClip, path, pipeline, readJson, sendCmd, settings, sse, state, tunnel, uploading, wpush } = ctx;
+  const { PKG, tier, garage, alerts, auth, cfg, control, db, decode, env, fs, handoffToken, hostOf, json, log, media, ops, parseClip, path, pipeline, readJson, sendCmd, settings, sse, state, tunnel, uploading, wpush } = ctx;
   return async function route(req, res, p, u, sess) {
     // ---------- 관리 API ----------
     // ---------- 서버 운영(관리자) ----------
     if (p === '/api/admin/push') return json(res, 200, { subs: wpush.list() });
-    if (p === '/api/admin/status') return json(res, 200, ops.status({ agent: !!state.agent, phoneSeenS: state.lastSeen ? Math.round((Date.now() - state.lastSeen) / 1000) : null, uploads: [...uploading], sse: sse.size }));
+    // ---------- 5차 8 차량 여러 대(관문 허브에서만) ----------
+    if (p === '/api/admin/cars') {
+      if (!garage) return json(res, 400, { error: '이 허브는 차 한 대를 맡은 차 허브입니다. 차 추가는 첫 화면(관문)에서 하세요' });
+      if (req.method === 'GET') return json(res, 200, { cars: garage.list() });
+      const o = req.method === 'DELETE' ? {} : await readJson(req, 1024);
+      try {
+        if (req.method === 'POST') return json(res, 200, { car: garage.add(o.id, o.name) });
+        if (req.method === 'PUT') return json(res, 200, { ok: garage.rename(String(o.id || ''), o.name) });
+        if (req.method === 'DELETE') return json(res, 200, { ok: garage.remove(String(u.searchParams.get('id') || '')) });
+      } catch (e) { return json(res, 400, { error: e.message }); }
+      return json(res, 405, {});
+    }
+    // ---------- 5차 4 2단계 인증·로그인 기기 ----------
+    if (p === '/api/admin/2fa' && req.method === 'GET') return json(res, 200, auth.twoFactor());
+    if (p === '/api/admin/2fa/setup' && req.method === 'POST') {
+      if (auth.twoFactor().enabled) return json(res, 400, { error: '이미 켜져 있습니다' });
+      const r = auth.setup2fa();
+      const svg = await require('qrcode').toString(r.uri, { type: 'svg', margin: 2, errorCorrectionLevel: 'M', color: { dark: '#0e1116', light: '#ffffff' } });
+      return json(res, 200, { secret: r.secret, uri: r.uri, svg });
+    }
+    if (p === '/api/admin/2fa/enable' && req.method === 'POST') { const o = await readJson(req, 512); const r = auth.enable2fa(String(o.code || '')); return json(res, r.error ? 400 : 200, r); }
+    if (p === '/api/admin/2fa/disable' && req.method === 'POST') { const o = await readJson(req, 1024); const r = auth.disable2fa(req, String(o.pass || ''), String(o.code || '')); return json(res, r.error ? 400 : 200, r); }
+    if (p === '/api/admin/sessions') {
+      if (req.method === 'GET') return json(res, 200, { sessions: auth.sessions(sess?.sid) });
+      if (req.method === 'DELETE') { const id = String(u.searchParams.get('id') || ''); if (!/^(others|[\w-]{8,40})$/.test(id)) return json(res, 400, {}); return json(res, 200, { removed: auth.revoke(id, sess?.sid) }); }
+      return json(res, 405, {});
+    }
+    if (p === '/api/admin/status') return json(res, 200, ops.status({ agent: !!state.agent, phoneSeenS: state.lastSeen ? Math.round((Date.now() - state.lastSeen) / 1000) : null, uploads: [...uploading], sse: sse.size, dataMonth: db.kv.get('dataMonth'), dataDays: db.kv.get('dataMonthDays') || {}, tier: tier.stats() }));
     if (p === '/api/admin/backups') {
       if (req.method === 'POST') return json(res, 200, ops.backup('manual'));
       return json(res, 200, { dir: ops.bkDir(), files: ops.list() });
@@ -20,6 +47,8 @@ function create(ctx) {
       res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="${path.basename(f)}"`, 'content-length': fs.statSync(f).size, 'cache-control': 'no-store' });
       return pipeline(fs.createReadStream(f), res, () => {});
     }
+    if (p === '/api/admin/tier/run' && req.method === 'POST') return json(res, 200, await tier.run(50));
+    if (p === '/api/admin/restore-check' && req.method === 'POST') return json(res, 200, await ops.restoreCheck('manual'));
     if (p === '/api/admin/jobs/retry' && req.method === 'POST') { const o = await readJson(req, 256); return json(res, 200, { ok: ops.retry(String(o.id || '')) }); }
     if (p === '/api/admin/users') {
       if (req.method === 'GET') return json(res, 200, { users: auth.users(), access: (db.kv.get('accessLog') || []).slice(0, 100) });

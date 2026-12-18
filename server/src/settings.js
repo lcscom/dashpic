@@ -7,6 +7,7 @@ const DEFAULTS = {
   publicUrl: 'https://dashpic.withpic.app',
   // 알림
   ntfyUrl: '', ntfyToken: '', webhookUrl: '',
+  watchNtfyUrl: '', watchNtfyToken: '', watchAfterMin: 10,   // 5차 3 서버 장애 감시(폰이 직접 알림, 비우면 위 ntfy 사용)
   alertCamPower: false, phoneOfflineAlertS: 180, batteryAlertPct: 15,
   // 보존
   retainDaysNormal: 7, retainDaysEvent: 180, retainDaysGps: 730, maxClipsGb: 0,
@@ -17,6 +18,7 @@ const DEFAULTS = {
   phone: {
     uploadPolicy: 'events',      // events | all | none
     dailyCapMb: 2000,
+    monthBudgetMb: 0,            // 5차 2 월 LTE 예산(MB, 0=없음): 80% 일반·후방 멈춤, 100% 경량본만
     uploadRearOnNormal: false,
     downloadNormal: false,
     maxLocalGb: 20,
@@ -63,6 +65,16 @@ const DEFAULTS = {
   backupKeep: 14,         // 보관 개수(0 = 백업 끔)
   backupHour: 4,          // 매일 이 시각(KST)
   diskAlertPct: 90,       // 디스크 사용률 경보
+  // 5차 5 백업 외부 사본(암호화) — VM을 잃어도 남도록
+  offsiteType: 'none',    // none | s3(S3 호환: AWS·R2·B2·MinIO) | dir(마운트한 NAS 폴더)
+  offsiteDir: '', offsiteKeep: 30, offsitePass: '',
+  s3Endpoint: '', s3Region: 'auto', s3Bucket: '', s3Prefix: 'dashpic', s3Key: '', s3Secret: '',
+  restoreCheckDow: 0,     // 복원 점검 요일(0=일 … 6=토, -1=끔)
+  // 5차 6 클립 저장 계층화: 이 날수보다 오래된 원본을 NAS 폴더나 S3로 옮김(S3는 외부 사본 암호로 암호화)
+  carName: '내 차',        // 5차 8 이 허브가 맡은 차 이름(차가 여러 대일 때 표시)
+  // 5차 9 업무용승용차 운행기록부
+  logbookCorp: '', logbookBizNo: '', logbookCarType: '', logbookPlate: '', logbookDept: '', logbookUser: '', odoBaseKm: 0, odoBaseDay: '',
+  tierType: 'none', tierAfterDays: 30, tierDir: '', tierS3Prefix: 'dashpic-clips', tierCacheGb: 5,
   liveMode: 'auto',       // 라이브: auto(WebRTC 시도 → 안 되면 저지연 HLS) | hls | webrtc
   webrtcHosts: '',        // WebRTC 후보 주소(쉼표): 서버의 내부망 IP, 포트 포워딩 시 공인 IP   // 4차 4 사고 후 비상 연락(받는 사람이 직접 구독하는 ntfy 주제)
   // 업데이트
@@ -98,6 +110,8 @@ function validate(s) {
   return {
     ...s,
     publicUrl: url(s.publicUrl, '공개 주소', false),
+    watchNtfyUrl: url(s.watchNtfyUrl, '장애 감시 ntfy 주소'), watchNtfyToken: String(s.watchNtfyToken || '').trim().slice(0, 200),
+    watchAfterMin: int(s.watchAfterMin ?? 10, 3, 240, '서버 불통 알림(분)'),
     ntfyUrl: url(s.ntfyUrl, 'ntfy 주소'), webhookUrl: url(s.webhookUrl, '웹훅 주소'), ntfyToken: String(s.ntfyToken || '').trim(),
     alertCamPower: !!s.alertCamPower,
     phoneOfflineAlertS: int(s.phoneOfflineAlertS, 30, 86400, '폰 끊김 알림(초)'),
@@ -111,6 +125,7 @@ function validate(s) {
     phone: {
       uploadPolicy: ['events', 'all', 'none'].includes(s.phone.uploadPolicy) ? s.phone.uploadPolicy : 'events',
       dailyCapMb: int(s.phone.dailyCapMb, 0, 1000000, '하루 업로드 한도(MB)'),
+      monthBudgetMb: int(s.phone.monthBudgetMb ?? 0, 0, 10000000, '월 데이터 예산(MB)'),
       uploadRearOnNormal: !!s.phone.uploadRearOnNormal,
       downloadNormal: !!s.phone.downloadNormal,
       maxLocalGb: int(s.phone.maxLocalGb, 1, 2000, '폰 저장 상한(GB)'),
@@ -146,6 +161,26 @@ function validate(s) {
     backupDir: (() => { const v = String(s.backupDir ?? '').trim(); if (v && !/^\/[\w./-]{1,200}$/.test(v)) throw new Error('백업 폴더: 절대 경로'); return v; })(),
     liveMode: ['auto', 'hls', 'webrtc'].includes(s.liveMode) ? s.liveMode : 'auto',
     webrtcHosts: (() => { const v = String(s.webrtcHosts ?? '').trim(); if (v && !/^[\w.:-]{1,80}(\s*,\s*[\w.:-]{1,80}){0,5}$/.test(v)) throw new Error('WebRTC 주소: IP·호스트 이름을 쉼표로'); return v; })(),
+    offsiteType: ['none', 's3', 'dir'].includes(s.offsiteType) ? s.offsiteType : 'none',
+    offsiteDir: (() => { const v = String(s.offsiteDir ?? '').trim(); if (v && !/^\/[\w./-]{1,200}$/.test(v)) throw new Error('외부 사본 폴더: 절대 경로'); return v; })(),
+    offsiteKeep: int(s.offsiteKeep ?? 30, 1, 365, '외부 사본 보관 개수'),
+    offsitePass: (() => { const v = String(s.offsitePass ?? ''); if (v && v.length < 12) throw new Error('외부 사본 암호: 12자 이상');
+      if (((s.offsiteType && s.offsiteType !== 'none') || s.tierType === 's3') && !v) throw new Error('외부 사본·S3 계층화를 켜려면 암호가 필요합니다'); return v.slice(0, 200); })(),
+    s3Endpoint: (() => { const v = String(s.s3Endpoint ?? '').trim(); if (v && !/^https?:\/\/[\w.-]+(:\d+)?(\/[\w./-]*)?$/.test(v)) throw new Error('S3 주소: https://…'); return v; })(),
+    s3Region: /^[\w-]{1,40}$/.test(s.s3Region || '') ? s.s3Region : 'auto',
+    s3Bucket: (() => { const v = String(s.s3Bucket ?? '').trim(); if (v && !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(v)) throw new Error('S3 버킷 이름 형식'); return v; })(),
+    s3Prefix: String(s.s3Prefix ?? '').trim().replace(/[^\w./-]/g, '').slice(0, 100),
+    s3Key: String(s.s3Key ?? '').trim().slice(0, 200), s3Secret: String(s.s3Secret ?? '').trim().slice(0, 200),
+    restoreCheckDow: int(s.restoreCheckDow ?? 0, -1, 6, '복원 점검 요일'),
+    carName: String(s.carName ?? '내 차').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 30) || '내 차',
+    ...Object.fromEntries(['logbookCorp', 'logbookBizNo', 'logbookCarType', 'logbookPlate', 'logbookDept', 'logbookUser'].map((k) => [k, String(s[k] ?? '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 60)])),
+    odoBaseKm: (() => { const n = +(s.odoBaseKm ?? 0); if (!Number.isFinite(n) || n < 0 || n > 3e6) throw new Error('기준 계기판 거리: 0~3,000,000km'); return Math.round(n * 10) / 10; })(),
+    odoBaseDay: (() => { const v = String(s.odoBaseDay ?? '').trim(); if (v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new Error('기준일: YYYY-MM-DD'); return v; })(),
+    tierType: ['none', 's3', 'dir'].includes(s.tierType) ? s.tierType : 'none',
+    tierAfterDays: int(s.tierAfterDays ?? 30, 1, 3650, '옮길 날수'),
+    tierDir: (() => { const v = String(s.tierDir ?? '').trim(); if (v && !/^\/[\w./-]{1,200}$/.test(v)) throw new Error('클립 옮길 폴더: 절대 경로'); return v; })(),
+    tierS3Prefix: String(s.tierS3Prefix ?? 'dashpic-clips').trim().replace(/[^\w./-]/g, '').slice(0, 100) || 'dashpic-clips',
+    tierCacheGb: int(s.tierCacheGb ?? 5, 1, 1000, '재생 캐시(GB)'),
     backupKeep: int(s.backupKeep, 0, 365, '백업 보관 개수'), backupHour: int(s.backupHour, 0, 23, '백업 시각'), diskAlertPct: int(s.diskAlertPct, 50, 99, '디스크 경보(%)'),
     sosNtfyUrl: url(s.sosNtfyUrl, '비상 연락 ntfy 주소'), sosNtfyToken: String(s.sosNtfyToken || '').trim(), sosWebhookUrl: url(s.sosWebhookUrl, '비상 연락 웹훅'),
     autoUpdate: !!s.autoUpdate,

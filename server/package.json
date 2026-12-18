@@ -1,6 +1,6 @@
 {
   "name": "dashpic-server",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "private": true,
   "main": "server.js",
   "scripts": {
@@ -15,5 +15,8 @@
     "qrcode": "^1.5.4",
     "web-push": "^3.6.7",
     "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.57.0"
   }
 }

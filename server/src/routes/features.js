@@ -4,13 +4,13 @@
 const { NEXT } = require('./next');
 
 function create(ctx) {
-  const { clipGroups, dayParam, db, decode, evidence, extras, journal, json, kstDay, log, now, num, path, pkgDetail, readJson, sendCmd, sendConfig, serveFile, snaps } = ctx;
+  const { cfg, clipGroups, dayParam, db, decode, evidence, extras, journal, json, kstDay, log, now, num, path, pkgDetail, readJson, sendCmd, sendConfig, serveFile, snaps } = ctx;
   return async function route(req, res, p, u, sess) {
     // ---------- 기능(대시캠 API 조합) ----------
     if (p === '/api/feature' && req.method === 'POST') {   // 폰에 기능 실행 요청: snapshot | live | clock | adas | parking | quiet
       const o = await readJson(req, 4096);
       const ops = { snapshot: 60000, live: 20000, clock: 20000, adas: 30000, parking: 30000, quiet: 15000,
-        preserve: 20000, record: 20000, edog: 20000, restore: 60000, cfgbackup: 40000, sostest: 15000, homebackup: 15000 };
+        preserve: 20000, record: 20000, edog: 20000, restore: 60000, cfgbackup: 40000, sostest: 15000, homebackup: 15000, verify: 150000, unblock: 10000 };
       if (!(o.op in ops)) return json(res, 400, { error: '알 수 없는 기능' });
       const extra = {};
       if (o.op === 'edog') {
@@ -22,6 +22,7 @@ function create(ctx) {
         if (!items.length || !items.every((x) => x && /^[A-Za-z_]{1,40}$/.test(x.key) && /^[\w.-]{0,16}$/.test(String(x.value)))) return json(res, 400, { error: '복원 항목 형식 오류' });
         extra.items = items.map((x) => ({ key: x.key, value: String(x.value) }));
       }
+      if (o.op === 'unblock') { const id = String(o.id || ''); if (id && !/^[A-Za-z]{1,40}\.cgi\|[A-Za-z_]{1,40}$/.test(id)) return json(res, 400, { error: '항목 형식 오류' }); extra.item = id; }
       if (o.op === 'live') extra.rear = !!o.rear;
       if (o.op === 'quiet') extra.on = !!o.on;
       if (o.op === 'adas') { if (!['highway', 'city', 'restore'].includes(o.profile)) return json(res, 400, { error: '프로필: highway | city | restore' }); extra.profile = o.profile; }
@@ -29,6 +30,7 @@ function create(ctx) {
       log('기능 실행', o.op, r.ok ? '성공' : r.error || '실패');
       return json(res, 200, r);
     }
+    if (p === '/api/camverify') return json(res, 200, db.kv.get('camVerify') || { ts: 0, items: [] });
     // ---------- 3차: 주차·주행 기록 ----------
     if (p === '/api/park/note' && req.method === 'POST') { const o = await readJson(req, 1024); return json(res, 200, journal.setSpotNote(o.note)); }
     if (p === '/api/park/timer') {
@@ -48,6 +50,15 @@ function create(ctx) {
     }
     if (p === '/api/stats/monthly') return json(res, 200, journal.monthly(12));
     if (p === '/api/places') return json(res, 200, journal.places(dayParam(u.searchParams.get('day'))));
+    // 5차 9 업무용승용차 운행기록부(국세청 서식 엑셀) · 월별 업무 주행 요약
+    if (p === '/api/logbook.xlsx') {
+      const from = String(u.searchParams.get('from') || ''), to = String(u.searchParams.get('to') || from);
+      let r; try { r = journal.logbookXlsx(from, to, cfg()); } catch (e) { return json(res, 400, { error: e.message }); }
+      res.writeHead(200, { 'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'content-length': r.buf.length, 'cache-control': 'no-store',
+        'content-disposition': `attachment; filename="logbook-${from}_${to}.xlsx"; filename*=UTF-8''${encodeURIComponent(`운행기록부_${from}_${to}.xlsx`)}` });
+      return res.end(r.buf);
+    }
+    if (p === '/api/logbook/summary') { try { return json(res, 200, { year: u.searchParams.get('year'), months: journal.logbookSummary(u.searchParams.get('year'), cfg()) }); } catch (e) { return json(res, 400, { error: e.message }); } }
     if (p === '/api/trips/export') {
       let csv; try { csv = journal.exportCsv(String(u.searchParams.get('month') || '')); } catch (e) { return json(res, 400, { error: e.message }); }
       res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="trips-${u.searchParams.get('month')}.csv"`, 'cache-control': 'no-store' });

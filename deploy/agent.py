@@ -183,8 +183,95 @@ def config():
     return c if isinstance(c, dict) else {}
 
 
+CARS_COMPOSE_NAME = "cars.compose.yml"
+
+
 def compose(*args, timeout=600):
-    return sh(["docker", "compose", *args], cwd=SRV, timeout=timeout)
+    """기본 compose + (있으면) 차 여러 대용 compose(control/cars.compose.yml)"""
+    files = ["-f", "docker-compose.yml"]
+    extra = f"{CTL}/{CARS_COMPOSE_NAME}"
+    if os.path.exists(extra):
+        files += ["-f", extra]
+    return sh(["docker", "compose", *files, *args], cwd=SRV, timeout=timeout)
+
+
+def cars_compose(cars, secret):
+    """5차 8 차마다 hub-<id>(같은 이미지) + mediamtx-<id>. 데이터는 /opt/dashpic/cars/<id>. 웹은 첫 허브가 /car/<id>/ 로 중계"""
+    import re as _re
+    out = ["# 대시픽 에이전트가 control/cars.json 으로 만든 파일(직접 고치지 마세요)", "services:"]
+    for c in cars:
+        cid, n = str(c.get("id", "")), int(c.get("n", 0))
+        if not _re.fullmatch(r"[a-z][a-z0-9]{1,15}", cid) or not (1 <= n <= 8):
+            continue
+        pub = str(c.get("publicUrl") or "")
+        if not _re.fullmatch(r"(https?://[\w.:/-]{1,200})?", pub):
+            pub = ""
+        port = 8189 + n
+        out += [
+            f"  hub-{cid}:",
+            "    image: dashpic-hub:latest",
+            "    restart: unless-stopped",
+            "    init: true",
+            "    stop_grace_period: 20s",
+            "    environment:",
+            "      DATA_DIR: /data",
+            f"      MEDIAMTX_HLS: http://mediamtx-{cid}:8888",
+            f"      MEDIAMTX_API: http://mediamtx-{cid}:9997",
+            f"      MEDIAMTX_WEBRTC: http://mediamtx-{cid}:8889",
+            f"      TUNNEL_HOST: hub-{cid}",
+            f"      CAR_ID: {cid}",
+            f"      BASE_PATH: /car/{cid}",
+            f"      GATEWAY_SECRET: {secret}",
+            f"      PUBLIC_URL: '{pub}'",
+            f"      WEBRTC_PORT: '{port}'",
+            "    volumes:",
+            f"      - {ROOT}/cars/{cid}/data:/data",
+            f"      - {ROOT}/cars/{cid}/backup:/backup",
+            "    healthcheck:",
+            '      test: ["CMD", "wget", "-q", "-O", "/dev/null", "-T", "4", "http://127.0.0.1:8080/healthz"]',
+            "      interval: 30s",
+            "    deploy: { resources: { limits: { memory: 1024M, pids: 1024 } } }",
+            "    logging: { driver: json-file, options: { max-size: 10m, max-file: '3' } }",
+            f"  mediamtx-{cid}:",
+            "    image: bluenviron/mediamtx:1-ffmpeg",
+            "    restart: unless-stopped",
+            "    init: true",
+            "    environment:   # WebRTC 후보 포트가 호스트 포트와 같아야 하므로 컨테이너 안 포트도 바꾼다",
+            f"      MTX_WEBRTCLOCALUDPADDRESS: ':{port}'",
+            f"      MTX_WEBRTCLOCALTCPADDRESS: ':{port}'",
+            "    ports:",
+            f'      - "{port}:{port}/udp"',
+            f'      - "{port}:{port}/tcp"',
+            "    volumes:",
+            "      - ./mediamtx.yml:/mediamtx.yml:ro",
+            "    deploy: { resources: { limits: { memory: 384M, pids: 512 } } }",
+            "    logging: { driver: json-file, options: { max-size: 10m, max-file: '3' } }",
+        ]
+    return "\n".join(out) + "\n" if len(out) > 2 else ""
+
+
+def cars_apply():
+    c = read_json(f"{CTL}/cars.json", {}) or {}
+    cars, secret = c.get("cars") or [], str(c.get("secret") or "")
+    import re as _re
+    if not _re.fullmatch(r"[0-9a-f]{64}", secret):
+        Status.log("차 설정의 공유 비밀이 올바르지 않음 — 무시")
+        return
+    text = cars_compose(cars, secret)
+    path = f"{CTL}/{CARS_COMPOSE_NAME}"
+    for car in cars:
+        cid = str(car.get("id", ""))
+        if _re.fullmatch(r"[a-z][a-z0-9]{1,15}", cid):
+            ensure_dir(f"{ROOT}/cars/{cid}/data"); ensure_dir(f"{ROOT}/cars/{cid}/backup")
+    if text:
+        with open(path + ".tmp", "w") as f:
+            f.write(text)
+        os.chmod(path + ".tmp", 0o600)
+        os.replace(path + ".tmp", path)
+    elif os.path.exists(path):
+        os.remove(path)
+    r = compose("up", "-d", "--remove-orphans", timeout=900)
+    Status.log(f"차 {len(cars)}대 적용: {'성공' if getattr(r, 'returncode', 1) == 0 else '실패'}")
 
 
 # ---------------- 헬스체크 ----------------
@@ -891,6 +978,8 @@ def process_requests():
                                      stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
             elif act in ("tunnel_remove", "remove"):
                 tunnel_remove()
+            elif act == "cars_apply":
+                cars_apply()
             else:
                 Status.log(f"알 수 없는 요청 무시: {act}")
         except Exception as e:

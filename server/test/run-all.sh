@@ -20,6 +20,8 @@ for n in 3 5 6 7 8 9; do
   stop
 done
 run e2e4 env E2E4_PORT=8299 E2E4_DATA="$T/dp4" node test/e2e4.js .
+run e2e10 env E2E10_PORT=8399 E2E10_DATA="$T/dp10" node test/e2e10.js .     # 5차: 검증표·예산·2단계 인증·외부 사본·계층화·차량 여러 대·운행기록부
+run ui-smoke env UI_PORT=8499 UI_DATA="$T/ui" node test/ui-smoke.js .       # 실제 크롬으로 화면 오류(없으면 건너뜀)
 mkdir -p "$T/rt" && run retention node --no-warnings test/retention.js "$T/rt"
 [ $FAIL = 0 ] || { echo "---- 실패한 묶음의 서버 로그(끝부분) ----"; tail -n 40 "$T"/*.log; }
 rm -rf "$T"

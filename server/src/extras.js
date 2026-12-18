@@ -38,7 +38,7 @@ function create({ db, env, cfg, alerts, media, snaps, evidence, journal, broadca
   const renderBlur = (name, boxes) => ops.add('blur', { name, boxes }, 'blur:' + name);
   async function doBlur({ name, boxes }) {
     {
-      const src = [media.fileOf(name), media.liteOf(name)].find((f) => f && fs.existsSync(f));
+      const src = await media.ensureLocal(name);   // 옮긴 클립이면 받아 옴
       const out = media.blurOf(name);
       if (!src || !out) throw new Error('원본·경량본 없음 ' + name);
       const bs = (Array.isArray(boxes) ? boxes : []).filter((b) => Array.isArray(b) && b.length === 5 && b.every(Number.isFinite)).slice(0, 40);
@@ -74,7 +74,7 @@ function create({ db, env, cfg, alerts, media, snaps, evidence, journal, broadca
       try {
         for (const [i, e] of evs.entries()) {
           const clip = db.prepare("SELECT name, ts FROM clips WHERE cam = 'F' AND ts <= ? AND ts > ? AND (on_server = 1 OR lite = 1) ORDER BY ts DESC LIMIT 1").get(e.ts, e.ts - 62);
-          const src = clip && [media.fileOf(clip.name), media.liteOf(clip.name)].find((f) => f && fs.existsSync(f));
+          const src = clip && await media.ensureLocal(clip.name);
           const out = path.join(tmp, `s${i}.mp4`);
           let ok = false;
           if (src) ok = await ff(['-ss', String(Math.max(0, e.ts - clip.ts - 3)), '-t', '6', '-i', src, '-vf', 'scale=1280:720,setsar=1,fps=30', '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '27', out], 300);

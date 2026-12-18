@@ -82,10 +82,21 @@ class ClipSync(
 
     private fun wantsUpload(f: File): Boolean {
         val kind = f.name.take(2)
-        return when (prefs.uploadPolicy) {
+        val stage = prefs.dataStage
+        return when (ServiceLogic.effectivePolicy(prefs.uploadPolicy, stage)) {
             "all" -> true
-            "events" -> kind != "NO" || (f.name.endsWith("R.MP4") && prefs.uploadRearOnNormal)
+            "events" -> kind != "NO" || (f.name.endsWith("R.MP4") && prefs.uploadRearOnNormal && stage == "normal")
             else -> false
+        }
+    }
+
+    /** 예산 초과(lite) 때 올리지 않고 미룬 원본 — 다음 달(단계가 normal로 돌아오면) 다시 대기열에 */
+    private val budgetDeferred = java.util.concurrent.ConcurrentHashMap<String, File>()
+    fun onStageChanged(stage: String) {
+        if (stage != "lite" && budgetDeferred.isNotEmpty()) {
+            val l = budgetDeferred.values.toList(); budgetDeferred.clear()
+            Bus.log("데이터 예산 단계 $stage — 미룬 원본 ${l.size}개 다시 올림")
+            for (f in l) if (f.exists() && !ClipStore.markerOf(f).exists()) queueUpload(f)
         }
     }
 
@@ -333,7 +344,10 @@ class ClipSync(
         runCatching { onDownloaded(f) }
         send(JSONObject().put("t", "clip").put("name", f.name).put("kind", f.name.take(2)).put("size", f.length()).put("status", "phone"))
         if (wantsUpload(f) && !ClipStore.markerOf(f).exists()) {
-            if (prefs.fLiteUpload && f.name.take(2) != "NO") liteThenUpload(f, false) else queueUpload(f)
+            if (prefs.dataStage == "lite" && f.name.take(2) != "NO") {   // 예산 초과: 경량본만, 원본은 미룸
+                budgetDeferred[f.name] = f
+                side.trySend(Side(f, f.name, "lite-make"))
+            } else if (prefs.fLiteUpload && f.name.take(2) != "NO") liteThenUpload(f, false) else queueUpload(f)
         }
     }
 

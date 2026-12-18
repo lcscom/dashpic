@@ -44,7 +44,12 @@ function create({ db, env, cfg, log, broadcast }) {
   const liteOf = (name) => { const f = fileOf(name); return f && f.replace(/\.MP4$/, '.lite.mp4'); };
   const blurOf = (name) => { const f = fileOf(name); return f && f.replace(/\.MP4$/, '.blur.mp4'); };
   /** 원본이 있으면 원본, 없으면 경량본 */
-  const playable = (name) => [fileOf(name), liteOf(name)].find((f) => f && fs.existsSync(f)) || null;
+  // 5차 6 계층화: 옮긴 클립은 tier가 경로를 알려 준다(폴더 파일 또는 S3 캐시)
+  let tier = null;
+  const setTier = (t) => { tier = t; };
+  const playable = (name) => [fileOf(name), liteOf(name)].find((f) => f && fs.existsSync(f)) || tier?.localPath(name) || null;
+  /** 재생·가공(ffmpeg)용 로컬 경로 — 옮긴 클립이면 받아 온다 */
+  const ensureLocal = async (name) => playable(name) || (tier ? await tier.fetch(name) : null);
   function registerLite(name, size) {
     const c = register(name, {}); if (!c) return null;
     db.prepare('UPDATE clips SET lite = 1, size = CASE WHEN on_server = 1 THEN size ELSE ? END WHERE name = ?').run(size, name);
@@ -108,6 +113,8 @@ function create({ db, env, cfg, log, broadcast }) {
     const del = (row, why) => {
       if (kept(row.name)) return;   // 증거 패키지에 묶인 클립은 보존 기간·용량 정리에서 뺀다
       for (const f of [fileOf(row.name), fileOf(row.name) + '.part', posterOf(row.name), liteOf(row.name), liteOf(row.name) + '.part', blurOf(row.name)]) if (f) rm(f);
+      const tr = db.prepare('SELECT tier FROM clips WHERE name = ?').get(row.name)?.tier;
+      if (tr && tier) tier.remove(row.name, tr);
       db.prepare('DELETE FROM clips WHERE name = ?').run(row.name);
       log('정리', row.name, why);
     };
@@ -146,7 +153,7 @@ function create({ db, env, cfg, log, broadcast }) {
     return { clipsBytes: diskCache.clipsBytes, freeBytes: freeBytes() };
   }
 
-  return { register, registerLite, setPhone, syncInventory, fileOf, liteOf, blurOf, playable, posterOf, makePoster, retention, setProtect, diskInfo, freeBytes, clipsDir };
+  return { register, registerLite, setPhone, syncInventory, fileOf, liteOf, blurOf, playable, setTier, ensureLocal, posterOf, makePoster, retention, setProtect, diskInfo, freeBytes, clipsDir };
 }
 
 module.exports = { create };

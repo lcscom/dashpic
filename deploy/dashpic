@@ -6,7 +6,8 @@ SRV="$ROOT/src/server"
 CTL="$ROOT/data/control"
 [ -d "$SRV" ] || { echo "대시픽이 설치되어 있지 않습니다"; exit 1; }
 need_root() { [ "$(id -u)" -eq 0 ] || { echo "sudo 로 실행하세요: sudo dashpic $*"; exit 1; }; }
-dc() { ( cd "$SRV" && docker compose "$@" ); }
+# 차 여러 대(5차 8)면 control/cars.compose.yml 도 함께(빠뜨리면 그 차들의 컨테이너가 고아로 지워짐)
+dc() { ( cd "$SRV" && if [ -f "$CTL/cars.compose.yml" ]; then docker compose -f docker-compose.yml -f "$CTL/cars.compose.yml" "$@"; else docker compose "$@"; fi ); }
 # 검증된 에이전트 사본(bin)을 우선 사용, 없으면 코드 폴더의 것
 AGENT="$ROOT/bin/agent.py"; [ -f "$AGENT" ] || AGENT="$ROOT/src/deploy/agent.py"
 lan_ip() { hostname -I 2>/dev/null | awk '{print $1}'; }

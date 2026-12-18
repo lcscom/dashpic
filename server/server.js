@@ -53,12 +53,16 @@ const tracker = require('./src/tracker').create({ db, alerts, broadcast });
 const media = require('./src/media').create({ db, env, cfg, log, broadcast });
 const auth = require('./src/auth').create({ db, settings, env, log });
 const control = require('./src/control').create({ env, log });
+// 5차 8 관문(첫 차 허브만). 차 허브(BASE_PATH 있음)는 다른 차를 묶지 않는다
+const garage = env.BASE_PATH ? null : require('./src/garage').create({ db, env, cfg, control, log });
 const mediamtx = require('./src/mediamtx').create({ env, log });
 const snaps = require('./src/snaps').create({ db, env, log });
 const evidence = require('./src/evidence').create({ db, cfg, alerts, log });
 media.setProtect(evidence.protectedRanges);
 const journal = require('./src/journal').create({ db, alerts, broadcast, log });
 const ops = require('./src/ops').create({ db, env, cfg, alerts, media, logs, log });
+const tier = require('./src/tier').create({ db, env, cfg, media, log, alerts });
+media.setTier(tier);
 const extras = require('./src/extras').create({ db, env, cfg, alerts, media, snaps, evidence, journal, broadcast, log, ops });
 ops.resume();
 journal.hooks.end = (sess) => extras.highlight(sess);
@@ -73,7 +77,7 @@ settings.onChange((s, prev) => {
   syncHost(s);
   if (s.webrtcHosts !== prev.webrtcHosts) mediamtx.setWebrtcHosts(webrtcHosts(s));
   if (s.livePath !== prev.livePath || s.livePath2 !== prev.livePath2) mediamtx.apply(s);
-  if (JSON.stringify(s.phone) !== JSON.stringify(prev.phone)) sendConfig();
+  if (JSON.stringify(s.phone) !== JSON.stringify(prev.phone) || ['watchNtfyUrl', 'watchNtfyToken', 'watchAfterMin', 'ntfyUrl', 'ntfyToken'].some((k) => s[k] !== prev[k])) sendConfig();
 });
 const resetTimer = control.watchResetAdmin(() => { const code = auth.resetAdmin(); log('관리자 초기화 — 새 설정 코드 발급', code); });
 
@@ -117,7 +121,10 @@ function sendConfig() {
   const profiles = db.prepare('SELECT name, lat, lon, radius_m, profile FROM geofences WHERE profile IS NOT NULL').all()
     .map((g) => { let pr = null; try { pr = JSON.parse(g.profile); } catch {} return pr && { name: g.name, lat: g.lat, lon: g.lon, r: g.radius_m, profile: pr }; }).filter(Boolean);
   const homes = db.prepare('SELECT name, lat, lon, radius_m FROM geofences').all().filter((g) => /집|home/i.test(g.name)).map((g) => `${g.lat},${g.lon},${g.radius_m}`).join(';');
-  agentSend({ t: 'config', ...s.phone, features: { ...f, quietZones: zones, profiles: JSON.stringify(profiles), homeZones: homes }, livePath: s.livePath, publicUrl: s.publicUrl });
+  agentSend({ t: 'config', ...s.phone,
+    // 5차 3 서버 장애 감시: 서버가 닿지 않으면 폰이 직접 알릴 곳(관리 → 알림의 ntfy와 같거나 따로)
+    watchNtfy: s.watchNtfyUrl || s.ntfyUrl || '', watchNtfyToken: s.watchNtfyUrl ? s.watchNtfyToken : s.ntfyToken, watchAfterMin: s.watchAfterMin,
+    features: { ...f, quietZones: zones, profiles: JSON.stringify(profiles), homeZones: homes }, livePath: s.livePath, publicUrl: s.publicUrl });
 }
 
 // ---------- 원격 명령 ----------
@@ -149,6 +156,18 @@ function onAgent(o, replay = false) {
       return;
     }
     case 'hello': state.hello = { ...o, at: now() }; break;
+    case 'camVerify': {   // 5차 1 대시캠 명령 검증표(폰이 set 뒤 다시 읽어 판정)
+      if (!Array.isArray(o.items)) return;
+      const V = ['VERIFIED', 'UNCONFIRMED', 'MISMATCH', 'REJECTED'];
+      const items = o.items.slice(0, 200).filter((x) => x && typeof x.cgi === 'string' && /^[A-Za-z]{1,40}\.cgi$/.test(x.cgi) && /^[A-Za-z_]{1,40}$/.test(String(x.key)) && V.includes(x.verdict))
+        .map((x) => ({ cgi: x.cgi, key: String(x.key), value: str(x.value, 16), verdict: x.verdict, ok: +x.ok || 0, fail: +x.fail || 0, unk: +x.unk || 0, streak: +x.streak || 0, ts: +x.ts || 0, blocked: !!x.blocked }));
+      const prev = db.kv.get('camVerify')?.items || [];
+      const newly = items.filter((x) => x.blocked && !prev.some((y) => y.cgi === x.cgi && y.key === x.key && y.blocked));
+      db.kv.set('camVerify', { ts: now(), items });
+      broadcast({ t: 'camVerify' });
+      if (!replay) for (const x of newly) log('대시캠 명령 자동 중지', x.cgi, x.key);
+      return;
+    }
     case 'tokenAck': {   // 폰이 새 토큰을 저장함 → 이전 토큰 즉시 폐기, 새 토큰으로 다시 붙으라고 끊는다
       if (replay || o.token !== settings.agentToken()) return;
       settings.dropPrevAgentToken();
@@ -189,6 +208,15 @@ function onAgent(o, replay = false) {
     case 'status': {   // 폰 상태: 배터리·충전·데이터 사용량
       state.phone = { ...o, at: now() };
       extras.noteData(o.upBytesToday);
+      if (num(o.monthBytes) !== null) {   // 5차 2 월 데이터 사용량(폰 집계) — 날짜별 누적 최대값
+        const m = { month: kstDay(now()).slice(0, 7), bytes: +o.monthBytes, up: +o.monthUp || 0, tun: +o.monthTun || 0, os: +o.monthOs || 0,
+          budgetMb: +o.monthBudgetMb || 0, stage: ['normal', 'events', 'lite'].includes(o.dataStage) ? o.dataStage : 'normal', ts: now() };
+        db.kv.set('dataMonth', m);
+        const d = db.kv.get('dataMonthDays') || {}, day = kstDay(now());
+        d[day] = Math.max(d[day] || 0, m.bytes);
+        const ks = Object.keys(d).sort(); for (const k of ks.slice(0, Math.max(0, ks.length - 400))) delete d[k];
+        db.kv.set('dataMonthDays', d);
+      }
       if (num(o.battery) !== null && +o.battery <= cfg().batteryAlertPct && !o.charging) alerts.raise({ type: 'battery', level: 'warn', title: `폰 배터리 ${o.battery}%`, detail: '충전기 연결을 확인하세요', dedupe: 3600 });
       if (o.capReached) alerts.raise({ type: 'data', level: 'info', title: '오늘 LTE 업로드 한도 도달', detail: '이벤트 클립만 계속 올립니다', dedupe: 43200 });
       break;
@@ -362,12 +390,13 @@ const MIME = { '.apk': 'application/vnd.android.package-archive', '.js': 'text/j
 
 // ---------- 보안 헤더 ----------
 // HTML의 인라인 <script>는 해시로만 허용(외부 스크립트·주입된 스크립트 차단). 인라인 style은 UI가 많이 써서 허용.
+const garageMod = require('./src/garage');
 const cspCache = new Map();   // file -> {mtime, csp}
 function cspFor(file) {
   let st; try { st = fs.statSync(file); } catch { return null; }
   const c = cspCache.get(file);
   if (c && c.mtime === st.mtimeMs) return c.csp;
-  const html = fs.readFileSync(file, 'utf8');
+  const html = garageMod.rewriteHtml(fs.readFileSync(file, 'utf8'), env.BASE_PATH);   // 차 허브면 경로를 /car/<id>/ 아래로
   const hashes = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => `'sha256-${crypto.createHash('sha256').update(m[1]).digest('base64')}'`);
   const csp = [
     "default-src 'self'", `script-src 'self' ${hashes.join(' ')}`.trim(), "style-src 'self' 'unsafe-inline'",
@@ -408,6 +437,11 @@ function serveFile(req, res, file, cache = 'no-cache') {
     const m = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || '').split(',')[0].trim());
     const h = { 'content-type': type, 'accept-ranges': 'bytes', 'cache-control': cache, 'last-modified': st.mtime.toUTCString() };
     if (ext === '.html') { const csp = cspFor(file); if (csp) h['content-security-policy'] = csp; }
+    if (ext === '.html' && env.BASE_PATH) {   // 5차 8 차 허브: 관문 아래 경로로 바꿔서
+      const buf = Buffer.from(garageMod.rewriteHtml(fs.readFileSync(file, 'utf8'), env.BASE_PATH));
+      res.writeHead(200, { ...h, 'content-length': buf.length });
+      return res.end(req.method === 'HEAD' ? undefined : buf);
+    }
     if (ext === '.apk') h['content-disposition'] = 'attachment; filename="dashpic.apk"';
     const send = (opts) => pipeline(fs.createReadStream(file, opts), res, () => {});
     if (m && (m[1] || m[2])) {
@@ -438,6 +472,7 @@ async function handleUpload(req, res, u, p) {
   const kind = u.searchParams.get('kind') || '';   // '' 원본 | lite 720p 경량본 | tl 타임랩스
   const file = kind === 'lite' ? media.liteOf(name) : kind === 'tl' ? extras.tlFile(name) : kind === '' ? media.fileOf(name) : null;
   if (!file) { req.resume(); return json(res, 400, { error: 'bad name' }); }
+  if (kind === '' && db.prepare('SELECT tier FROM clips WHERE name = ?').get(name)?.tier) { req.resume(); return json(res, 200, { size: 0, done: true, tiered: true }); }   // 이미 옮겨 둔 원본
   if (kind === 'lite' && statOr(media.fileOf(name))) { req.resume(); return json(res, 200, { size: 0, done: true, original: true }); }   // 원본이 이미 있으면 경량본 불필요
   const part = file + '.part';
   const done = statOr(file);
@@ -581,7 +616,7 @@ function accessLog(user, p) {
 
 // ---------- 라우터 ----------
 const { NEXT } = require('./src/routes/next');
-const routeCtx = () => ({ PKG, accessLog, alerts, auth, body, cfg, clipGroups, control, dayParam, db, decode, env, evidence, extras, fs, handoffToken, hostOf, http, journal, json, kstDay, log, logs, media, mediamtx, now, num, ops, parseClip, path, pending, pipeline, pkgDetail, readJson, sendCmd, sendConfig, serveFile, settings, snaps, snapshot, sse, state, tunnel, uploading, wpush });
+const routeCtx = () => ({ tier, garage, PKG, accessLog, alerts, auth, body, cfg, clipGroups, control, dayParam, db, decode, env, evidence, extras, fs, handoffToken, hostOf, http, journal, json, kstDay, log, logs, media, mediamtx, now, num, ops, parseClip, path, pending, pipeline, pkgDetail, readJson, sendCmd, sendConfig, serveFile, settings, snaps, snapshot, sse, state, tunnel, uploading, wpush });
 let routes = [];
 const STATE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const server = http.createServer(async (req, res) => {
@@ -591,6 +626,10 @@ const server = http.createServer(async (req, res) => {
     let u; try { u = new URL(req.url, 'http://x'); } catch { throw new HttpError(400, '잘못된 주소'); }
     p = u.pathname;
     if (p === '/healthz') { const h = health(); return json(res, h.ok ? 200 : 503, h); }   // DB가 안 되면 503(도커 헬스체크가 재시작)
+
+    // 5차 8 다른 차의 폰(업로드) → 그 차 허브로
+    const gm = garage && garage.match(p);
+    if (gm && garage.isPhonePath(gm[1])) return garage.proxy(req, res, gm[0], gm[1], u.search, null);
 
     // 업로드(폰 전용, Bearer)
     if (p === '/api/upload' || p === '/api/upload/status') return await handleUpload(req, res, u, p);
@@ -612,7 +651,8 @@ const server = http.createServer(async (req, res) => {
       }
       return serveFile(req, res, path.join(__dirname, 'public', 'setup.html'));
     }
-    if (auth.needsSetup() && (p === '/' || p === '/login' || p === '/index.html')) { res.writeHead(303, { location: '/setup' }); return res.end(); }
+    const gwSess = garageMod.trusted(req, env);   // 차 허브: 관문이 확인한 로그인
+    if (!gwSess && auth.needsSetup() && (p === '/' || p === '/login' || p === '/index.html')) { res.writeHead(303, { location: '/setup' }); return res.end(); }
 
     // 앱 배포: /app (설치 안내), /app/dashpic.apk, /api/app/latest (폰 앱 자동 업데이트 확인)
     if (p === '/app/dashpic.apk') return serveFile(req, res, path.join(env.DATA_DIR, 'app', 'dashpic.apk'), 'no-cache');
@@ -624,11 +664,17 @@ const server = http.createServer(async (req, res) => {
     // 로그인
     if (p === '/login' && req.method === 'POST') {
       const f = new URLSearchParams((await body(req, 4096)).toString());
+      if (f.has('otp')) {   // 2단계: 인증 앱 코드(또는 복구 코드)
+        const r = auth.loginOtp(req, f.get('otp'));
+        if (r.cookie) { res.writeHead(303, { 'set-cookie': [r.cookie, auth.clearPending], location: '/' }); return res.end(); }
+        res.writeHead(303, { location: r.locked ? '/login?e=locked' : r.expired ? '/login?e=expired' : '/login?step=otp&e=otp' }); return res.end();
+      }
       const r = auth.login(req, f.get('user') || '', f.get('pass') || '');
       if (r.cookie) { res.writeHead(303, { 'set-cookie': r.cookie, location: '/' }); return res.end(); }
+      if (r.pending) { res.writeHead(303, { 'set-cookie': r.pending, location: '/login?step=otp' }); return res.end(); }
       res.writeHead(303, { location: r.locked ? '/login?e=locked' : '/login?e=1' }); return res.end();
     }
-    if (p === '/logout') { res.writeHead(303, { 'set-cookie': auth.logoutCookie, location: '/login' }); return res.end(); }
+    if (p === '/logout') { auth.logout(req); res.writeHead(303, { 'set-cookie': auth.logoutCookie, location: '/login' }); return res.end(); }
     if (p === '/login' || p === '/app' || p === '/manifest.webmanifest' || p === '/icon.svg' || p === '/sw.js') return serveFile(req, res, path.join(__dirname, 'public', STATIC[p]));
     if (p.startsWith('/vendor/')) {
       const f = p.slice(8);
@@ -652,7 +698,7 @@ const server = http.createServer(async (req, res) => {
       const name = decode(name0), d = pkgDetail(pk, true);
       const names = new Set(d.clips.flatMap((c) => [c.front?.name, c.rear?.name]).filter(Boolean));
       if (kind === 'c' && names.has(name)) {
-        const f = pk.share.blur ? media.blurOf(name) : media.playable(name);   // 가림 공유면 가림본만
+        const f = pk.share.blur ? media.blurOf(name) : await media.ensureLocal(name);   // 가림 공유면 가림본만
         return f && fs.existsSync(f) ? serveFile(req, res, f, 'private, max-age=3600') : json(res, 404, { error: pk.share.blur ? '가림 처리 중' : '없음' });
       }
       if (kind === 'poster' && names.has(name) && !pk.share.blur) return serveFile(req, res, media.posterOf(name), 'private, max-age=3600');
@@ -674,12 +720,15 @@ const server = http.createServer(async (req, res) => {
     }
 
     // 이하 뷰어 인증(관리자 + 가족 계정)
-    const sess = auth.session(req);
+    const sess = gwSess || auth.session(req);
     if (!sess) {
       if (p === '/' || p === '/index.html' || p === '/car') { res.writeHead(303, { location: '/login' }); return res.end(); }
       return json(res, 401, { error: 'login required' });
     }
-    if (p === '/api/me') return json(res, 200, sess);
+    if (p === '/api/me') return json(res, 200, { ...sess, car: env.CAR_ID || 'main' });
+    // 5차 8 차 목록·다른 차로 중계(역할 제한은 그 차 허브가 같은 규칙으로)
+    if (p === '/garage/cars') return json(res, 200, { cars: garage ? garage.list() : [], current: env.CAR_ID || 'main' });
+    if (gm) return garage.proxy(req, res, gm[0], gm[1], u.search, sess);
     if (sess.role !== 'admin') {
       const deny = familyDeny(sess.role, req.method, p);
       if (deny === 'family') return serveFile(req, res, path.join(__dirname, 'public', 'family.html'));
@@ -749,7 +798,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { clip: c.front, start: c.ts, by: 'time', points: t.map((r) => [r[0], r[1], r[2], r[3]]) });
     }
     if (p.startsWith('/clips/')) {
-      const file = media.playable(decode(path.basename(p)));
+      const file = await media.ensureLocal(decode(path.basename(p)));   // 옮긴 클립이면 받아 옴(첫 재생만 느림)
       return file ? serveFile(req, res, file, 'private, max-age=86400') : json(res, 404, {});
     }
     if (p.startsWith('/posters/')) {
@@ -814,7 +863,9 @@ const wss = new WebSocketServer({ noServer: true, maxPayload: 16 << 20 });
 const reply = (sock, code, text) => { try { sock.end(`HTTP/1.1 ${code} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`); } catch {} };
 server.on('upgrade', (req, sock, head) => {
   sock.on('error', () => {});
-  let p = ''; try { p = new URL(req.url, 'http://x').pathname; } catch {}
+  let p = '', q = ''; try { const uu = new URL(req.url, 'http://x'); p = uu.pathname; q = uu.search; } catch {}
+  const gm = garage && garage.match(p);
+  if (gm && gm[1] === '/agent' && !stopping) return garage.upgrade(req, sock, head, gm[0], gm[1], q);   // 5차 8 다른 차의 폰
   if (p !== '/agent' || stopping) return reply(sock, 404, 'Not Found');
   const which = auth.agent(req);
   if (!which) { log('폰 인증 실패', auth.ip(req)); return reply(sock, 401, 'Unauthorized'); }
@@ -885,6 +936,7 @@ const timers = [
   setInterval(safe('주차 타이머', () => journal.tick()), 30e3),
   setInterval(safe('주간 리포트', () => extras.tick()), 600e3),
   setInterval(safe('백업·디스크', () => ops.tick()), 600e3),
+  setInterval(safe('클립 계층화', () => { tier.run().catch((e) => log('계층화 오류', e.message)); }), 3600e3),
   setInterval(safe('DB 정비', () => db.maintain()), 24 * 3600e3),
   setTimeout(safe('정리', () => { media.retention(); db.maintain(); }), 10000),
   resetTimer,

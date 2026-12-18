@@ -14,7 +14,7 @@ function create({ env, log }) {
   fs.mkdirSync(reqDir, { recursive: true });
 
   function request(action, args = {}) {
-    if (!['tunnel_login', 'tunnel_token', 'tunnel_remove', 'update_now', 'restart'].includes(action)) throw new Error('알 수 없는 요청');
+    if (!['tunnel_login', 'tunnel_token', 'tunnel_remove', 'update_now', 'restart', 'cars_apply'].includes(action)) throw new Error('알 수 없는 요청');
     const id = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
     const f = path.join(reqDir, `${id}.json`);
     fs.writeFileSync(f + '.tmp', JSON.stringify({ id, action, args, ts: Math.floor(Date.now() / 1000) }), { mode: 0o600 });

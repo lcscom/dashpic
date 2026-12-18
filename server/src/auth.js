@@ -5,6 +5,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const totp = require('./totp');
 
 function create({ db, settings, env, log }) {
   const tries = new Map();          // ip -> {n, until, at}
@@ -38,17 +39,32 @@ function create({ db, settings, env, log }) {
   const users = () => db.kv.get('users') || [];
   const saveUsers = (l) => db.kv.set('users', l);
   const ROLES = ['video', 'location'];
-  function issue(user, role = 'admin') {
+  // ---------- 5차 4 로그인 기기(세션) 목록: 서버에 기록해 두고 원격 로그아웃 ----------
+  let sessCache = null;
+  const sessList = () => (sessCache ??= (db.kv.get('sessions') || []).filter((x) => x.exp > Date.now() / 1000));
+  const saveSess = (l) => { sessCache = l.slice(-200); db.kv.set('sessions', sessCache); };
+  const uaShort = (req) => String(req?.headers?.['user-agent'] || '').replace(/[^\x20-\x7e]/g, '').slice(0, 160);
+  function issue(user, role = 'admin', req = null) {
     const v = role === 'admin' ? 0 : (users().find((x) => x.user === user)?.v || 0);   // 계정 정지·삭제 시 v를 올려 기존 세션 무효화
-    const body = Buffer.from(JSON.stringify({ u: user, r: role, v, exp: Math.floor(Date.now() / 1000) + DAYS * 86400 })).toString('base64url');
+    const t = Math.floor(Date.now() / 1000), exp = t + DAYS * 86400, sid = crypto.randomBytes(12).toString('base64url');
+    saveSess([...sessList(), { id: sid, u: user, r: role, ua: uaShort(req), ip: req ? ip(req) : '', created: t, last: t, exp }]);
+    const body = Buffer.from(JSON.stringify({ u: user, r: role, v, sid, exp })).toString('base64url');
     return `${body}.${sign(body)}`;
   }
+  function touchSess(sid, req) {
+    const l = sessList(), x = l.find((y) => y.id === sid); if (!x) return false;
+    const t = Math.floor(Date.now() / 1000);
+    if (t - x.last > 300) { x.last = t; x.ip = ip(req); saveSess(l); }   // 5분에 한 번만 기록
+    return true;
+  }
+  const dropSess = (pred) => { const l = sessList(); const n = l.filter((x) => !pred(x)); saveSess(n); return l.length - n.length; };
   function verify(tok) {
     if (!tok || typeof tok !== 'string' || tok.length > 2000 || !tok.includes('.')) return null;
     const [body, mac] = tok.split('.');
     if (!eq(mac, sign(body))) return null;
     let o; try { o = JSON.parse(Buffer.from(body, 'base64url').toString()); } catch { return null; }
     if (!(o.exp > Date.now() / 1000)) return null;
+    if (!o.sid || !sessList().some((x) => x.id === o.sid)) return null;   // 원격 로그아웃·만료된 기기
     o.r = o.r || 'admin';
     if (o.r !== 'admin') { const f = users().find((x) => x.user === o.u); if (!f || f.disabled || (f.v || 0) !== (o.v || 0) || f.role !== o.r) return null; }
     else if (o.u !== db.kv.get('admin')?.user) return null;
@@ -58,7 +74,26 @@ function create({ db, settings, env, log }) {
   const cookies = (req) => Object.fromEntries(String(req.headers.cookie || '').split(';').map((p) => { const i = p.indexOf('='); return i > 0 ? [p.slice(0, i).trim(), dec(p.slice(i + 1).trim())] : null; }).filter(Boolean));
   const ip = (req) => String(req.headers['cf-connecting-ip'] || req.socket.remoteAddress || '');
   const isHttps = (req) => /https/.test(String(req.headers['x-forwarded-proto'] || req.headers['cf-visitor'] || ''));
-  const cookieFor = (req, user, role) => `dp_s=${issue(user, role)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${DAYS * 86400}${isHttps(req) ? '; Secure' : ''}`;
+  const cookieFor = (req, user, role) => `dp_s=${issue(user, role, req)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${DAYS * 86400}${isHttps(req) ? '; Secure' : ''}`;
+  // 2단계 인증 대기(비밀번호까지 맞음): 5분짜리 서명 쿠키
+  const pendingCookie = (req, user) => { const body = Buffer.from(JSON.stringify({ p: user, exp: Math.floor(Date.now() / 1000) + 300 })).toString('base64url');
+    return `dp_p=${body}.${sign('p:' + body)}; Path=/login; HttpOnly; SameSite=Strict; Max-Age=300${isHttps(req) ? '; Secure' : ''}`; };
+  const pendingOf = (req) => { const t = cookies(req).dp_p; if (!t || t.length > 500 || !t.includes('.')) return null; const [b, m] = t.split('.');
+    if (!eq(m, sign('p:' + b))) return null; try { const o = JSON.parse(Buffer.from(b, 'base64url').toString()); return o.exp > Date.now() / 1000 ? o.p : null; } catch { return null; } };
+  const clearPending = 'dp_p=; Path=/login; HttpOnly; SameSite=Strict; Max-Age=0';
+
+  // ---------- 5차 4 관리자 2단계 인증(TOTP + 복구 코드) ----------
+  const tf = () => db.kv.get('admin2fa') || { enabled: false };
+  const rhash = (c) => crypto.createHash('sha256').update('dp-rc:' + String(c).replace(/[\s-]/g, '').toLowerCase()).digest('hex');
+  /** 코드 확인(인증 앱 6자리 또는 복구 코드 한 번) */
+  function check2fa(code) {
+    const f = tf(); if (!f.enabled) return true;
+    const k = totp.check(f.secret, code, Date.now(), f.last ?? -1);
+    if (k >= 0) { db.kv.set('admin2fa', { ...f, last: k }); return true; }
+    const h = rhash(code), i = (f.recovery || []).indexOf(h);
+    if (String(code || '').replace(/[\s-]/g, '').length >= 10 && i >= 0) { f.recovery.splice(i, 1); db.kv.set('admin2fa', f); log('복구 코드로 로그인(남은 ' + f.recovery.length + '개)'); return true; }
+    return false;
+  }
 
   function throttle(req) {
     const nowMs = Date.now();
@@ -108,25 +143,73 @@ function create({ db, settings, env, log }) {
     /** 로그인한 사람: {user, role: admin|video|location} 또는 null. Basic 인증은 관리자만 */
     session(req) {
       const o = verify(cookies(req).dp_s);
-      if (o) return { user: o.u, role: o.r };
+      if (o) { touchSess(o.sid, req); return { user: o.u, role: o.r, sid: o.sid }; }
       const h = String(req.headers.authorization || '');
-      if (/^Basic .{1,1000}$/.test(h) && checkBasic(req, h)) return { user: db.kv.get('admin')?.user, role: 'admin' };
+      // Basic 인증(스크립트용)은 2단계 인증을 건너뛰므로, 2단계 인증을 켜면 쓰지 않는다
+      if (/^Basic .{1,1000}$/.test(h) && !tf().enabled && checkBasic(req, h)) return { user: db.kv.get('admin')?.user, role: 'admin' };
       return null;
     },
     viewer(req) {
       if (verify(cookies(req).dp_s)) return true;
       const h = String(req.headers.authorization || '');
-      if (/^Basic .{1,1000}$/.test(h)) return checkBasic(req, h);
+      if (/^Basic .{1,1000}$/.test(h) && !tf().enabled) return checkBasic(req, h);
       return false;
     },
     user: () => db.kv.get('admin')?.user || null,
     login(req, user, pass) {
       const t = throttle(req); if (t.locked) return { locked: true };
-      if (checkPass(user, pass)) { t.ok(); return { cookie: cookieFor(req, user, 'admin') }; }
+      if (checkPass(user, pass)) {
+        t.ok();
+        if (tf().enabled) return { pending: pendingCookie(req, user) };   // 다음: 인증 코드
+        return { cookie: cookieFor(req, user, 'admin') };
+      }
       const f = checkFamily(user, pass);
       if (f) { t.ok(); return { cookie: cookieFor(req, user, f.role), role: f.role }; }
       t.fail(); return { fail: true };
     },
+    /** 2단계: 비밀번호를 맞힌 뒤 5분 안에 인증 코드 */
+    loginOtp(req, code) {
+      const t = throttle(req); if (t.locked) return { locked: true };
+      const user = pendingOf(req);
+      if (!user || user !== db.kv.get('admin')?.user) return { expired: true };
+      if (!check2fa(code)) { t.fail(); return { fail: true }; }
+      t.ok(); return { cookie: cookieFor(req, user, 'admin') };
+    },
+    clearPending,
+    twoFactor: () => { const f = tf(); return { enabled: !!f.enabled, recoveryLeft: (f.recovery || []).length, since: f.since || null }; },
+    /** 설정 시작: 새 비밀값(아직 켜지 않음) */
+    setup2fa() {
+      const secret = totp.newSecret();
+      db.kv.set('admin2faPending', { secret, exp: Math.floor(Date.now() / 1000) + 900 });
+      return { secret, uri: totp.uri(secret, db.kv.get('admin')?.user || 'admin') };
+    },
+    /** 인증 앱이 만든 코드로 확인되면 켠다 → 복구 코드 10개(한 번만 보여 줌) */
+    enable2fa(code) {
+      const p = db.kv.get('admin2faPending');
+      if (!p || p.exp < Date.now() / 1000) return { error: '설정 시간이 지났습니다. 다시 시작하세요' };
+      const k = totp.check(p.secret, code);
+      if (k < 0) return { error: '인증 코드가 맞지 않습니다(폰 시간이 맞는지 확인)' };
+      const rec = Array.from({ length: 10 }, () => { const h = crypto.randomBytes(6).toString('hex'); return h.slice(0, 4) + '-' + h.slice(4, 8) + '-' + h.slice(8); });
+      db.kv.set('admin2fa', { enabled: true, secret: p.secret, last: k, recovery: rec.map(rhash), since: Math.floor(Date.now() / 1000) });
+      db.kv.set('admin2faPending', null);
+      log('관리자 2단계 인증 켬');
+      return { recovery: rec };
+    },
+    /** 끄기: 비밀번호 + 지금 코드(또는 복구 코드) */
+    disable2fa(req, pass, code) {
+      const t = throttle(req); if (t.locked) return { error: '실패가 많아 10분간 잠겼습니다' };
+      const a = db.kv.get('admin');
+      if (!a || !eq(hash(pass, a.salt), a.hash) || !check2fa(code)) { t.fail(); return { error: '비밀번호 또는 인증 코드가 맞지 않습니다' }; }
+      db.kv.set('admin2fa', { enabled: false }); log('관리자 2단계 인증 끔');
+      return { ok: true };
+    },
+    // ---------- 로그인 기기 ----------
+    sessions: (cur) => sessList().map((x) => ({ id: x.id, user: x.u, role: x.r, ua: x.ua, ip: x.ip, created: x.created, last: x.last, current: x.id === cur })).sort((a, b) => b.last - a.last),
+    revoke(id, cur) {
+      if (id === 'others') return dropSess((x) => x.id !== cur);
+      return dropSess((x) => x.id === id);
+    },
+    logout(req) { const o = verify(cookies(req).dp_s); if (o?.sid) dropSess((x) => x.id === o.sid); },
     /** 첫 실행: 설정 코드가 맞으면 관리자 계정 생성 */
     setup(req, code, user, pass) {
       const t = throttle(req); if (t.locked) return { error: '실패가 많아 10분간 잠겼습니다' };
@@ -171,9 +254,9 @@ function create({ db, settings, env, log }) {
       if ('disabled' in patch) f.disabled = !!patch.disabled;
       if (patch.role && ROLES.includes(patch.role)) f.role = patch.role;
       f.v = (f.v || 0) + 1;   // 기존 로그인 끊기
-      saveUsers(l); return true;
+      saveUsers(l); dropSess((x) => x.u === user && x.r !== 'admin'); return true;
     },
-    removeUser(user) { const l = users(); const n = l.filter((x) => x.user !== user); saveUsers(n); return n.length !== l.length; },
+    removeUser(user) { const l = users(); const n = l.filter((x) => x.user !== user); saveUsers(n); dropSess((x) => x.u === user && x.r !== 'admin'); return n.length !== l.length; },
     /** 비밀번호 변경: 다른 기기의 로그인은 모두 만료 */
     changePassword(req, oldPass, newPass) {
       const t = throttle(req); if (t.locked) return { error: '실패가 많아 10분간 잠겼습니다' };
@@ -184,10 +267,11 @@ function create({ db, settings, env, log }) {
       const salt = crypto.randomBytes(16).toString('hex');
       db.kv.set('admin', { ...a, salt, hash: hash(newPass, salt) });
       settings.rotateSessionSecret();
+      saveSess([]);
       return { cookie: cookieFor(req, a.user) };
     },
     /** 호스트에서 'dashpic reset-admin' 실행 시: 계정을 지우고 새 설정 코드를 만든다 */
-    resetAdmin() { db.kv.set('admin', null); db.kv.set('setupCode', null); settings.rotateSessionSecret(); return ensureSetupCode(); },
+    resetAdmin() { db.kv.set('admin', null); db.kv.set('admin2fa', { enabled: false }); db.kv.set('setupCode', null); settings.rotateSessionSecret(); saveSess([]); return ensureSetupCode(); },
     logoutCookie: 'dp_s=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
   };
 }

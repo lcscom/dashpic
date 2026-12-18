@@ -150,4 +150,36 @@ class FeatLogicTest {
         assertEquals(90L, t.feed(1090, .5f, .62f))
         assertEquals(0L, t.feed(1400, .5f, .6f))            // 오래 끊기면 새로
     }
+
+    // ---------- 5차 1 명령 검증표 ----------
+    @Test fun readBackVerdicts() {
+        val menu = """{"ResultCode":"0","volume_level":"3","volum_mute_enable":"1","speedUnit":0}"""
+        assertEquals(FeatLogic.Verdict.VERIFIED, FeatLogic.readBack("volum_mute_enable", "1", listOf(menu)))
+        assertEquals(FeatLogic.Verdict.MISMATCH, FeatLogic.readBack("volume_level", "5", listOf(menu)))
+        assertEquals(FeatLogic.Verdict.VERIFIED, FeatLogic.readBack("speedUnit", "0", listOf(null, menu)))      // 숫자 값·앞 응답 없음
+        assertEquals(FeatLogic.Verdict.VERIFIED, FeatLogic.readBack("voltage_threshold", "12", listOf("""{"voltage_threshold":"12.0"}""")))   // 12 == 12.0
+        assertEquals(FeatLogic.Verdict.UNCONFIRMED, FeatLogic.readBack("adas_fcw", "1", listOf(menu)))
+        assertEquals(listOf("getadasattr.cgi"), FeatLogic.readBackSources("adas_fcw"))
+        assertEquals(listOf("getparkingattr.cgi", "getAllMenu.cgi"), FeatLogic.readBackSources("collision_detection_sens"))
+        assertEquals(listOf("getAllMenu.cgi"), FeatLogic.readBackSources("volume_level"))
+    }
+
+    @Test fun blockAfterTwoFailuresAndUnblockOnVerify() {
+        var r = FeatLogic.nextRec(null, "setadasattr.cgi", "adas_fcw", "1", FeatLogic.Verdict.MISMATCH, 1)
+        assertFalse(r.blocked); assertEquals(1, r.streak)
+        r = FeatLogic.nextRec(r, "setadasattr.cgi", "adas_fcw", "1", FeatLogic.Verdict.UNCONFIRMED, 2)
+        assertFalse(r.blocked); assertEquals(1, r.streak)                                  // 확인 불가는 세지 않음
+        r = FeatLogic.nextRec(r, "setadasattr.cgi", "adas_fcw", "1", FeatLogic.Verdict.REJECTED, 3)
+        assertTrue(r.blocked); assertEquals(2, r.fail); assertEquals(1, r.unk)
+        r = FeatLogic.nextRec(r, "setadasattr.cgi", "adas_fcw", "1", FeatLogic.Verdict.VERIFIED, 4)
+        assertFalse(r.blocked); assertEquals(0, r.streak); assertEquals(1, r.ok)
+    }
+
+    @Test fun verifyTargetsUseCurrentValues() {
+        val t = FeatLogic.verifyTargets(listOf("""{"volume_level":"3","volum_mute_enable":"0"}""", """{"collision_detection_sens":"2"}""", """{"adas_fcw":"1","adas_ldw":"0"}""", null))
+        assertEquals("setspeakervolume.cgi" to "3", t["volume_level"])
+        assertEquals("setparkingsens.cgi" to "2", t["collision_detection_sens"])
+        assertEquals("setadasattr.cgi" to "0", t["adas_ldw"])
+        assertFalse(t.containsKey("speedUnit"))
+    }
 }

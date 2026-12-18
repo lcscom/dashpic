@@ -89,6 +89,84 @@ class Features(
             .put("level", level).put("silent", silent).put("ts", System.currentTimeMillis() / 1000))
     }
 
+    // ======================= 5차 1 명령 검증표 =======================
+    /** 설정 결과: ok = 대시캠이 받아들였고 다시 읽어 다르지 않음 */
+    data class SetRes(val ok: Boolean, val text: String)
+    private val vrecs: MutableMap<String, FeatLogic.VRec> = java.util.concurrent.ConcurrentHashMap(loadVerify())
+
+    private fun loadVerify(): Map<String, FeatLogic.VRec> = runCatching {
+        val o = JSONObject(prefs.camVerify)
+        o.keys().asSequence().mapNotNull { k ->
+            val x = o.optJSONObject(k) ?: return@mapNotNull null
+            val v = runCatching { FeatLogic.Verdict.valueOf(x.optString("verdict")) }.getOrNull() ?: return@mapNotNull null
+            k to FeatLogic.VRec(x.optString("cgi"), x.optString("key"), x.optString("value"), v, x.optInt("ok"), x.optInt("fail"),
+                x.optInt("unk"), x.optInt("streak"), x.optLong("ts"), x.optBoolean("blocked"))
+        }.toMap()
+    }.getOrDefault(emptyMap())
+
+    private fun vjson(r: FeatLogic.VRec) = JSONObject().put("cgi", r.cgi).put("key", r.key).put("value", r.value).put("verdict", r.verdict.name)
+        .put("ok", r.ok).put("fail", r.fail).put("unk", r.unk).put("streak", r.streak).put("ts", r.ts).put("blocked", r.blocked)
+
+    private fun saveVerify() {
+        val o = JSONObject(); val a = JSONArray()
+        for ((k, r) in vrecs.toSortedMap()) { o.put(k, vjson(r)); a.put(vjson(r)) }
+        prefs.camVerify = o.toString()
+        send(JSONObject().put("t", "camVerify").put("items", a))
+        val bad = vrecs.values.count { it.blocked }
+        set { it.copy(verify = "확인 ${vrecs.values.count { r -> r.verdict == FeatLogic.Verdict.VERIFIED }} · 확인 불가 ${vrecs.values.count { r -> r.verdict == FeatLogic.Verdict.UNCONFIRMED }} · 실패 ${vrecs.values.count { r -> r.verdict == FeatLogic.Verdict.MISMATCH || r.verdict == FeatLogic.Verdict.REJECTED }}" + if (bad > 0) " · 자동 중지 $bad" else "") }
+    }
+
+    /**
+     * 대시캠 설정을 바꾸고 같은 값을 다시 읽어 확인한다.
+     * auto = 자동 기능(조용한 모드·ADAS·장소 프로필·주차 감시)이 보낸 것 → 연속 실패로 막힌 명령은 보내지 않는다.
+     * 사람이 직접 누르거나 원격으로 보낸 것은 막혀 있어도 보낸다(그 결과로 다시 풀릴 수 있음).
+     */
+    private fun setv(cgi: String, key: String, v: String, auto: Boolean = true): SetRes {
+        val id = "$cgi|$key"
+        if (auto && vrecs[id]?.blocked == true) return SetRes(false, "자동 사용 중지됨(검증 실패 반복)")
+        val r = api.call(cgi, listOf(key to v))
+        val verdict = if (!ok(r)) FeatLogic.Verdict.REJECTED else {
+            Thread.sleep(400)   // 대시캠이 값을 반영할 시간
+            FeatLogic.readBack(key, v, FeatLogic.readBackSources(key).map { api.call(it) })
+        }
+        val prev = vrecs[id]
+        val rec = FeatLogic.nextRec(prev, cgi, key, v, verdict, System.currentTimeMillis() / 1000)
+        vrecs[id] = rec
+        if (rec.blocked && prev?.blocked != true)
+            event("verify", "대시캠 명령 자동 사용 중지", "$cgi $key=$v — ${FeatLogic.BLOCK_STREAK}번 연속 적용 안 됨. 기능 탭 → 명령 검증표에서 다시 시도할 수 있습니다", "warn", silent = false)
+        saveVerify()
+        return when (verdict) {
+            FeatLogic.Verdict.VERIFIED -> SetRes(true, "OK(다시 읽어 확인)")
+            FeatLogic.Verdict.UNCONFIRMED -> SetRes(true, "OK(다시 읽을 수 없음)")
+            FeatLogic.Verdict.MISMATCH -> SetRes(false, "적용 안 됨(다시 읽은 값이 다름)")
+            FeatLogic.Verdict.REJECTED -> SetRes(false, Proto.rcText(Proto.resultCode(r)))
+        }
+    }
+
+    /** 지금 값을 같은 값으로 다시 써서 모든 설정 명령을 검증(값이 바뀌지 않아 안전). 정차 중에만 */
+    fun verifyAll(): String {
+        val (kmh, _, _) = motion()
+        if ((kmh ?: 0.0) >= 3) return "주행 중에는 검증하지 않습니다"
+        touched()
+        val bodies = listOf("getAllMenu.cgi", "getparkingattr.cgi", "getadasattr.cgi", "getedogattr.cgi").map { api.call(it) }
+        val t = FeatLogic.verifyTargets(bodies)
+        if (t.isEmpty()) return "대시캠 설정 값을 읽지 못했습니다"
+        val res = t.map { (k, cv) -> setv(cv.first, k, cv.second, auto = false) }
+        val msg = "${t.size}개 검증 — 통과 ${res.count { it.ok }}, 실패 ${res.count { !it.ok }}"
+        event("verify", "대시캠 명령 검증", msg)
+        return msg
+    }
+
+    /** 막힌 명령 풀기(id = "cgi|키", 빈 값이면 전부) */
+    fun unblock(id: String): String {
+        val keys = if (id.isBlank()) vrecs.keys.toList() else listOf(id)
+        var n = 0
+        for (k in keys) vrecs[k]?.takeIf { it.blocked }?.let { vrecs[k] = it.copy(blocked = false, streak = 0); n++ }
+        saveVerify()
+        return "${n}개 다시 허용"
+    }
+    fun verifyRecords(): List<FeatLogic.VRec> = vrecs.values.sortedWith(compareByDescending<FeatLogic.VRec> { it.blocked }.thenBy { it.cgi })
+
     /** 속도(km/h)·위치: 30초 안의 폰 GPS 우선, 없으면 대시캠 GPS */
     private fun motion(): Triple<Double?, Double?, Double?> {
         val st = Bus.state.value
@@ -171,11 +249,11 @@ class Features(
         val wantQuiet = manualQuiet ?: (prefs.fQuiet && stoppedMs != null && stoppedMs >= 60_000 &&
             (FeatLogic.inHours(hour, prefs.fQuietStart.toInt(), prefs.fQuietEnd.toInt()) || FeatLogic.inZones(lat, lon, zones)))
         if (wantQuiet != prefs.fQuietApplied) {
-            val r = api.call("setspeakermute.cgi", listOf("volum_mute_enable" to if (wantQuiet) "1" else "0"))
-            if (ok(r)) {
+            val r = setv("setspeakermute.cgi", "volum_mute_enable", if (wantQuiet) "1" else "0")
+            if (r.ok) {
                 prefs.fQuietApplied = wantQuiet
                 event("quiet", if (wantQuiet) "조용한 모드 켬(대시캠 음소거)" else "조용한 모드 끔(소리 복구)")
-            } else Bus.log("조용한 모드 전환 실패: ${r?.take(100)}")
+            } else Bus.log("조용한 모드 전환 실패: ${r.text}")
         }
         set { it.copy(quiet = prefs.fQuietApplied) }
 
@@ -329,8 +407,7 @@ class Features(
             val k = o.optString("key"); val v = o.optString("value")
             val cgi = FeatLogic.restoreCgi(k)
             if (cgi == null || !Regex("^[\\w.-]{0,16}$").matches(v)) { out += "$k 건너뜀"; continue }
-            val r = api.call(cgi, listOf(k to v))
-            out += "$k=$v ${if (ok(r)) "OK" else Proto.rcText(Proto.resultCode(r))}"
+            out += "$k=$v ${setv(cgi, k, v, auto = false).text}"
         }
         touched()
         val msg = out.joinToString(", ")
@@ -341,10 +418,10 @@ class Features(
     // ======================= 7 단속 안내 =======================
     fun setEdog(key: String, on: Boolean): String {
         if (key !in setOf("edog_on", "edog_photo_enable", "edog_ratelimit_enable", "edog_roadconditions_enable")) return "알 수 없는 항목"
-        val r = api.call("setedogattr.cgi", listOf(key to if (on) "1" else "0"))
+        val r = setv("setedogattr.cgi", key, if (on) "1" else "0", auto = false)
         touched()
-        if (ok(r)) set { it.copy(edog = it.edog + (key to if (on) "1" else "0")) }
-        return if (ok(r)) "$key ${if (on) "켬" else "끔"}" else "실패: ${Proto.rcText(Proto.resultCode(r))}"
+        if (r.ok) set { it.copy(edog = it.edog + (key to if (on) "1" else "0")) }
+        return if (r.ok) "$key ${if (on) "켬" else "끔"} · ${r.text}" else "실패: ${r.text}"
     }
 
     // ======================= 9 대시캠 GPS 보완 =======================
@@ -452,13 +529,9 @@ class Features(
         val notes = ArrayList<String>()
         val wire = api.call("getparkingwire.cgi")
         notes += "상시전원선 ${Proto.jsonField(wire ?: "", "parkingwire").ifEmpty { wire?.take(40) ?: "?" }}"
-        api.call("setparkingenable.cgi", listOf("collision_detection_enable" to "1")).let { notes += "주차 충격 감지 켬 ${Proto.rcText(Proto.resultCode(it))}" }
-        prefs.fParkSens.takeIf { it.isNotBlank() }?.let { v ->
-            api.call("setparkingsens.cgi", listOf("collision_detection_sens" to v)).let { notes += "감도 $v ${Proto.rcText(Proto.resultCode(it))}" }
-        }
-        prefs.fParkVoltage.takeIf { it.isNotBlank() }?.let { v ->
-            api.call("setvoltagethreshold.cgi", listOf("voltage_threshold" to v)).let { notes += "차단 전압 $v ${Proto.rcText(Proto.resultCode(it))}" }
-        }
+        notes += "주차 충격 감지 켬 ${setv("setparkingenable.cgi", "collision_detection_enable", "1").text}"
+        prefs.fParkSens.takeIf { it.isNotBlank() }?.let { v -> notes += "감도 $v ${setv("setparkingsens.cgi", "collision_detection_sens", v).text}" }
+        prefs.fParkVoltage.takeIf { it.isNotBlank() }?.let { v -> notes += "차단 전압 $v ${setv("setvoltagethreshold.cgi", "voltage_threshold", v).text}" }
         return notes.joinToString(" · ")
     }
 
@@ -469,8 +542,7 @@ class Features(
         if (ch.isEmpty()) return "바꿀 항목 없음"
         touched()
         val res = ch.map { (k, v) ->
-            val r = api.call("setadasattr.cgi", listOf(k to v))
-            "$k=$v ${if (ok(r)) "OK" else Proto.rcText(Proto.resultCode(r))}"
+            "$k=$v ${setv("setadasattr.cgi", k, v).text}"
         }
         return res.joinToString(", ")
     }
@@ -846,8 +918,7 @@ class Features(
         fun camSet(key: String, cgi: String, param: String, cur: String) {
             val v = pr.optString(key).takeIf { it.isNotEmpty() } ?: return
             if (cur.isNotEmpty()) orig[key] = cur
-            val r = api.call(cgi, listOf(param to v))
-            notes += "$key=$v ${if (ok(r)) "OK" else Proto.rcText(Proto.resultCode(r))}"
+            notes += "$key=$v ${setv(cgi, param, v).text}"
         }
         camSet("parkSens", "setparkingsens.cgi", "collision_detection_sens", Proto.jsonField(parking, "collision_detection_sens"))
         camSet("volume", "setspeakervolume.cgi", "volume_level", Proto.jsonField(menu, "volume_level"))
@@ -879,9 +950,9 @@ class Features(
                 "parkSpot" -> { prefs.fParkSpot = v == "1"; continue }
                 else -> continue
             }
-            val r = api.call(cgi, listOf(param to v))
-            if (!ok(r)) fail = true
-            notes += "$k=$v ${if (ok(r)) "OK" else Proto.rcText(Proto.resultCode(r))}"
+            val r = setv(cgi, param, v, auto = false)
+            if (!r.ok) fail = true
+            notes += "$k=$v ${r.text}"
         }
         if (fail && orig.isNotEmpty()) { Bus.log("장소 프로필 되돌리기 일부 실패 — 다음에 다시: ${notes.joinToString()}"); return }
         val name = prefs.fProfileOn
@@ -1010,9 +1081,9 @@ class Features(
         "parking" -> if (!camOk) err() else JSONObject().put("ok", true).put("result", applyParking().also { r -> set { it.copy(parkGuard = r) } })
         "quiet" -> if (!camOk) err() else {
             val on = o.optBoolean("on")
-            val r = api.call("setspeakermute.cgi", listOf("volum_mute_enable" to if (on) "1" else "0"))
-            if (ok(r)) { prefs.fQuietApplied = on; manualQuiet = on; set { it.copy(quiet = on) } }
-            JSONObject().put("ok", ok(r)).put("result", Proto.rcText(Proto.resultCode(r)))
+            val r = setv("setspeakermute.cgi", "volum_mute_enable", if (on) "1" else "0", auto = false)
+            if (r.ok) { prefs.fQuietApplied = on; manualQuiet = on; set { it.copy(quiet = on) } }
+            JSONObject().put("ok", r.ok).put("result", r.text)
         }
         "preserve" -> JSONObject().put("ok", true).put("result", preserve("원격"))
         "record" -> if (!camOk) err() else JSONObject().put("ok", true).put("result", restartRecording())
@@ -1020,6 +1091,8 @@ class Features(
         "restore" -> if (!camOk) err() else JSONObject().put("ok", true).put("result", restore(o.optJSONArray("items") ?: JSONArray()))
         "cfgbackup" -> if (!camOk) err() else JSONObject().put("ok", true).put("result", cfgBackup("manual"))
         "sostest" -> JSONObject().put("ok", true).put("result", sosTest())
+        "verify" -> if (!camOk) err() else JSONObject().put("ok", true).put("result", verifyAll())
+        "unblock" -> JSONObject().put("ok", true).put("result", unblock(o.optString("item")))
         "homebackup" -> if (!camOk) err() else JSONObject().put("ok", true).put("result", homeBackup("원격"))
         "timelapse" -> JSONObject().put("ok", true).put("result", timelapse(o.optString("day")))
         "blurscan" -> {

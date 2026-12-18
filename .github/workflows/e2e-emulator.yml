@@ -1,0 +1,67 @@
+name: e2e-emulator
+# 5차 7 전 구간 테스트: 진짜 앱(에뮬레이터) → 가짜 70mai A810 → 진짜 서버.
+#  앱·서버 코드가 바뀔 때마다(main) 그리고 수동으로. 실패해도 APK 배포(android-apk)와는 별개.
+on:
+  push:
+    branches: [main]
+    paths: ["android/**", "server/**", ".github/workflows/e2e-emulator.yml"]
+  workflow_dispatch:
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.11.1" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: server/package-lock.json }
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Server + fake A810
+        working-directory: server
+        run: |
+          npm ci --no-audit --no-fund
+          mkdir -p /tmp/e2e
+          (PORT=8099 DATA_DIR=/tmp/e2e/data AGENT_TOKEN=agenttok VIEW_PASS=viewpass MEDIAMTX_API=http://127.0.0.1:1 nohup node --no-warnings server.js > /tmp/e2e/server.log 2>&1 &)
+          (nohup node test/fake-a810.js 18081 > /tmp/e2e/cam.log 2>&1 &)
+          for i in $(seq 1 30); do curl -sf localhost:8099/healthz >/dev/null && break; sleep 1; done
+          curl -sf localhost:8099/healthz
+      - name: Build test APKs (x86_64)
+        working-directory: android
+        run: gradle --no-daemon -PdashpicAbis=x86_64 assembleDebug assembleDebugAndroidTest
+      - name: Run on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          working-directory: android
+          script: |
+            adb install -r -g app/build/outputs/apk/debug/app-debug.apk
+            adb install -r -g app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            adb shell am instrument -w -e server http://10.0.2.2:8099 -e token agenttok -e cam 10.0.2.2:18081 app.withpic.dashpic.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/e2e/instrument.txt
+            grep -q "OK (1 test)" /tmp/e2e/instrument.txt
+      - name: Server side check
+        run: |
+          A="Authorization: Basic $(printf admin:viewpass | base64)"
+          curl -sf -H "$A" localhost:8099/api/clips | tee /tmp/e2e/clips.json | head -c 600; echo
+          NAME=$(python3 -c "import json;d=json.load(open('/tmp/e2e/clips.json'));g=[x for x in d if x.get('front',{}).get('server')];print(g[0]['front']['name'] if g else '')")
+          test -n "$NAME" || { echo "::error::서버에 올라간 클립이 없음"; exit 1; }
+          curl -sf -H "$A" -H "Range: bytes=0-99" -o /dev/null -w "재생 %{http_code}\n" "localhost:8099/clips/$NAME"
+          curl -sf -H "$A" localhost:8099/api/admin/phone | head -c 400; echo
+      - name: Logs
+        if: always()
+        run: |
+          echo "---- server"; tail -n 60 /tmp/e2e/server.log || true
+          echo "---- fake A810"; tail -n 40 /tmp/e2e/cam.log || true
+          echo "---- instrument"; cat /tmp/e2e/instrument.txt || true

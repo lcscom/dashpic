@@ -88,6 +88,8 @@ main { padding:20px 20px 64px; max-width:1560px; margin:0 auto; }
 .kv { display:grid; grid-template-columns:auto 1fr; gap:8px 16px; font-size:13.5px; margin:0; }
 .kv > span:nth-child(odd) { color:var(--mut); }
 .kv > span:nth-child(even) { text-align:right; word-break:break-all; color:var(--tx); }
+.bars { display:flex; align-items:flex-end; gap:3px; height:64px; margin:6px 0 12px; }
+.bars span { flex:1; max-width:14px; background:var(--acc-2); border-radius:3px 3px 0 0; opacity:.85; }
 pre { margin:0; font:12px/1.5 var(--mono); color:var(--tx-2); white-space:pre-wrap; word-break:break-all; max-height:360px; overflow:auto; }
 .term { background:var(--bg-2); border:1px solid var(--line); border-radius:var(--r-m); padding:12px 14px; }
 details > summary { cursor:pointer; color:var(--tx-2); font-size:13.5px; font-weight:600; min-height:40px; display:flex; align-items:center; gap:6px; list-style:none; }
@@ -141,6 +143,7 @@ input.sw:checked::before { transform:translateX(20px); }
 .k-NO, .b-info { background:var(--acc-s); color:var(--acc-2); }
 .b-ok { background:var(--ok-s); color:var(--ok); }
 .b-mut { background:var(--s3); color:var(--tx-2); }
+.b-bad { background:var(--bad-s); color:var(--bad); }
 .toolbar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:16px; }
 
 /* 지도 */
@@ -475,6 +478,7 @@ body.saving main { padding-bottom:120px; }
 <header class="top">
   <div class="bar">
     <h1 class="brand"><img src="/icon.svg" width="28" height="28" alt=""><span>대시픽</span></h1>
+    <select id="carSel" aria-label="차 고르기" hidden style="max-width:140px"></select>
     <nav class="tabs" id="nav" aria-label="화면">
       <button data-tab="live" class="on" aria-current="page"><i data-ic="gauge"></i>실시간</button>
       <button data-tab="trips"><i data-ic="route"></i>주행 기록</button>
@@ -636,8 +640,15 @@ body.saving main { padding-bottom:120px; }
     <div class="stats" id="stats"></div>
     <section class="card" style="margin-bottom:12px">
       <div class="card-h"><h2><i data-ic="route"></i>월간 주행</h2>
-        <span class="row"><input type="month" id="expMonth" aria-label="내보낼 달"><button class="btn sm" id="expBtn">운행기록부 CSV</button></span></div>
+        <span class="row"><input type="month" id="expMonth" aria-label="내보낼 달"><button class="btn sm" id="expBtn">주행 CSV</button></span></div>
       <div class="mbars" id="monthly"></div>
+    </section>
+    <section class="card" style="margin-bottom:12px">
+      <div class="card-h"><h2><i data-ic="route"></i>업무용승용차 운행기록부</h2>
+        <span class="row"><input type="month" id="lbFrom" aria-label="시작 달"><span class="mut">~</span><input type="month" id="lbTo" aria-label="끝 달"><button class="btn sm pri" id="lbXlsx">국세청 서식 엑셀</button></span></div>
+      <p class="note">주행 목적(출근·퇴근 → ⑧ 출·퇴근용, 업무 → ⑨ 일반 업무용, 개인 → 업무용 아님)으로 국세청 고시 별지 서식(①~⑬)에 맞춰 만듭니다. 차종·번호·법인명·기준 계기판 값은 관리 → 운행기록부에서. 분류 안 한 주행은 아래 주행 목록에서 목적을 고르세요.</p>
+      <div class="row"><select id="lbYear" aria-label="연도"></select><span class="mut" id="lbMsg"></span></div>
+      <div class="rep" id="lbSum"></div>
     </section>
     <section class="card" style="margin-bottom:12px">
       <div class="card-h"><h2><i data-ic="route"></i>주간 리포트</h2><button class="btn sm" id="wkRun" data-admin>지난주 지금 만들기</button></div>
@@ -782,6 +793,29 @@ body.saving main { padding-bottom:120px; }
           <div class="as-b"><div class="rep" id="cfgHist"></div><div class="rep" id="cfgDiff"></div></div>
         </section>
 
+        <section class="card as" id="as-verify" data-ic="activity" data-nav="대시캠 명령 검증표">
+          <button class="as-h" aria-expanded="false"><span class="as-ic"><i data-ic="activity"></i></span><span class="as-t">대시캠 명령 검증표<small>설정 명령이 실제로 적용되는지(다시 읽어 확인)</small></span><span id="verBadge" class="chip">-</span><span class="as-chev"><i data-ic="chevDown"></i></span></button>
+          <div class="as-b">
+            <p class="note">폰이 대시캠 설정을 바꾼 뒤 같은 값을 다시 읽어 판정합니다. 자동 기능의 명령이 2번 연속 적용되지 않으면 자동으로 보내지 않습니다. '지금 검증'은 현재 값을 같은 값으로 다시 써 보므로 설정이 바뀌지 않습니다(정차 중, 최대 2분).</p>
+            <div class="row"><button class="btn pri" id="verRun">지금 검증</button><button class="btn" id="verUnblock">자동 중지 모두 풀기</button><span class="mut" id="verMsg"></span></div>
+            <div class="rep" id="verList"></div>
+          </div>
+        </section>
+
+        <section class="card as" id="as-cars" data-ic="route" data-nav="차량">
+          <button class="as-h" aria-expanded="false"><span class="as-ic"><i data-ic="route"></i></span><span class="as-t">차량<small>차가 여러 대면 차마다 따로 도는 서버(라이브·기능 전부)를 이 화면이 묶습니다</small></span><span class="as-chev"><i data-ic="chevDown"></i></span></button>
+          <div class="as-b"><div class="form" id="secCar"></div>
+            <div class="rep" id="carList"></div>
+            <div class="row"><input id="carId" placeholder="차 ID(영문 소문자, 예: wife)" aria-label="차 ID" style="max-width:200px"><input id="carNm" placeholder="이름(예: 아내 차)" aria-label="차 이름" style="max-width:180px"><button class="btn pri" id="carAdd">차 추가</button></div>
+            <p class="note">추가하면 VM 에이전트가 그 차의 서버를 만듭니다(1~3분). 위의 차 고르기에서 그 차로 가서 관리 → 폰 연결의 QR을 그 차의 폰으로 찍으세요. 차마다 WebRTC 포트(8189+번호)가 따로입니다. 차를 지워도 데이터 폴더(/opt/dashpic/cars/&lt;ID&gt;)는 남습니다.</p>
+          </div>
+        </section>
+
+        <section class="card as" id="secLogbook" data-ic="route" data-nav="운행기록부">
+          <button class="as-h" aria-expanded="false"><span class="as-ic"><i data-ic="route"></i></span><span class="as-t">운행기록부<small>국세청 서식 엑셀에 들어갈 차·법인 정보, 기준 계기판</small></span><span class="as-chev"><i data-ic="chevDown"></i></span></button>
+          <div class="as-b"><div class="form"></div></div>
+        </section>
+
         <section class="card as" id="secAlert" data-ic="bell" data-nav="알림">
           <button class="as-h" aria-expanded="false"><span class="as-ic"><i data-ic="bell"></i></span><span class="as-t">알림<small>ntfy 푸시·웹훅·임계값</small></span><span class="as-chev"><i data-ic="chevDown"></i></span></button>
           <div class="as-b">
@@ -805,9 +839,11 @@ body.saving main { padding-bottom:120px; }
           <button class="as-h" aria-expanded="false"><span class="as-ic"><i data-ic="server"></i></span><span class="as-t">서버 상태 · 백업<small>디스크, 작업 대기열, DB 백업, 서버 로그</small></span><span id="opsBadge" class="chip">-</span><span class="as-chev"><i data-ic="chevDown"></i></span></button>
           <div class="as-b">
             <div class="kv" id="opsKv"></div>
+            <h3 class="sub-h">LTE 데이터(이번 달)</h3><div class="kv" id="dataKv"></div><div class="bars" id="dataBars" aria-label="날짜별 누적 사용량"></div>
             <h3 class="sub-h">무거운 작업(모자이크·하이라이트)</h3><div class="rep" id="opsJobs"></div>
             <h3 class="sub-h">DB 백업</h3>
-            <div class="row"><button class="btn" id="bkRun"><i data-ic="archive"></i>지금 백업</button><span class="mut" id="bkMsg"></span></div>
+            <div class="row"><button class="btn" id="bkRun"><i data-ic="archive"></i>지금 백업</button><button class="btn" id="rcRun">지금 복원 점검</button><span class="mut" id="bkMsg"></span></div>
+            <div class="kv" id="rcKv"></div>
             <div class="rep" id="bkList"></div>
             <div class="form" id="secOps"></div>
             <h3 class="sub-h">서버 로그(최근)</h3>
@@ -869,7 +905,21 @@ body.saving main { padding-bottom:120px; }
             <div class="row"><input id="pwNew" type="password" placeholder="새 비밀번호(8자 이상)" aria-label="새 비밀번호" autocomplete="new-password" style="flex:1"><input id="pwNew2" type="password" placeholder="새 비밀번호 확인" aria-label="새 비밀번호 확인" autocomplete="new-password" style="flex:1"></div>
             <div class="f-e" id="pwErr" role="alert"></div>
             <div class="row"><button class="btn" id="pwSave">비밀번호 변경</button><span class="sp"></span><a class="btn ghost" href="/logout"><i data-ic="logout"></i>로그아웃</a></div>
-            <p class="note">비밀번호를 잊으면 VM에서 <code>sudo dashpic reset-admin</code></p>
+            <p class="note">비밀번호를 잊으면 VM에서 <code>sudo dashpic reset-admin</code>(2단계 인증도 함께 꺼짐)</p>
+            <h3 class="sub-h">2단계 인증(인증 앱)</h3>
+            <div class="kv" id="tfKv"></div>
+            <div class="row"><button class="btn pri" id="tfStart">켜기</button><button class="btn danger" id="tfOff" hidden>끄기</button></div>
+            <div id="tfSetup" hidden>
+              <p class="note">구글 OTP·Authy·1Password 등 인증 앱으로 QR을 찍거나 아래 키를 입력한 뒤, 앱에 나온 6자리를 넣으세요(15분 안).</p>
+              <div id="tfQr" style="max-width:220px;background:#fff;border-radius:12px;padding:6px"></div>
+              <p class="note">키: <code id="tfSecret"></code></p>
+              <div class="row"><input id="tfCode" inputmode="numeric" maxlength="6" placeholder="6자리" aria-label="인증 코드" style="max-width:140px"><button class="btn pri" id="tfEnable">확인하고 켜기</button></div>
+            </div>
+            <div id="tfRec" hidden><p class="note"><b>복구 코드 — 지금 한 번만 보입니다.</b> 폰을 잃어버렸을 때 각각 한 번씩 쓸 수 있습니다. 안전한 곳에 적어 두세요.</p><pre id="tfRecList" class="term"></pre></div>
+            <p class="note">켜면 로그인 때 비밀번호 다음에 인증 코드를 묻고, 스크립트용 Basic 인증은 꺼집니다.</p>
+            <h3 class="sub-h">로그인한 기기</h3>
+            <div class="rep" id="sessList"></div>
+            <div class="row"><button class="btn" id="sessOthers">이 기기 말고 모두 로그아웃</button></div>
           </div>
         </section>
       </div>
@@ -1073,7 +1123,7 @@ function show(t) {
   store.set('dp.tab', t);
   window.scrollTo(0, 0);
 }
-document.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => { show(b.dataset.tab); if (b.dataset.tab === 'settings') loadCfgHist(); });
+document.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => { show(b.dataset.tab); if (b.dataset.tab === 'settings') { loadCfgHist(); loadVerify(); } });
 
 // ---------- 실시간 ----------
 const liveMap = makeMap('liveMap');
@@ -1274,6 +1324,7 @@ function connect() {
       case 'highlight': loadHighlights(); break;
       case 'timelapse': loadTimelapses(); break;
       case 'camcfg': if (tab === 'settings') loadCfgHist(); break;
+      case 'camVerify': if (tab === 'settings') loadVerify(); break;
       case 'phonediag': pdData.diag = o.diag; if (tab === 'settings') { renderPhoneDiag(); toast({ level:'info', title:'폰 진단 결과 도착', detail:`문제 ${(o.diag.items || []).filter((x) => x.ok === false).length}건` }); } break;
     }
   };
@@ -1390,7 +1441,7 @@ $('send').onclick = () => { let p = {}; try { p = JSON.parse($('params').value |
 
 // ---------- 기능 ----------
 let snapCache = [], snapPersonsOnly = false;
-const FEAT_OP = { snapshot:'스냅샷', clock:'시계 맞추기', parking:'주차 감시 적용', adas:'ADAS 프로필', quiet:'조용한 모드', live:'라이브 카메라' };
+const FEAT_OP = { verify:'명령 검증', unblock:'자동 중지 풀기', snapshot:'스냅샷', clock:'시계 맞추기', parking:'주차 감시 적용', adas:'ADAS 프로필', quiet:'조용한 모드', live:'라이브 카메라' };
 async function runFeat(op, extra = {}) {
   const out = $('featOut'); out.hidden = false; out.textContent = `${FEAT_OP[op]} 실행 중…`;
   const r = await api('/api/feature', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ op, ...extra }) });
@@ -1459,6 +1510,20 @@ $('pkgList').onclick = async (e) => {
 };
 // 대시캠 설정 이력·복원
 let cfgHist = [];
+// ---------- 5차 1 명령 검증표 ----------
+const VERDICT = { VERIFIED:['확인', 'ok'], UNCONFIRMED:['확인 불가', 'mut'], MISMATCH:['적용 안 됨', 'bad'], REJECTED:['거절', 'bad'] };
+async function loadVerify() {
+  const d = await api('/api/camverify'); const items = Array.isArray(d.items) ? d.items : [];
+  const bad = items.filter((x) => x.verdict === 'MISMATCH' || x.verdict === 'REJECTED').length, blk = items.filter((x) => x.blocked).length;
+  pill('verBadge', blk ? 'bad' : items.length ? 'ok' : 'mut', items.length ? `${items.length - bad}/${items.length} 통과${blk ? ` · 중지 ${blk}` : ''}` : '기록 없음');
+  items.sort((a, b) => (b.blocked - a.blocked) || a.cgi.localeCompare(b.cgi));
+  $('verList').innerHTML = items.map((x) => { const [t, cls] = VERDICT[x.verdict]; return `<div class="kv"><span>${esc(x.cgi.replace('.cgi', ''))} · ${esc(x.key)}=${esc(x.value)} <span class="mut">확인 ${x.ok} · 실패 ${x.fail} · 불가 ${x.unk} · ${esc(ago(x.ts))}</span></span><span>${x.blocked ? `<span class="badge b-bad">자동 중지</span> <button class="btn sm" data-unb="${esc(x.cgi + '|' + x.key)}">풀기</button> ` : ''}<span class="badge b-${cls}">${t}</span></span></div>`; }).join('')
+    || '<div class="mut">아직 기록이 없습니다. 대시캠이 연결된 상태에서 \'지금 검증\'을 누르세요.</div>';
+  $('verList').querySelectorAll('[data-unb]').forEach((b) => b.onclick = async () => { await runFeat('unblock', { id:b.dataset.unb }); loadVerify(); });
+}
+$('verRun').onclick = async () => { $('verMsg').textContent = '검증 중(최대 2분)…'; const r = await runFeat('verify'); $('verMsg').textContent = r.ok ? r.result : r.error || '실패'; loadVerify(); };
+$('verUnblock').onclick = async () => { await runFeat('unblock', { id:'' }); loadVerify(); };
+
 async function loadCfgHist() {
   cfgHist = await api('/api/camcfg'); if (!Array.isArray(cfgHist)) cfgHist = [];
   $('cfgHist').innerHTML = cfgHist.map((e) => `<div class="kv"><button class="btn sm" data-ci="${e.i}">${esc(KST(e.ts, true))} · ${esc(e.reason || '')} · ${e.n}항목</button><span class="mut">${e.diff.length ? `변경 ${e.diff.length}` : ''}</span></div>`).join('')
@@ -1501,8 +1566,24 @@ loadParks();
 
 // ---------- 월간 통계(D2)·운행기록부(D3)·방문 장소(D5) ----------
 $('expMonth').value = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 7);
+// ---------- 5차 9 운행기록부 ----------
+(() => {
+  const y = new Date().getFullYear(), m = new Date().toISOString().slice(0, 7);
+  $('lbYear').innerHTML = [y, y - 1, y - 2].map((v) => `<option>${v}</option>`).join('');
+  $('lbFrom').value = `${y}-01`; $('lbTo').value = m;
+})();
+$('lbXlsx').onclick = () => { const a = $('lbFrom').value, b = $('lbTo').value || a; if (/^\d{4}-\d{2}$/.test(a)) location.href = `/api/logbook.xlsx?from=${a}&to=${b}`; };
+async function loadLogbook() {
+  const r = await api('/api/logbook/summary?year=' + $('lbYear').value); if (!Array.isArray(r.months)) return;
+  const act = r.months.filter((x) => x.trips);
+  const T = act.reduce((a, x) => a + x.totalKm, 0), B = act.reduce((a, x) => a + x.commuteKm + x.businessKm, 0);
+  $('lbMsg').textContent = act.length ? `한 해 ${T.toFixed(1)}km 중 업무용 ${B.toFixed(1)}km · 업무사용비율 ${T ? (B / T * 100).toFixed(1) : 0}%` : '이 해 주행 기록 없음';
+  $('lbSum').innerHTML = act.map((x) => `<div class="kv"><span>${esc(x.month.replace('-', '.'))} · 주행 ${x.trips}회${x.untagged ? ` · <span class="bad">분류 안 함 ${x.untagged}</span>` : ''}${x.auto ? ` · 자동 분류 ${x.auto}` : ''}</span><b>총 ${x.totalKm}km · 출퇴근 ${x.commuteKm} · 업무 ${x.businessKm} · ${x.ratio}%</b></div>`).join('');
+}
+$('lbYear').onchange = loadLogbook;
 $('expBtn').onclick = () => { const m = $('expMonth').value; if (/^\d{4}-\d{2}$/.test(m)) location.href = '/api/trips/export?month=' + m; };
 async function loadMonthly() {
+  loadLogbook();
   const rows = await api('/api/stats/monthly'); if (!Array.isArray(rows)) return;
   const max = Math.max(1, ...rows.map((r) => r.distM));
   $('monthly').innerHTML = rows.map((r) => `<div class="mbar" title="${esc(Object.entries(r.byTag).map(([k, v]) => `${k} ${km(v)}`).join(' · '))}"><span>${esc(r.month.replace('-', '.'))}</span><i style="width:${(r.distM / max * 100).toFixed(1)}%"></i><span>${esc(km(r.distM))} · ${r.n}회</span></div>`).join('')
@@ -1636,6 +1717,13 @@ async function findNear(lat, lon) {
 FEAT_OP.homebackup = '집 백업'; FEAT_OP.sostest = '안전 확인 시험';
 let ROLE = 'admin';
 api('/api/me').then((m) => { ROLE = m.role || 'admin'; if (ROLE !== 'admin') document.body.classList.add('role-video'); });
+// 5차 8 차가 여러 대면 위에서 바꿔 보기(차마다 따로 도는 허브로 이동)
+fetch('/garage/cars').then((r) => r.json()).then((g) => {
+  if (!Array.isArray(g.cars) || g.cars.length < 2) return;
+  const sel = $('carSel'); sel.hidden = false;
+  sel.innerHTML = g.cars.map((c) => `<option value="${esc(c.path)}" ${c.id === g.current ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+  sel.onchange = () => { location.href = sel.value; };
+}).catch(() => {});
 async function loadTimelapses() {
   const l = await api('/api/timelapses'); if (!Array.isArray(l)) return;
   $('tlList').innerHTML = l.slice(0, 12).map((x) => `<div><video controls preload="none" playsinline src="/timelapse/${encodeURIComponent(x.file)}" style="width:100%;border-radius:10px;background:#000;aspect-ratio:16/9"></video><div class="mut" style="font-size:12px">${esc(x.day)} · ${mb(x.size)}</div></div>`).join('')
@@ -1958,6 +2046,7 @@ const SECTIONS = {
   secPhone: [
     ['phone.uploadPolicy', '서버 업로드', 'select', [['events', '충격·주차만'], ['all', '전체'], ['none', '안 함']]],
     ['phone.dailyCapMb', '하루 LTE 업로드 한도 (MB, 0=무제한)', 'number', null, '넘으면 일반 주행 클립은 폰에만 둡니다. 충격·주차 클립은 항상 올립니다.', { min:0, max:1000000 }],
+    ['phone.monthBudgetMb', '월 LTE 데이터 예산 (MB, 0=없음)', 'number', null, '80%부터 일반·후방 업로드를 멈추고, 100%를 넘으면 충격·주차도 720p 경량본만 올립니다(원본은 다음 달 1일에). 요금제 데이터보다 조금 낮게.', { min:0, max:10000000 }],
     ['phone.uploadRearOnNormal', '일반 클립 중 후방만 업로드', 'bool'],
     ['phone.downloadNormal', '일반 주행 클립도 폰에 받기', 'bool'],
     ['phone.maxLocalGb', '폰 저장 상한 (GB)', 'number', null, '넘으면 오래된 주행 클립부터 지웁니다.', { min:1, max:2000 }],
@@ -2017,16 +2106,41 @@ const SECTIONS = {
     ['alertCamPower', '대시캠 켜짐·꺼짐도 푸시', 'bool'],
     ['phoneOfflineAlertS', '폰 끊김 알림 (초)', 'number', null, '대시캠은 켜져 있는데 폰이 이 시간 동안 응답이 없으면 알립니다.', { min:30, max:86400 }],
     ['batteryAlertPct', '폰 배터리 알림 (%)', 'number', null, null, { min:0, max:100 }],
+    ['watchAfterMin', '서버 불통 시 폰이 직접 알림 (분)', 'number', null, '서버(VM)가 죽으면 서버는 알림을 못 보냅니다. 폰이 이 시간 동안 서버에 닿지 못하면 아래(비우면 위의 ntfy)로 직접 알립니다. 같은 장애는 6시간마다 한 번.', { min:3, max:240 }],
+    ['watchNtfyUrl', '서버 불통 알림 ntfy 주소(선택)', 'text', null, '공개 ntfy.sh 등 서버와 다른 곳에 있어야 합니다(같은 VM의 ntfy면 함께 죽음).', { url:true }],
+    ['watchNtfyToken', '서버 불통 알림 ntfy 토큰(선택)', 'text'],
   ],
   secRetain: [
     ['retainDaysNormal', '일반 클립 보존 (일)', 'number', null, null, { min:1, max:3650 }], ['retainDaysEvent', '충격·주차 클립 보존 (일)', 'number', null, null, { min:1, max:3650 }],
     ['retainDaysGps', '위치 기록 보존 (일)', 'number', null, null, { min:1, max:36500 }], ['maxClipsGb', '클립 전체 용량 상한 (GB, 0=무제한)', 'number', null, null, { min:0, max:100000 }],
+  ],
+  secCar: [['carName', '이 차 이름', 'text', null, '차가 여러 대일 때 위의 차 고르기에 보입니다.']],
+  secLogbook: [
+    ['logbookCarType', '① 차종', 'text', null, '예: 테슬라 모델 Y'], ['logbookPlate', '② 자동차등록번호', 'text'],
+    ['logbookCorp', '법인명(개인이면 상호·이름)', 'text'], ['logbookBizNo', '사업자등록번호', 'text'],
+    ['logbookDept', '④ 사용자 부서', 'text'], ['logbookUser', '④ 사용자 성명', 'text'],
+    ['odoBaseKm', '기준일 계기판 누적거리 (㎞)', 'number', null, '⑤⑥을 채우려면: 어느 날 계기판 값을 적어 두면 그 뒤 GPS 거리를 더해 추정합니다(0이면 ⑤⑥ 비움).', { min:0, max:3000000 }],
+    ['odoBaseDay', '기준일 (YYYY-MM-DD, 그날 운행 시작 전 값)', 'text', null, null, { re:/^(\d{4}-\d{2}-\d{2})?$/, msg:'YYYY-MM-DD' }],
   ],
   secOps: [
     ['backupDir', '백업 폴더(서버 안 경로)', 'text', null, '기본 /backup = VM의 /opt/dashpic/backup. NAS를 마운트해 두면 그쪽으로.'],
     ['backupKeep', '백업 보관 개수', 'number', null, '0이면 자동 백업 끔', { min:0, max:365 }],
     ['backupHour', '자동 백업 시각(한국 시간, 시)', 'number', null, null, { min:0, max:23 }],
     ['diskAlertPct', '디스크 경보(사용률 %)', 'number', null, null, { min:50, max:99 }],
+    ['offsiteType', '외부 사본', 'select', [['none', '안 함'], ['s3', 'S3 호환 저장소(AWS S3·Cloudflare R2·Backblaze B2·MinIO)'], ['dir', '폴더(VM에 마운트한 NAS 등)']], '백업할 때마다 암호화해 VM 밖에 한 부 더 둡니다. VM 디스크를 잃어도 복원할 수 있게.'],
+    ['offsitePass', '외부 사본 암호(12자 이상)', 'text', null, '이 암호를 잃으면 외부 사본을 풀 수 없습니다. 이 서버가 없어져도 기억할 수 있게 따로 적어 두세요.'],
+    ['offsiteKeep', '외부 사본 보관 개수', 'number', null, null, { min:1, max:365 }],
+    ['offsiteDir', '외부 사본 폴더(폴더 방식)', 'text', null, '컨테이너 안 경로. NAS를 VM의 /opt/dashpic/backup 아래에 마운트했다면 /backup/... 처럼.'],
+    ['s3Endpoint', 'S3 주소', 'text', null, '예: https://<계정>.r2.cloudflarestorage.com · https://s3.ap-northeast-2.amazonaws.com · https://s3.us-west-004.backblazeb2.com'],
+    ['s3Region', 'S3 리전', 'text', null, 'R2는 auto, AWS 서울은 ap-northeast-2'],
+    ['s3Bucket', 'S3 버킷', 'text'], ['s3Prefix', 'S3 경로 앞부분', 'text'],
+    ['s3Key', 'S3 액세스 키', 'text'], ['s3Secret', 'S3 비밀 키', 'text', null, '이 버킷에만 쓰기·읽기·지우기 권한이 있는 키를 만들어 쓰세요.'],
+    ['tierType', '오래된 클립 옮기기', 'select', [['none', '안 함'], ['dir', '폴더(VM에 마운트한 NAS)'], ['s3', 'S3 호환 저장소(위 S3 설정·외부 사본 암호로 암호화)']], 'VM 디스크를 아끼려고 오래된 원본을 옮깁니다. 썸네일은 남고, 웹에서 그대로 재생됩니다(S3는 첫 재생 때 받아 오느라 느림).'],
+    ['tierAfterDays', '이 날수가 지난 클립을 옮김', 'number', null, '보존 기간보다 짧아야 의미가 있습니다.', { min:1, max:3650 }],
+    ['tierDir', '클립 옮길 폴더(폴더 방식)', 'text', null, '컨테이너 안 경로(예: /backup/clips).'],
+    ['tierS3Prefix', 'S3 클립 경로 앞부분', 'text'],
+    ['tierCacheGb', 'S3 재생 캐시 상한 (GB)', 'number', null, null, { min:1, max:1000 }],
+    ['restoreCheckDow', '복원 점검 요일', 'select', [['0', '일'], ['1', '월'], ['2', '화'], ['3', '수'], ['4', '목'], ['5', '금'], ['6', '토'], ['-1', '안 함']], '백업 1시간 뒤 최신 백업(과 외부 사본)을 실제로 풀어 열어 봅니다.'],
   ],
   secLive: [['liveMode', '라이브 방식', 'select', [['auto', '자동: WebRTC 먼저, 안 되면 저지연 HLS'], ['hls', '저지연 HLS만(터널로 어디서나 1~3초)'], ['webrtc', 'WebRTC만(같은 망·포트 포워딩, 1초 안쪽)']]],
     ['webrtcHosts', 'WebRTC 주소', 'text', null, '서버 VM의 내부망 IP(예: 192.168.0.20). 밖에서도 쓰려면 공유기에서 8189(UDP·TCP)를 포워딩하고 공인 IP·도메인을 쉼표로 추가. Cloudflare 터널은 WebRTC 영상을 못 넘깁니다.'],
@@ -2050,11 +2164,11 @@ function checkField(fd) {
 let formsReady = false;
 function renderForms() {
   for (const [id, fields] of Object.entries(SECTIONS)) {
-    const box = id === 'secUpdate' || id === 'secTunnel' ? $(id) : $(id).querySelector('.form');
+    const box = $(id).classList.contains('form') ? $(id) : $(id).querySelector('.form');   // 상자 자체가 .form이면 그대로
     box.innerHTML = fields.map(([k, label, type, opts, hint, rule], i) => {
       const v = getp(adminCfg, k), name = `${id}-${i}`, desc = `aria-describedby="${name}-e${hint ? ` ${name}-h` : ''}"`;
       const input = type === 'bool' ? `<input type="checkbox" class="sw" role="switch" id="${name}" ${v ? 'checked' : ''} ${desc}>`
-        : type === 'select' ? `<select id="${name}" ${desc}>${opts.map(([ov, ol]) => `<option value="${ov}" ${ov === v ? 'selected' : ''}>${ol}</option>`).join('')}</select>`
+        : type === 'select' ? `<select id="${name}" ${desc}>${opts.map(([ov, ol]) => `<option value="${ov}" ${String(ov) === String(v) ? 'selected' : ''}>${ol}</option>`).join('')}</select>`
         : `<input type="${type === 'number' ? 'number' : 'text'}" id="${name}" value="${esc(v ?? '')}" ${type === 'number' ? `inputmode="numeric" step="1"${rule ? ` min="${rule.min}" max="${rule.max}"` : ''}` : 'spellcheck="false" autocomplete="off"'} ${desc}>`;
       return `<div class="f" data-f="${name}"><div><label for="${name}">${label}</label>${hint ? `<div class="f-h" id="${name}-h">${hint}</div>` : ''}<div class="f-e" id="${name}-e"></div></div>${input}</div>`;
     }).join('');
@@ -2118,6 +2232,47 @@ $('testAlert').onclick = async () => {
   const r = await fetch('/api/admin/test-alert', { method:'POST' }); let j = {}; try { j = await r.json(); } catch {}
   if (!r.ok) return toast({ level:'warn', title:'테스트 불가', detail:j.error });
   toast({ level:j.results.every((x) => x.ok) ? 'info' : 'warn', title:'테스트 알림', detail:j.results.map((x) => `${x.target} ${x.ok ? '성공' : '실패'} (${x.detail})`).join(' · ') });
+};
+// ---------- 5차 8 차량 ----------
+async function loadCars() {
+  const r = await api('/api/admin/cars');
+  if (r.error) { $('carList').innerHTML = `<div class="mut">${esc(r.error)}</div>`; $('carAdd').disabled = true; return; }
+  $('carList').innerHTML = r.cars.map((c) => `<div class="kv"><span><b>${esc(c.name)}</b> <span class="mut">${esc(c.id)}${c.webrtcPort ? ` · WebRTC ${c.webrtcPort}` : ' · 이 서버'}</span></span><span>${c.id === 'main' ? '' : `<a class="btn sm" href="${esc(c.path)}">열기</a> <button class="btn sm danger" data-cdel="${esc(c.id)}">빼기</button>`}</span></div>`).join('');
+  $('carList').querySelectorAll('[data-cdel]').forEach((b) => b.onclick = async () => { if (!confirm(`${b.dataset.cdel} 차를 뺄까요? 그 차의 서버는 멈추고 데이터 폴더는 남습니다.`)) return; await api('/api/admin/cars?id=' + encodeURIComponent(b.dataset.cdel), { method:'DELETE' }); loadCars(); });
+}
+$('carAdd').onclick = async () => {
+  const r = await api('/api/admin/cars', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ id:$('carId').value.trim(), name:$('carNm').value.trim() }) });
+  if (r.error) return toast({ level:'warn', title:'차 추가', detail:r.error });
+  $('carId').value = ''; $('carNm').value = ''; toast({ level:'info', title:`${r.car.name} 추가 — 서버를 만드는 중(1~3분)` }); loadCars();
+};
+
+// ---------- 5차 4 2단계 인증·로그인 기기 ----------
+async function loadAcct() {
+  const t = await api('/api/admin/2fa');
+  $('tfKv').innerHTML = kv([['상태', t.enabled ? `켜짐 · ${esc(ago(t.since))}부터 · 복구 코드 ${t.recoveryLeft}개 남음` : '꺼짐']]);
+  $('tfStart').hidden = !!t.enabled; $('tfOff').hidden = !t.enabled;
+  const r = await api('/api/admin/sessions'); const l = r.sessions || [];
+  const dev = (ua) => /iPhone|iPad/.test(ua) ? '아이폰·아이패드' : /Android/.test(ua) ? '안드로이드' : /Windows/.test(ua) ? 'Windows' : /Mac OS/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : (ua ? '기타' : '알 수 없음');
+  const br = (ua) => /Edg\//.test(ua) ? 'Edge' : /SamsungBrowser/.test(ua) ? '삼성 인터넷' : /Chrome\//.test(ua) ? 'Chrome' : /Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : '';
+  $('sessList').innerHTML = l.map((x) => `<div class="kv"><span><b>${esc(x.user)}</b>${x.role !== 'admin' ? ` <span class="badge b-mut">${x.role === 'video' ? '가족·영상' : '가족·위치'}</span>` : ''} · ${esc(dev(x.ua))} ${esc(br(x.ua))}${x.current ? ' <span class="badge b-ok">이 기기</span>' : ''}<span class="mut"> · ${esc(x.ip)} · 최근 ${esc(ago(x.last))} · 로그인 ${esc(KST(x.created, true))}</span></span>${x.current ? '<span></span>' : `<button class="btn sm danger" data-sout="${esc(x.id)}">로그아웃</button>`}</div>`).join('') || '<div class="mut">없음</div>';
+  $('sessList').querySelectorAll('[data-sout]').forEach((b) => b.onclick = async () => { await api('/api/admin/sessions?id=' + encodeURIComponent(b.dataset.sout), { method:'DELETE' }); loadAcct(); });
+}
+$('sessOthers').onclick = async () => { if (!confirm('이 기기를 뺀 모든 기기(가족 계정 포함)를 로그아웃할까요?')) return; const r = await api('/api/admin/sessions?id=others', { method:'DELETE' }); toast({ level:'info', title:`${r.removed || 0}곳 로그아웃` }); loadAcct(); };
+$('tfStart').onclick = async () => {
+  const r = await api('/api/admin/2fa/setup', { method:'POST' }); if (r.error) return toast({ level:'warn', title:r.error });
+  $('tfQr').innerHTML = r.svg; $('tfSecret').textContent = r.secret.replace(/(.{4})/g, '$1 ').trim(); $('tfSetup').hidden = false; $('tfCode').focus();
+};
+$('tfEnable').onclick = async () => {
+  const r = await api('/api/admin/2fa/enable', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ code:$('tfCode').value.trim() }) });
+  if (r.error) return toast({ level:'warn', title:'2단계 인증', detail:r.error });
+  $('tfSetup').hidden = true; $('tfCode').value = ''; $('tfRecList').textContent = r.recovery.join('\n'); $('tfRec').hidden = false;
+  toast({ level:'info', title:'2단계 인증 켜짐' }); loadAcct();
+};
+$('tfOff').onclick = async () => {
+  const pass = prompt('2단계 인증 끄기 — 관리자 비밀번호'); if (!pass) return;
+  const code = prompt('인증 앱의 6자리 코드(또는 복구 코드)'); if (!code) return;
+  const r = await api('/api/admin/2fa/disable', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ pass, code }) });
+  toast({ level:r.error ? 'warn' : 'info', title:r.error || '2단계 인증 꺼짐' }); loadAcct();
 };
 $('pwSave').onclick = async () => {
   const err = (m) => { $('pwErr').textContent = m; };
@@ -2237,7 +2392,7 @@ async function loadSettings() {
   loadSystem();
   loadPhoneDiag();
   loadFences();
-  loadOps(); pushState(); loadPushSubs();
+  loadOps(); pushState(); loadPushSubs(); loadAcct(); loadCars();
 }
 // ---------- 서버 상태 · 백업 ----------
 const JOBN = { blur:'모자이크 사본', highlight:'하이라이트 영상' };
@@ -2245,6 +2400,18 @@ const JOBS = { queued:'대기', running:'진행 중', done:'완료', failed:'실
 async function loadOps() {
   const s = await api('/api/admin/status');
   if (!s || !s.ts) return;
+  const dm = s.dataMonth, dd = s.dataDays || {};
+  const STG = { normal:'정상', events:'80% — 일반·후방 업로드 멈춤', lite:'초과 — 충격·주차도 경량본만' };
+  $('dataKv').innerHTML = dm ? kv([
+    ['이번 달', `${mb(dm.bytes)}${dm.budgetMb ? ` / 예산 ${mb(dm.budgetMb * 1e6)} (${Math.round(dm.bytes / (dm.budgetMb * 1e6) * 100)}%)` : ' · 예산 없음(관리 → 폰 동작)'}`],
+    ['단계', esc(STG[dm.stage] || dm.stage)],
+    ['내역', `업로드 ${mb(dm.up)} · 라이브·터널 ${mb(dm.tun)}${dm.os ? ` · OS 집계 ${mb(dm.os)}` : ''}`],
+    ['갱신', esc(ago(dm.ts))],
+  ]) : kv([['이번 달', '폰 보고 없음']]);
+  const days = Object.keys(dd).filter((k) => dm && k.startsWith(dm.month)).sort();
+  const per = days.map((k, i) => [k, dd[k] - (i ? dd[days[i - 1]] : 0)]);
+  const mx = Math.max(1, ...per.map((x) => x[1]));
+  $('dataBars').innerHTML = per.map(([k, v]) => `<span title="${esc(k)} ${mb(Math.max(0, v))}" style="height:${Math.max(2, Math.round(Math.max(0, v) / mx * 60))}px"></span>`).join('');
   const d = s.disk || {}, bad = (d.pct >= (adminCfg?.diskAlertPct || 90)) || s.jobs.failed || s.backup.last?.error;
   pill('opsBadge', bad ? 'bad' : 'ok', d.pct != null ? `디스크 ${d.pct}%` : '상태');
   const up = s.uptimeS > 86400 ? `${Math.floor(s.uptimeS / 86400)}일` : s.uptimeS > 3600 ? `${Math.floor(s.uptimeS / 3600)}시간` : `${Math.floor(s.uptimeS / 60)}분`;
@@ -2259,6 +2426,18 @@ async function loadOps() {
   ]);
   $('opsJobs').innerHTML = s.jobs.recent.map((j) => `<div class="kv"><span>${esc(JOBN[j.type] || j.type)} · ${esc(JOBS[j.state] || j.state)}${j.tries ? ` · 시도 ${j.tries}` : ''}${j.err ? ` · <span class="bad">${esc(j.err)}</span>` : ''}<span class="mut"> ${esc(ago(j.updated))}</span></span>${j.state === 'failed' ? `<button class="btn sm" data-jretry="${esc(j.id)}">다시</button>` : '<span></span>'}</div>`).join('') || '<div class="mut">작업 기록 없음</div>';
   $('opsJobs').querySelectorAll('[data-jretry]').forEach((b) => b.onclick = async () => { await api('/api/admin/jobs/retry', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ id:b.dataset.jretry }) }); loadOps(); });
+  const off = s.backup.offsite, rc = s.backup.restoreCheck;
+  const cnt = (c) => c ? `클립 ${c.clips} · 주행 ${c.trips} · 위치 ${c.gps} · 알림 ${c.alerts}` : '';
+  const rcLine = (x) => !x ? '-' : x.ok ? `통과 · ${esc(x.file || '')} · ${cnt(x.counts)}` : `<span class="bad">실패 — ${esc(x.err || x.integrity || '')}</span>`;
+  $('rcKv').innerHTML = kv([
+    ['외부 사본', s.backup.offsiteType === 'none' ? '안 함(아래 설정)' : !off ? '아직 없음' : off.error ? `<span class="bad">실패 ${esc(ago(off.ts))} — ${esc(off.error)}</span>` : `${esc(ago(off.ts))} · ${esc(off.file)} · ${mb(off.size)} · ${off.count}개 보관`],
+    ['클립 옮김', (s.tier?.byTier || []).map((x) => `${x.tier === 's3' ? 'S3' : '폴더'} ${x.n}개 ${mb(x.bytes)}`).join(' · ') || '없음'
+      + (s.tier?.cacheBytes ? ` · 재생 캐시 ${mb(s.tier.cacheBytes)}` : '') + (s.tier?.last ? ` · 마지막 ${esc(ago(s.tier.last.ts))}${s.tier.last.errors?.length ? ` <span class="bad">실패 ${s.tier.last.errors.length}</span>` : ''}` : '')
+      + ` <button class="btn sm" id="tierRun">지금 옮기기</button>`],
+    ['복원 점검', rc ? `${esc(ago(rc.ts))} · ${rc.ok ? '통과' : '<span class="bad">실패</span>'}` : '아직 안 함'],
+    ...(rc ? [['└ 로컬', rcLine(rc.local)], ...(rc.remote ? [['└ 외부', rcLine(rc.remote)]] : [])] : []),
+  ]);
+  $('tierRun').onclick = async () => { $('bkMsg').textContent = '클립 옮기는 중…'; const r = await api('/api/admin/tier/run', { method:'POST' }); $('bkMsg').textContent = r.error ? r.error : `${r.moved || 0}개 옮김`; loadOps(); };
   $('bkList').innerHTML = s.backup.files.map((f) => `<div class="kv"><span>${esc(f.file)}</span><span>${mb(f.size)} <a class="btn sm" href="/api/admin/backups/${encodeURIComponent(f.file)}" download>받기</a></span></div>`).join('') || `<div class="mut">${esc(s.backup.dir)} 에 백업이 없습니다</div>`;
   const lines = $('opsErrOnly').checked ? s.logs.filter((l) => l.err) : s.logs;
   $('opsLogs').textContent = lines.slice(-200).reverse().map((l) => `${new Date(l.ts * 1000).toLocaleString('ko-KR', { hour12:false })}  ${l.err ? '⚠ ' : ''}${l.line}`).join('\n') || '(로그 없음)';
@@ -2269,6 +2448,7 @@ $('bkRun').onclick = async () => {
   $('bkMsg').textContent = r.error ? '실패: ' + r.error : `완료 · ${mb(r.size)} · ${r.ms}ms`;
   loadOps();
 };
+$('rcRun').onclick = async () => { $('bkMsg').textContent = '복원 점검 중…'; const r = await api('/api/admin/restore-check', { method:'POST' }); $('bkMsg').textContent = r.ok ? '복원 점검 통과' : '복원 점검 실패'; loadOps(); };
 $('opsReload').onclick = loadOps; $('opsErrOnly').onchange = loadOps;
 
 // ---------- 웹 푸시 ----------

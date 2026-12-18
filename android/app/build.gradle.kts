@@ -12,9 +12,11 @@ android {
         minSdk = 29          // WifiNetworkSpecifier(카메라 Wi-Fi 로컬 연결) 최소 API
         targetSdk = 35
         versionCode = (System.getenv("VERSION_CODE") ?: "27").toInt()   // CI가 빌드 번호로 채움
-        versionName = "0.17.0"
+        versionName = "0.18.0"
         // 사람 감지 라이브러리(MediaPipe)가 ABI마다 10~20MB → 실제 폰(64비트 ARM)용만 넣는다
-        ndk { abiFilters += listOf("arm64-v8a") }
+        // 에뮬레이터 전 구간 테스트(5차 7)는 -PdashpicAbis=x86_64 로 x86_64만 넣어 빌드
+        ndk { abiFilters += ((project.findProperty("dashpicAbis") as String?) ?: "arm64-v8a").split(",") }
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     // 고정 서명 키: CI가 GitHub 비밀값(DASHPIC_KEYSTORE_B64/PASS)을 파일로 풀어 경로를 넘긴다.
     // 같은 키로 서명해야 새 버전을 덮어 설치(자동 업데이트)할 수 있다. 없으면 기본 디버그 키.
@@ -65,4 +67,7 @@ dependencies {
     implementation("com.google.android.gms:play-services-location:21.3.0")
     implementation("com.google.mediapipe:tasks-vision:0.10.14")   // 사람 감지(EfficientDet-Lite0, 폰 안에서)
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:core-ktx:1.6.1")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }

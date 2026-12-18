@@ -1,0 +1,264 @@
+// 5차 통합 테스트: 1 명령 검증표, 2 데이터 예산, 3 장애 감시 설정 전달, 4 2단계 인증·로그인 기기,
+// 5 외부 사본(폴더·가짜 S3)·복원 점검, 6 클립 계층화(폴더·S3), 8 차량 여러 대(관문 ↔ 차 허브), 9 운행기록부 엑셀
+// 자기 서버 두 개(관문 + 차 허브 c2)를 직접 띄운다. 사용: node test/e2e10.js .   (env E2E10_DATA, E2E10_PORT)
+const http = require('http'), fs = require('fs'), path = require('path'), assert = require('assert'), cp = require('child_process'), crypto = require('crypto');
+const ROOT = path.resolve(process.argv[2] || '.');
+const WebSocket = require(path.join(ROOT, 'node_modules/ws'));
+const totp = require(path.join(ROOT, 'src/totp'));
+const DATA = process.env.E2E10_DATA || fs.mkdtempSync('/tmp/dp10-'), PA = +(process.env.E2E10_PORT || 8399), PB = PA + 1;
+const A = `http://127.0.0.1:${PA}`, B = `http://127.0.0.1:${PB}`;
+const SECRET = crypto.randomBytes(32).toString('hex');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (f, ms = 20000) => { const t = Date.now(); while (Date.now() - t < ms) { const v = await f(); if (v) return v; await sleep(250); } return null; };
+const SAMPLE = fs.readFileSync(path.join(__dirname, 'sample.mp4'));
+const dayOf = (n) => `${n.slice(2, 6)}-${n.slice(6, 8)}-${n.slice(8, 10)}`;
+const kstName = (kind, ts, c) => `${kind}${new Date((ts + 9 * 3600) * 1000).toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15)}-${String(c).padStart(6, '0')}F.MP4`;
+let cookie = '';
+const req = (base, method, p, { body, headers = {}, ck } = {}) => new Promise((ok, no) => {
+  const c = ck === undefined ? cookie : ck;
+  const r = http.request(base + p, { method, headers: { ...(c ? { cookie: c } : {}), ...headers } }, (res) => {
+    const a = []; res.on('data', (x) => a.push(x)); res.on('end', () => { const b = Buffer.concat(a); let j = null; try { j = JSON.parse(b.toString()); } catch {} ok({ code: res.statusCode, h: res.headers, raw: b, json: j }); });
+  });
+  r.on('error', no); if (body) r.write(body); r.end();
+});
+const jsonb = (o) => ({ body: JSON.stringify(o), headers: { 'content-type': 'application/json' } });
+const form = (o) => ({ body: new URLSearchParams(o).toString(), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+const kvOf = (dir, k) => JSON.parse(cp.execSync(`python3 -c "import sqlite3;r=sqlite3.connect('${dir}/dashpic.db').execute(\\"select v from kv where k='${k}'\\").fetchone();print(r[0] if r else 'null')"`).toString());
+
+// ---- 가짜 S3(경로 방식): PUT/GET/DELETE 객체, ListObjectsV2. 서명 형식만 확인
+const store = new Map(); const s3log = [];
+const s3 = http.createServer((q, s) => {
+  const a = []; q.on('data', (x) => a.push(x)); q.on('end', () => {
+    const u = new URL(q.url, 'http://x'); s3log.push({ m: q.method, p: u.pathname, auth: q.headers.authorization, sha: q.headers['x-amz-content-sha256'] });
+    if (!/^AWS4-HMAC-SHA256 Credential=AK\/\d{8}\/auto\/s3\/aws4_request, SignedHeaders=[a-z0-9;-]+, Signature=[0-9a-f]{64}$/.test(q.headers.authorization || '')) { s.statusCode = 403; return s.end('<Error><Code>SignatureDoesNotMatch</Code></Error>'); }
+    if (!u.pathname.startsWith('/bkt')) { s.statusCode = 404; return s.end('<Error><Code>NoSuchBucket</Code></Error>'); }
+    const key = decodeURIComponent(u.pathname.slice(5));
+    if (q.method === 'PUT') { store.set(key, Buffer.concat(a)); return s.end(); }
+    if (q.method === 'DELETE') { store.delete(key); s.statusCode = 204; return s.end(); }
+    if (q.method === 'GET' && u.searchParams.get('list-type') === '2') {
+      const pre = u.searchParams.get('prefix') || '';
+      const items = [...store].filter(([k]) => k.startsWith(pre)).map(([k, v]) => `<Contents><Key>${k}</Key><Size>${v.length}</Size></Contents>`).join('');
+      return s.end(`<?xml version="1.0"?><ListBucketResult><IsTruncated>false</IsTruncated>${items}</ListBucketResult>`);
+    }
+    if (q.method === 'GET') { const v = store.get(key); if (!v) { s.statusCode = 404; return s.end('<Error><Code>NoSuchKey</Code></Error>'); } return s.end(v); }
+    s.statusCode = 405; s.end();
+  });
+}).listen(0);
+const S3URL = `http://127.0.0.1:${s3.address().port}`;
+
+const procs = [];
+function start(name, extra) {
+  const dir = path.join(DATA, name); fs.mkdirSync(dir, { recursive: true });
+  const p = cp.spawn(process.execPath, ['--no-warnings', 'server.js', '#e2e10'], { cwd: ROOT, env: { ...process.env, DATA_DIR: dir, MEDIAMTX_API: 'http://127.0.0.1:1', MEDIAMTX_HLS: 'http://127.0.0.1:1', MEDIAMTX_WEBRTC: 'http://127.0.0.1:1', ...extra }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const logf = fs.createWriteStream(path.join(DATA, name + '.log')); p.stdout.pipe(logf); p.stderr.pipe(logf);
+  procs.push(p); return dir;
+}
+const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch {} s3.close(); };
+
+(async () => {
+  try {
+    const DA = start('gw', { PORT: String(PA), RTSP_TUNNEL_PORT: '18754', HTTP_TUNNEL_PORT: '18380', GATEWAY_SECRET: SECRET, CAR_HUBS: JSON.stringify({ c2: B }) });
+    const DB = start('c2', { PORT: String(PB), RTSP_TUNNEL_PORT: '18755', HTTP_TUNNEL_PORT: '18381', GATEWAY_SECRET: SECRET, CAR_ID: 'c2', BASE_PATH: '/car/c2', PUBLIC_URL: 'https://dashpic.example/car/c2' });
+    assert(await until(async () => (await req(A, 'GET', '/healthz', { ck: '' }).catch(() => ({}))).code === 200 && (await req(B, 'GET', '/healthz', { ck: '' }).catch(() => ({}))).code === 200), '서버 시작');
+    const code = fs.readFileSync(path.join(DA, 'control/setup-code.txt'), 'utf8').trim();
+    let r = await req(A, 'POST', '/setup', form({ code, user: 'admin', pass: 'password123' }));
+    cookie = r.h['set-cookie'][0].split(';')[0];
+    const tokA = kvOf(DA, 'agentToken');
+    const H = { authorization: 'Bearer ' + tokA };
+
+    // ---------------- 1 명령 검증표 ----------------
+    const msgs = [];
+    const ws = new WebSocket(A.replace('http', 'ws') + '/agent', { headers: H });
+    ws.on('message', (d, bin) => { if (bin) return; const m = JSON.parse(d); msgs.push(m);
+      if (m.t === 'cmd' && m.op) ws.send(JSON.stringify({ t: 'cmdres', id: m.id, ok: true, result: m.op + ':' + (m.id ? 'ok' : '') + (m.op === 'unblock' ? ':' + m.extra?.id : '') })); });
+    await new Promise((ok) => ws.on('open', ok)); await sleep(200);
+    const send = (o) => ws.send(JSON.stringify(o));
+    send({ t: 'camVerify', items: [
+      { cgi: 'setspeakermute.cgi', key: 'volum_mute_enable', value: '1', verdict: 'VERIFIED', ok: 3, fail: 0, unk: 0, streak: 0, ts: 1, blocked: false },
+      { cgi: 'setadasattr.cgi', key: 'adas_fcw', value: '1', verdict: 'MISMATCH', ok: 0, fail: 2, unk: 0, streak: 2, ts: 2, blocked: true },
+      { cgi: 'rm -rf.cgi', key: 'x', verdict: 'VERIFIED' }, { cgi: 'a.cgi', key: 'k', verdict: 'BOGUS' }] });
+    r = await until(async () => { const x = await req(A, 'GET', '/api/camverify'); return x.json.items?.length ? x : null; });
+    assert.strictEqual(r.json.items.length, 2, '형식 틀린 항목은 버림');
+    assert(r.json.items.find((x) => x.key === 'adas_fcw').blocked);
+    r = await req(A, 'POST', '/api/feature', jsonb({ op: 'unblock', id: 'x;rm' })); assert.strictEqual(r.code, 400);
+    r = await req(A, 'POST', '/api/feature', jsonb({ op: 'unblock', id: 'setadasattr.cgi|adas_fcw' })); assert(r.json.ok, JSON.stringify(r.json) + JSON.stringify(msgs.map((m) => m.t + ':' + (m.op || ''))));
+    assert.strictEqual(msgs.find((m) => m.op === 'unblock').item, 'setadasattr.cgi|adas_fcw', '항목이 폰에 전달(명령 id와 겹치지 않게 item)');
+    r = await req(A, 'POST', '/api/feature', jsonb({ op: 'verify' })); assert(r.json.ok);
+    console.log('OK 1 명령 검증표(저장·형식 검증·풀기·검증 요청 전달)');
+
+    // ---------------- 2 데이터 예산 · 3 장애 감시 설정 ----------------
+    r = await req(A, 'PUT', '/api/admin/settings', jsonb({ phone: { monthBudgetMb: 5000 }, ntfyUrl: 'https://ntfy.sh/dp-test', watchAfterMin: 7 })); assert.strictEqual(r.code, 200, JSON.stringify(r.json));
+    let cfgMsg = await until(() => msgs.filter((m) => m.t === 'config').at(-1)?.monthBudgetMb === 5000 && msgs.filter((m) => m.t === 'config').at(-1));
+    assert(cfgMsg, '예산이 폰에 전달'); assert.strictEqual(cfgMsg.watchNtfy, 'https://ntfy.sh/dp-test', '감시 ntfy: 따로 없으면 알림 ntfy'); assert.strictEqual(cfgMsg.watchAfterMin, 7);
+    r = await req(A, 'PUT', '/api/admin/settings', jsonb({ watchNtfyUrl: 'https://ntfy.sh/other', watchNtfyToken: 'tk' }));
+    cfgMsg = await until(() => msgs.filter((m) => m.t === 'config').at(-1)?.watchNtfy === 'https://ntfy.sh/other' && msgs.filter((m) => m.t === 'config').at(-1));
+    assert(cfgMsg && cfgMsg.watchNtfyToken === 'tk');
+    r = await req(A, 'PUT', '/api/admin/settings', jsonb({ watchAfterMin: 1 })); assert.strictEqual(r.code, 400);
+    send({ t: 'status', ts: Math.floor(Date.now() / 1000), battery: 80, charging: true, monthBytes: 4.2e9, monthUp: 3e9, monthTun: 1.2e9, monthOs: 4.1e9, monthBudgetMb: 5000, dataStage: 'events' });
+    r = await until(async () => { const x = await req(A, 'GET', '/api/admin/status'); return x.json.dataMonth ? x : null; });
+    assert.strictEqual(r.json.dataMonth.stage, 'events'); assert.strictEqual(r.json.dataMonth.bytes, 4.2e9);
+    assert(Object.values(r.json.dataDays).includes(4.2e9));
+    console.log('OK 2 월 데이터 예산(폰 전달·사용량 기록) · 3 서버 불통 알림 설정 전달');
+
+    // ---------------- 9 운행기록부 ----------------
+    const t0 = Math.floor(Date.now() / 1000) - 7200;
+    for (let i = 0; i < 40; i++) send({ t: 'gps', src: 'cam', ts: t0 + i * 5, fix: true, lat: 37.50 + i * 0.0005, lon: 127.0, kmh: 40 });
+    await sleep(600);
+    r = await req(A, 'GET', '/api/trips?day=' + new Date((t0 + 9 * 3600) * 1000).toISOString().slice(0, 10));
+    const trip = (Array.isArray(r.json) ? r.json : r.json.trips || [])[0]; assert(trip, '주행 생성: ' + JSON.stringify(r.json).slice(0, 200));
+    r = await req(A, 'PUT', '/api/trips/' + trip.id, jsonb({ tag: '업무', note: '고객사 방문' })); assert(r.json.ok);
+    const month = new Date((t0 + 9 * 3600) * 1000).toISOString().slice(0, 7);
+    r = await req(A, 'PUT', '/api/admin/settings', jsonb({ logbookCarType: '모델 Y', logbookPlate: '12가3456', logbookCorp: '테스트', logbookUser: '홍길동', odoBaseKm: 10000, odoBaseDay: `${month}-01` }));
+    assert.strictEqual(r.code, 200, JSON.stringify(r.json));
+    r = await req(A, 'PUT', '/api/admin/settings', jsonb({ odoBaseDay: '2026/01/01' })); assert.strictEqual(r.code, 400);
+    r = await req(A, 'GET', `/api/logbook.xlsx?from=${month}&to=${month}`);
+    assert.strictEqual(r.code, 200); assert.strictEqual(r.raw.subarray(0, 2).toString(), 'PK');
+    const x = r.raw.toString('utf8');   // 무압축 zip이라 XML이 그대로 보임
+    for (const want of ['업무용승용차 운행기록부', '12가3456', '모델 Y', '홍길동', '⑪ 사업연도 총주행 거리', '⑬ 업무사용비율', '고객사 방문', 'SUM(F8:F8)']) assert(x.includes(want), 'xlsx에 ' + want);
+    const km = Math.round(trip.dist_m / 100) / 10;
+    assert(x.includes(`<v>${km}</v>`), '주행거리 ' + km);
+    assert(x.includes('<v>10000</v>'), '⑤ 기준 계기판(그달 1일 기준이고 그 앞 주행 없음)');
+    r = await req(A, 'GET', `/api/logbook/summary?year=${month.slice(0, 4)}`);
+    const mo = r.json.months.find((m) => m.month === month);
+    assert.strictEqual(mo.businessKm, km); assert.strictEqual(mo.ratio, 100);
+    r = await req(A, 'GET', '/api/logbook.xlsx?from=2026-13&to=2026-14'); assert.strictEqual(r.code, 400);
+    console.log('OK 9 운행기록부(국세청 서식 ①~⑬·업무 거리·기준 계기판·요약)');
+
+    // ---------------- 5 외부 사본(폴더) · 복원 점검 ----------------
+    r = await req(A, 'PUT', '/api/admin/settings', jsonb({ offsiteType: 'dir', offsiteDir: path.join(DA, 'offsite') })); assert.strictEqual(r.code, 400, '암호 없이 켜면 거부');
+    r = await req(A, 'PUT', '/api/admin/settings', jsonb({ offsiteType: 'dir', offsiteDir: path.join(DA, 'offsite'), offsitePass: 'short' })); assert.strictEqual(r.code, 400, '짧은 암호 거부');
+    r = await req(A, 'PUT', '/api/admin/settings', jsonb({ offsiteType: 'dir', offsiteDir: path.join(DA, 'offsite'), offsitePass: 'correct horse battery', offsiteKeep: 2 })); assert.strictEqual(r.code, 200);
+    for (let i = 0; i < 3; i++) { r = await req(A, 'POST', '/api/admin/backups'); assert(!r.json.error); await sleep(1100); }
+    r = await until(async () => { const s = await req(A, 'GET', '/api/admin/status'); return s.json.backup.offsite?.file && fs.readdirSync(path.join(DA, 'offsite')).length === 2 ? s : null; }, 30000);
+    assert(r, '외부 사본 2개(보관 개수)');
+    const enc = fs.readFileSync(path.join(DA, 'offsite', r.json.backup.offsite.file));
+    assert.strictEqual(enc.subarray(0, 5).toString(), 'DPBK1'); assert(!enc.includes(Buffer.from('SQLite format 3')), '암호화됨');
+    r = await req(A, 'POST', '/api/admin/restore-check');
+    assert(r.json.ok && r.json.local.ok && r.json.remote.ok, JSON.stringify(r.json));
+    assert(r.json.remote.counts.trips >= 1 && r.json.remote.admin);
+    r = await req(A, 'PUT', '/api/admin/settings', jsonb({ offsitePass: 'a different passphrase' }));
+    r = await req(A, 'POST', '/api/admin/restore-check');
+    assert(!r.json.ok && r.json.local.ok && /암호/.test(r.json.remote.err), '틀린 암호면 외부 복원 실패로 보고');
+    console.log('OK 5 외부 사본(폴더·암호화·보관 개수)·복원 점검(로컬·외부, 틀린 암호 감지)');
+
+    // ---------------- 5 외부 사본(가짜 S3) ----------------
+    r = await req(A, 'PUT', '/api/admin/settings', jsonb({ offsiteType: 's3', offsitePass: 'correct horse battery', s3Endpoint: S3URL, s3Region: 'auto', s3Bucket: 'bkt', s3Prefix: 'dp', s3Key: 'AK', s3Secret: 'SK' }));
+    assert.strictEqual(r.code, 200, JSON.stringify(r.json));
+    r = await req(A, 'POST', '/api/admin/backups');
+    assert(await until(() => [...store.keys()].some((k) => /^dp\/dashpic-.*\.db\.enc$/.test(k)), 30000), 'S3에 올라감');
+    assert(s3log.some((l) => l.m === 'PUT' && l.sha === 'UNSIGNED-PAYLOAD'));
+    r = await req(A, 'POST', '/api/admin/restore-check'); assert(r.json.ok && r.json.remote.ok, JSON.stringify(r.json));
+    console.log('OK 5 외부 사본(S3 서명 V4·스트리밍 업로드·복원 점검)');
+
+    // ---------------- 6 클립 계층화 ----------------
+    const old = Math.floor(Date.now() / 1000) - 40 * 86400;
+    const n1 = kstName('EV', old, 901), n2 = kstName('EV', old + 120, 902);
+    for (const n of [n1, n2]) { r = await req(A, 'POST', `/api/upload?name=${n}&offset=0&total=${SAMPLE.length}`, { body: SAMPLE, headers: { ...H, 'content-type': 'application/octet-stream' }, ck: '' }); assert.strictEqual(r.code, 200, JSON.stringify(r.json)); }
+    r = await req(A, 'PUT', '/api/admin/settings', jsonb({ tierType: 'dir', tierDir: path.join(DA, 'nas'), tierAfterDays: 30, retainDaysEvent: 180 })); assert.strictEqual(r.code, 200, JSON.stringify(r.json));
+    r = await req(A, 'POST', '/api/admin/tier/run'); assert.strictEqual(r.json.moved, 2, JSON.stringify(r.json));
+    assert(!fs.existsSync(path.join(DA, 'clips', dayOf(n1), n1)), '로컬 원본 지움'); assert(fs.existsSync(path.join(DA, 'nas', n1)));
+    r = await req(A, 'GET', '/clips/' + n1); assert.strictEqual(r.code, 200); assert(r.raw.equals(SAMPLE), '폴더에서 재생');
+    r = await req(A, 'GET', '/clips/' + n1, { headers: { range: 'bytes=0-99' } }); assert.strictEqual(r.code, 206);
+    r = await req(A, 'GET', `/api/upload/status?name=${n1}`, { headers: H, ck: '' });
+    r = await req(A, 'POST', `/api/upload?name=${n1}&offset=0&total=${SAMPLE.length}`, { body: SAMPLE, headers: { ...H, 'content-type': 'application/octet-stream' }, ck: '' });
+    assert(r.json.tiered, '옮긴 원본은 다시 받지 않음');
+    // S3 계층화
+    const n3 = kstName('EV', old + 240, 903);
+    r = await req(A, 'POST', `/api/upload?name=${n3}&offset=0&total=${SAMPLE.length}`, { body: SAMPLE, headers: { ...H, 'content-type': 'application/octet-stream' }, ck: '' });
+    r = await req(A, 'PUT', '/api/admin/settings', jsonb({ tierType: 's3', tierS3Prefix: 'clips' })); assert.strictEqual(r.code, 200);
+    r = await req(A, 'POST', '/api/admin/tier/run'); assert.strictEqual(r.json.moved, 1, JSON.stringify(r.json));
+    assert(store.has(`clips/${n3}.enc`) && !store.get(`clips/${n3}.enc`).includes(SAMPLE.subarray(0, 64)), 'S3에는 암호화본');
+    r = await req(A, 'GET', '/clips/' + n3); assert.strictEqual(r.code, 200); assert(r.raw.equals(SAMPLE), 'S3에서 받아 풀어 재생');
+    assert(fs.existsSync(path.join(DA, 'tiercache', n3)), '재생 캐시');
+    r = await req(A, 'GET', '/api/admin/status'); assert(r.json.tier.byTier.find((t) => t.tier === 'dir').n === 2 && r.json.tier.byTier.find((t) => t.tier === 's3').n === 1);
+    console.log('OK 6 클립 계층화(폴더 이동·S3 암호화·재생·Range·재업로드 방지)');
+
+    // ---------------- 8 차량 여러 대 ----------------
+    r = await req(A, 'POST', '/api/admin/cars', jsonb({ id: 'Bad Id', name: 'x' })); assert.strictEqual(r.code, 400);
+    r = await req(A, 'POST', '/api/admin/cars', jsonb({ id: 'c2', name: '아내 차' })); assert.strictEqual(r.code, 200, JSON.stringify(r.json));
+    const ctl = JSON.parse(fs.readFileSync(path.join(DA, 'control/cars.json'), 'utf8'));
+    assert.strictEqual(ctl.secret, SECRET); assert.deepStrictEqual(ctl.cars.map((c) => [c.id, c.n]), [['c2', 1]]);
+    assert(fs.readdirSync(path.join(DA, 'control/requests')).some((f) => fs.readFileSync(path.join(DA, 'control/requests', f), 'utf8').includes('cars_apply')), '에이전트에 적용 요청');
+    r = await req(A, 'GET', '/garage/cars'); assert.deepStrictEqual(r.json.cars.map((c) => c.id), ['main', 'c2']);
+    r = await req(A, 'GET', '/car/c2/api/me'); assert.strictEqual(r.code, 200); assert.deepStrictEqual([r.json.car, r.json.role, r.json.user], ['c2', 'admin', 'admin'], '차 허브가 관문 로그인을 믿음');
+    r = await req(A, 'GET', '/car/c2/api/me', { ck: '' }); assert.strictEqual(r.code, 401, '관문 로그인 없으면 거절');
+    r = await req(B, 'GET', '/api/me', { ck: '', headers: { 'x-dashpic-gw': 'f'.repeat(64), 'x-dashpic-role': 'admin', 'x-dashpic-user': 'evil' } }); assert.strictEqual(r.code, 401, '비밀이 틀리면 차 허브도 거절');
+    r = await req(B, 'GET', '/api/admin/settings', { ck: '', headers: { 'x-dashpic-gw': SECRET, 'x-dashpic-role': 'video', 'x-dashpic-user': 'kid' } }); assert.strictEqual(r.code, 403, '가족 역할 제한은 차 허브에서도');
+    r = await req(A, 'GET', '/car/c2/'); assert.strictEqual(r.code, 200);
+    const html = r.raw.toString(); assert(html.includes("'/car/c2/api/stream'") && html.includes("'/car/c2/api/feature'") && !/["'`(]\/(api|clips|posters|hls)\//.test(html), '경로를 차 아래로(남은 절대 경로 없음)');
+    assert(html.includes("'/garage/cars'") && html.includes("'/login'"), '관문 경로는 그대로');
+    const csp = r.h['content-security-policy']; const h0 = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)][0][1];
+    assert(csp.includes(crypto.createHash('sha256').update(h0).digest('base64')), 'CSP 해시도 바뀐 내용으로');
+    r = await req(A, 'GET', '/car/nope/api/me'); assert.strictEqual(r.code, 404);
+    // 차 허브 폰: 관문 /car/c2/agent 로 연결·업로드
+    const tokB = kvOf(DB, 'agentToken'); assert(tokB && tokB !== tokA);
+    const wsB = new WebSocket(A.replace('http', 'ws') + '/car/c2/agent', { headers: { authorization: 'Bearer ' + tokB } });
+    const msgsB = []; wsB.on('message', (d, bin) => { if (!bin) try { msgsB.push(JSON.parse(d)); } catch {} });
+    await new Promise((ok, no) => { wsB.on('open', ok); wsB.on('unexpected-response', (_q, rr) => no(new Error('HTTP ' + rr.statusCode))); wsB.on('error', no); });
+    await assert.rejects(new Promise((ok, no) => { const w = new WebSocket(A.replace('http', 'ws') + '/car/c2/agent', { headers: H }); w.on('open', ok); w.on('unexpected-response', (_q, rr) => no(new Error('HTTP ' + rr.statusCode))); w.on('error', no); }), /401/, '다른 차의 토큰은 거절');
+    const cfgB = await until(() => msgsB.find((m) => m.t === 'config'));
+    assert(cfgB && cfgB.publicUrl === 'https://dashpic.example/car/c2', '차 허브가 폰에 설정 보냄(주소는 /car/c2)');
+    const now2 = Math.floor(Date.now() / 1000), nB = kstName('EV', now2 - 300, 777);
+    r = await req(A, 'POST', `/car/c2/api/upload?name=${nB}&offset=0&total=${SAMPLE.length}`, { body: SAMPLE, headers: { authorization: 'Bearer ' + tokB, 'content-type': 'application/octet-stream' }, ck: '' });
+    assert.strictEqual(r.code, 200, JSON.stringify(r.json));
+    assert(fs.existsSync(path.join(DB, 'clips', dayOf(nB), nB)), '차 허브 데이터 폴더에 저장');
+    assert(!fs.existsSync(path.join(DA, 'clips', dayOf(nB), nB)), '첫 차 폴더에는 없음');
+    r = await req(A, 'GET', '/car/c2/api/clips'); assert(JSON.stringify(r.json).includes(nB), '차 허브 목록');
+    r = await req(A, 'GET', '/api/clips'); assert(!JSON.stringify(r.json).includes(nB), '첫 차 목록에는 없음');
+    r = await req(A, 'GET', '/car/c2/clips/' + nB, { headers: { range: 'bytes=0-9' } }); assert.strictEqual(r.code, 206, '영상 Range 중계');
+    r = await req(A, 'GET', '/car/c2/api/admin/status'); assert.strictEqual(r.json.agent, true, '차 허브에 폰 연결됨');
+    r = await req(A, 'GET', '/car/c2/api/admin/cars'); assert.strictEqual(r.code, 400, '차 추가는 관문에서만');
+    r = await req(A, 'POST', '/car/c2/api/admin/backups', { headers: { origin: 'https://evil.example' } }); assert.strictEqual(r.code, 403, 'CSRF 막기(관문)');
+    wsB.close();
+    r = await req(A, 'DELETE', '/api/admin/cars?id=c2'); assert(r.json.ok);
+    r = await req(A, 'GET', '/car/c2/api/me'); assert.strictEqual(r.code, 404, '뺀 차는 중계 안 함');
+    console.log('OK 8 차량 여러 대(관문 로그인 공유·경로 재작성·CSP·폰 웹소켓·업로드·데이터 분리·역할·CSRF)');
+
+    // ---------------- 4 2단계 인증 · 로그인 기기 ----------------
+    const Hb = { authorization: 'Basic ' + Buffer.from('admin:password123').toString('base64') };
+    r = await req(A, 'GET', '/api/state', { ck: '', headers: Hb }); assert.strictEqual(r.code, 200, 'Basic 인증(2단계 끄면 됨)');
+    r = await req(A, 'POST', '/api/admin/2fa/setup'); assert(r.json.secret && r.json.svg.startsWith('<svg') && r.json.uri.startsWith('otpauth://totp/'));
+    const sec = r.json.secret;
+    r = await req(A, 'POST', '/api/admin/2fa/enable', jsonb({ code: '000000' })); assert.strictEqual(r.code, 400);
+    r = await req(A, 'POST', '/api/admin/2fa/enable', jsonb({ code: totp.hotp(sec, totp.counterAt()) })); assert.strictEqual(r.json.recovery.length, 10);
+    const rec = r.json.recovery;
+    r = await req(A, 'GET', '/api/state', { ck: '', headers: Hb }); assert.strictEqual(r.code, 401, '2단계 켜면 Basic 인증 끔');
+    r = await req(A, 'POST', '/login', { ...form({ user: 'admin', pass: 'password123' }), ck: '' });
+    assert.strictEqual(r.h.location, '/login?step=otp'); assert(!r.h['set-cookie'].some((c) => c.startsWith('dp_s=')), '비밀번호만으로는 세션 없음');
+    const pend = r.h['set-cookie'].find((c) => c.startsWith('dp_p=')).split(';')[0];
+    r = await req(A, 'POST', '/login', { ...form({ otp: '123456' }), ck: pend }); assert.strictEqual(r.h.location, '/login?step=otp&e=otp');
+    r = await req(A, 'POST', '/login', { ...form({ otp: totp.hotp(sec, totp.counterAt()) }), ck: '' }); assert.strictEqual(r.h.location, '/login?e=expired', '대기 쿠키 없으면 처음부터');
+    r = await req(A, 'POST', '/login', { ...form({ otp: totp.hotp(sec, totp.counterAt()) }), ck: pend });
+    assert.strictEqual(r.h.location, '/login?step=otp&e=otp', '켤 때 쓴 코드는 다시 못 씀(재사용 방지)');
+    r = await req(A, 'POST', '/login', { ...form({ otp: rec[0] }), ck: pend });
+    assert.strictEqual(r.h.location, '/'); const c2 = r.h['set-cookie'].find((c) => c.startsWith('dp_s=')).split(';')[0];
+    r = await req(A, 'POST', '/login', { ...form({ user: 'admin', pass: 'password123' }), ck: '' });
+    const pend2 = r.h['set-cookie'].find((c) => c.startsWith('dp_p=')).split(';')[0];
+    r = await req(A, 'POST', '/login', { ...form({ otp: rec[0] }), ck: pend2 }); assert.strictEqual(r.h.location, '/login?step=otp&e=otp', '복구 코드는 한 번만');
+    r = await req(A, 'GET', '/api/admin/2fa'); assert.strictEqual(r.json.recoveryLeft, 9);
+    r = await req(A, 'GET', '/api/admin/sessions'); assert(r.json.sessions.length >= 2 && r.json.sessions.filter((s) => s.current).length === 1);
+    const other = r.json.sessions.find((s) => !s.current);
+    r = await req(A, 'GET', '/api/state', { ck: c2 }); assert.strictEqual(r.code, 200);
+    r = await req(A, 'DELETE', '/api/admin/sessions?id=others'); assert(r.json.removed >= 1);
+    r = await req(A, 'GET', '/api/state', { ck: c2 }); assert.strictEqual(r.code, 401, '원격 로그아웃');
+    r = await req(A, 'GET', '/api/state'); assert.strictEqual(r.code, 200, '이 기기는 그대로');
+    assert(other);
+    r = await req(A, 'GET', '/logout'); r = await req(A, 'GET', '/api/state'); assert.strictEqual(r.code, 401, '로그아웃하면 세션 삭제');
+    // 다시 로그인(복구 코드) → 끄기
+    r = await req(A, 'POST', '/login', { ...form({ user: 'admin', pass: 'password123' }), ck: '' });
+    const pend3 = r.h['set-cookie'].find((c) => c.startsWith('dp_p=')).split(';')[0];
+    r = await req(A, 'POST', '/login', { ...form({ otp: rec[1] }), ck: pend3 }); cookie = r.h['set-cookie'].find((c) => c.startsWith('dp_s=')).split(';')[0];
+    r = await req(A, 'POST', '/api/admin/2fa/disable', jsonb({ pass: 'password123', code: '000000' })); assert.strictEqual(r.code, 400);
+    r = await req(A, 'POST', '/api/admin/2fa/disable', jsonb({ pass: 'password123', code: rec[2] })); assert(r.json.ok);
+    r = await req(A, 'GET', '/api/state', { ck: '', headers: Hb }); assert.strictEqual(r.code, 200, '끄면 Basic 다시');
+    console.log('OK 4 2단계 인증(설정·로그인 2단계·재사용 방지·복구 코드·Basic 차단·끄기)·로그인 기기(목록·원격 로그아웃)');
+
+    ws.close();
+    console.log('E2E10 PASS');
+    stopAll(); process.exit(0);
+  } catch (e) {
+    console.error('E2E10 FAIL', e);
+    for (const n of ['gw', 'c2']) { try { console.error(`---- ${n}.log`); console.error(fs.readFileSync(path.join(DATA, n + '.log'), 'utf8').split('\n').slice(-25).join('\n')); } catch {} }
+    stopAll(); process.exit(1);
+  }
+})();

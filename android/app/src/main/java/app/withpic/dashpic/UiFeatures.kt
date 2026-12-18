@@ -413,6 +413,42 @@ internal fun FeaturesScreen(st: UiState, prefs: Prefs, pad: PaddingValues) {
             }
         }
 
+        // 5차 2 데이터 예산
+        item {
+            Panel("LTE 데이터 · 월 예산") {
+                Kv("이번 달", f.data ?: "-")
+                Hint("앱이 LTE로 쓴 양(업로드·라이브)입니다. 웹 관리 → 폰 동작에서 월 예산을 정하면 80%부터 일반·후방 업로드를 멈추고, 100%를 넘으면 충격·주차도 경량본만 올립니다(원본은 다음 달 1일에 이어서).")
+            }
+        }
+
+        // 5차 1 명령 검증표
+        item {
+            Panel("대시캠 명령 검증표") {
+                Hint("대시캠 설정을 바꾸면 같은 값을 다시 읽어 실제로 바뀌었는지 확인합니다. 자동 기능(조용한 모드·ADAS·장소 프로필·주차 감시)의 명령이 ${FeatLogic.BLOCK_STREAK}번 연속 적용되지 않으면 그 명령은 자동으로 보내지 않습니다. '지금 검증'은 지금 값을 같은 값으로 다시 써 보므로 설정이 바뀌지 않습니다(정차 중).")
+                f.verify?.let { Kv("요약", it) }
+                val recs = remember(f.verify) { svc?.features?.verifyRecords() ?: emptyList() }
+                for (r in recs.take(30)) {
+                    val (label, col) = when (r.verdict) {
+                        FeatLogic.Verdict.VERIFIED -> "확인" to c.ok
+                        FeatLogic.Verdict.UNCONFIRMED -> "확인 불가" to c.muted
+                        FeatLogic.Verdict.MISMATCH -> "적용 안 됨" to c.bad
+                        FeatLogic.Verdict.REJECTED -> "거절" to c.bad
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("${r.cgi.removeSuffix(".cgi")} · ${r.key}", color = c.txt, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        if (r.blocked) Tag("자동 중지", c.bad)
+                        Spacer(Modifier.width(6.dp))
+                        Tag(label, col)
+                    }
+                }
+                if (recs.isEmpty()) Hint("아직 기록이 없습니다. '지금 검증'을 눌러 보세요.")
+                Buttons {
+                    Act("지금 검증", enabled = ready, primary = true) { exec("명령 검증") { it.verifyAll() } }
+                    if (recs.any { it.blocked }) Act("자동 중지 모두 풀기") { exec("다시 허용") { it.unblock("") } }
+                }
+            }
+        }
+
         // 10 주행 리포트
         item {
             Panel("⑩ 주행 리포트 · 운전 점수 · 증거 패키지") {

@@ -1,0 +1,36 @@
+name: server-watch
+# 5차 3 바깥에서 서버 확인: 30분마다 공개 주소의 /healthz를 본다(VM·인터넷·터널 어느 쪽이 죽어도 잡힘).
+#  - 실패하면 이 작업이 실패 → GitHub가 저장소 주인에게 실패 메일을 보낸다(설정 불필요).
+#  - 저장소 비밀값 DASHPIC_WATCH_NTFY(ntfy 주제 주소)가 있으면 그쪽으로도 푸시.
+#  - 주소는 deploy/watch-url.txt(기본 https://dashpic.withpic.app). GitHub는 60일 동안 저장소 활동이 없으면 예약 실행을 멈춘다.
+on:
+  schedule:
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with: { sparse-checkout: deploy/watch-url.txt, sparse-checkout-cone-mode: false }
+      - name: healthz
+        env:
+          NTFY: ${{ secrets.DASHPIC_WATCH_NTFY }}
+        run: |
+          URL=$(head -n1 deploy/watch-url.txt 2>/dev/null | tr -d '[:space:]'); URL=${URL:-https://dashpic.withpic.app}
+          ok=0
+          for i in 1 2 3; do   # 일시 오류는 넘긴다(1분 간격 3번)
+            code=$(curl -s -o /tmp/h.json -w '%{http_code}' --max-time 20 "$URL/healthz" || echo 000)
+            if [ "$code" = "200" ]; then ok=1; break; fi
+            sleep 60
+          done
+          if [ $ok = 1 ]; then echo "정상: $(cat /tmp/h.json)"; exit 0; fi
+          echo "::error::대시픽 서버 응답 없음($URL/healthz → HTTP $code)"
+          if [ -n "$NTFY" ]; then
+            curl -s --max-time 15 -H "Priority: 5" -H "Tags: rotating_light" "$NTFY?title=$(python3 -c 'import urllib.parse;print(urllib.parse.quote("대시픽 서버 응답 없음(GitHub 감시)"))')" \
+              -d "바깥(GitHub)에서 $URL/healthz 확인 실패(HTTP $code). VM·인터넷·Cloudflare 터널을 확인하세요." || true
+          fi
+          exit 1

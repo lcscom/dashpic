@@ -315,4 +315,55 @@ object FeatLogic {
         }
         fun clear() = cs.clear()
     }
+
+    // ======================= 5차 1 명령 검증표 =======================
+    enum class Verdict { VERIFIED, UNCONFIRMED, MISMATCH, REJECTED }
+
+    /** 설정 키를 다시 읽을 대시캠 명령(공식 앱 응답 구조 기준). 앞의 것부터 찾아 본다 */
+    fun readBackSources(key: String): List<String> = when {
+        key.startsWith("adas_") -> listOf("getadasattr.cgi")
+        key.startsWith("edog_") -> listOf("getedogattr.cgi")
+        key.startsWith("collision_") || key.startsWith("nomove_") || key.startsWith("parking_") || key == "voltage_threshold" ->
+            listOf("getparkingattr.cgi", "getAllMenu.cgi")
+        else -> listOf("getAllMenu.cgi")
+    }
+
+    /** 응답 JSON 문자열에서 키의 값(문자열·숫자 모두). 없으면 null */
+    fun fieldOf(body: String?, key: String): String? =
+        Regex("\"" + Regex.escape(key) + "\"\\s*:\\s*\"?([^\",}\\s]*)\"?").find(body ?: "")?.groupValues?.get(1)
+
+    private fun same(a: String, b: String): Boolean {
+        val x = a.trim().toDoubleOrNull(); val y = b.trim().toDoubleOrNull()
+        return if (x != null && y != null) x == y else a.trim().equals(b.trim(), ignoreCase = true)
+    }
+
+    /** 다시 읽은 값으로 판정: 값이 같으면 확인됨, 다르면 적용 안 됨, 키를 못 찾으면 확인 불가 */
+    fun readBack(key: String, want: String, bodies: List<String?>): Verdict {
+        for (b in bodies) { val v = fieldOf(b, key) ?: continue; return if (same(v, want)) Verdict.VERIFIED else Verdict.MISMATCH }
+        return Verdict.UNCONFIRMED
+    }
+
+    const val BLOCK_STREAK = 2
+    data class VRec(val cgi: String, val key: String, val value: String, val verdict: Verdict,
+                    val ok: Int, val fail: Int, val unk: Int, val streak: Int, val ts: Long, val blocked: Boolean)
+
+    /** 기록 갱신: 실패(거절·다름)가 BLOCK_STREAK번 연속이면 자동 기능에서 막는다. 확인되면 풀림. 확인 불가는 연속 횟수를 바꾸지 않음 */
+    fun nextRec(prev: VRec?, cgi: String, key: String, value: String, v: Verdict, ts: Long): VRec {
+        val bad = v == Verdict.MISMATCH || v == Verdict.REJECTED
+        val streak = when { bad -> (prev?.streak ?: 0) + 1; v == Verdict.VERIFIED -> 0; else -> prev?.streak ?: 0 }
+        val blocked = when { v == Verdict.VERIFIED -> false; streak >= BLOCK_STREAK -> true; else -> prev?.blocked ?: false }
+        return VRec(cgi, key, value, v, (prev?.ok ?: 0) + if (v == Verdict.VERIFIED) 1 else 0, (prev?.fail ?: 0) + if (bad) 1 else 0,
+            (prev?.unk ?: 0) + if (v == Verdict.UNCONFIRMED) 1 else 0, streak, ts, blocked)
+    }
+
+    /** 현재 설정을 같은 값으로 다시 써서 검증할 항목들(값을 바꾸지 않으므로 안전). 키 → (명령, 현재 값) */
+    fun verifyTargets(bodies: List<String?>): Map<String, Pair<String, String>> {
+        val out = LinkedHashMap<String, Pair<String, String>>()
+        val keys = listOf("collision_detection_enable", "collision_detection_sens", "voltage_threshold", "volume_level", "volum_mute_enable",
+            "speedUnit", "emergency_video_enable", "emergency_video_sens", "parking_activity_enable", "parking_activity_sens", "parking_light_enable")
+        val all = bodies.joinToString("\n") { it ?: "" }
+        for (k in keys) { val v = fieldOf(all, k) ?: continue; val c = restoreCgi(k) ?: continue; if (v.isNotEmpty()) out[k] = c to v }
+        for ((k, v) in switches("adas_", all) + switches("edog_", all)) restoreCgi(k)?.let { out[k] = it to v }
+        return out
+    }
 }

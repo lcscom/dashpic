@@ -121,6 +121,18 @@ class Prefs(ctx: Context) {
     var fHomeDone by str("fHomeDone", "")
     /** 증거로 받아 서버에 올릴 클립 이름(쉼표) — 정책·한도와 상관없이 올린다 */
     var fEvidence by str("fEvidence", "")
+    // 5차
+    var camVerify by str("camVerify", "{}")          // 1 명령 검증표(JSON: "cgi|키" → 기록)
+    var monthKey by str("monthKey", "")              // 2 이번 달(KST yyyy-MM)
+    var monthBytes by long("monthBytes", 0)          // 2 이번 달 LTE 사용량(폰 앱이 쓴 셀룰러 바이트)
+    var monthBudgetMb by long("monthBudgetMb", 0)    // 2 월 예산(MB, 0=없음) — 서버 설정이 내려줌
+    var dataStage by str("dataStage", "normal")      // 2 normal | events(80%↑) | lite(100%↑)
+    var watchNtfy by str("watchNtfy", "")            // 3 서버 불통 시 폰이 직접 알릴 ntfy 주소
+    var watchNtfyToken by str("watchNtfyToken", "")
+    var watchAfterMin by long("watchAfterMin", 10)
+    var watchAlerted by long("watchAlerted", 0)      // 3 마지막 불통 알림 시각(ms)
+    var carId by str("carId", "")
+    var e2eCam by str("e2eCam", "")                  // 7 에뮬레이터 테스트용 가짜 대시캠 주소(디버그 빌드에서만 쓰임)                    // 8 이 폰이 맡은 차(서버가 토큰으로 정함, 표시용)
 
     private fun str(k: String, d: String) = object : kotlin.properties.ReadWriteProperty<Any?, String> {
         override fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>) = sp.getString(k, d) ?: d
@@ -215,6 +227,9 @@ data class FeatState(
     val lite: String? = null,
     val parkCheck: String? = null,
     val preserve: String? = null,
+    // 5차
+    val verify: String? = null,
+    val data: String? = null,
 )
 
 /** 스냅샷·사람 감지 결과(폰에 저장한 JPEG) */
@@ -231,22 +246,53 @@ data class AppUpdate(val versionName: String, val versionCode: Int, val url: Str
 
 object BuildInfo { val VERSION: String = BuildConfig.VERSION_NAME; val CODE: Int = BuildConfig.VERSION_CODE }
 
-/** 하루 단위 데이터 사용량(KST 자정 초기화). 메모리에서 세고 30초마다 저장해 재시작에도 이어진다. 여러 스레드(터널·업로드)에서 호출된다. */
-class DataMeter(ctx: Context) {
+/**
+ * 데이터 사용량(셀룰러): 하루(KST 자정 초기화)와 이번 달(KST 1일 초기화).
+ * 앱이 LTE로 보낸·받은 바이트(업로드·터널)를 메모리에서 세고 30초마다 저장해 재시작에도 이어진다. 여러 스레드에서 호출된다.
+ */
+class DataMeter(private val ctx: Context) {
     private val sp = ctx.getSharedPreferences("dashpic_meter", Context.MODE_PRIVATE)
     @Volatile private var day = sp.getString("day", "") ?: ""
+    @Volatile private var month = sp.getString("month", "") ?: ""
     private val up = java.util.concurrent.atomic.AtomicLong(sp.getLong("up", 0))
     private val tun = java.util.concurrent.atomic.AtomicLong(sp.getLong("tun", 0))
+    private val mUp = java.util.concurrent.atomic.AtomicLong(sp.getLong("mUp", 0))
+    private val mTun = java.util.concurrent.atomic.AtomicLong(sp.getLong("mTun", 0))
 
     private fun roll() {
-        val today = ServiceLogic.kstDay(System.currentTimeMillis())
+        val now = System.currentTimeMillis()
+        val today = ServiceLogic.kstDay(now)
         if (today != day) synchronized(this) { if (today != day) { day = today; up.set(0); tun.set(0) } }
+        val m = ServiceLogic.kstMonth(now)
+        if (m != month) synchronized(this) { if (m != month) { month = m; mUp.set(0); mTun.set(0) } }
     }
-    fun addUpload(n: Long) { roll(); up.addAndGet(n) }
-    fun addTunnel(n: Long) { roll(); tun.addAndGet(n) }
+    fun addUpload(n: Long) { roll(); up.addAndGet(n); mUp.addAndGet(n) }
+    fun addTunnel(n: Long) { roll(); tun.addAndGet(n); mTun.addAndGet(n) }
     val uploadToday: Long get() { roll(); return up.get() }
     val tunnelToday: Long get() { roll(); return tun.get() }
-    fun persist() { roll(); synchronized(this) { sp.edit().putString("day", day).putLong("up", up.get()).putLong("tun", tun.get()).apply() } }
+    val uploadMonth: Long get() { roll(); return mUp.get() }
+    val tunnelMonth: Long get() { roll(); return mTun.get() }
+    /** 이번 달 앱 셀룰러 사용량: 직접 센 값과 OS 집계(NetworkStats, 자기 앱만) 중 큰 값 */
+    val monthTotal: Long get() = maxOf(uploadMonth + tunnelMonth, osMonth)
+    @Volatile var osMonth: Long = 0; private set
+    private var osAt = 0L
+    /** OS 집계(2시간 단위 버킷이라 늦게 반영) — 10분마다 */
+    fun refreshOs() {
+        val now = System.currentTimeMillis()
+        if (now - osAt < 600_000) return
+        osAt = now
+        osMonth = runCatching {
+            val nsm = ctx.getSystemService(android.app.usage.NetworkStatsManager::class.java)
+            val start = ServiceLogic.kstMonthStartMs(now)
+            val st = nsm.queryDetailsForUid(android.net.ConnectivityManager.TYPE_MOBILE, null, start, now, android.os.Process.myUid())
+            val b = android.app.usage.NetworkStats.Bucket()
+            var sum = 0L
+            while (st.hasNextBucket()) { st.getNextBucket(b); sum += b.rxBytes + b.txBytes }
+            st.close(); sum
+        }.getOrDefault(osMonth)
+    }
+    fun persist() { roll(); synchronized(this) { sp.edit().putString("day", day).putLong("up", up.get()).putLong("tun", tun.get())
+        .putString("month", month).putLong("mUp", mUp.get()).putLong("mTun", mTun.get()).apply() } }
 }
 
 /** 서비스 ↔ 화면 공유 상태 */

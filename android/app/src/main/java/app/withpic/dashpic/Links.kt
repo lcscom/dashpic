@@ -108,10 +108,25 @@ class Links(private val ctx: Context, private val prefs: Prefs) {
     fun start() {
         if (running) return
         running = true
+        // 5차 7 에뮬레이터 전 구간 테스트(디버그 빌드에서만): 실제 대시캠 Wi-Fi 대신 기본 망의 가짜 A810에 붙는다
+        if (BuildConfig.DEBUG && prefs.e2eCam.isNotEmpty()) { main.post { startE2e() }; return }
         connFails = 0; nextTryAt = 0; triedPasses.clear()
         watchSystemWifi()
         requestCellular()
         startScanning()
+    }
+
+    private fun startE2e() {
+        val n = cm.activeNetwork ?: run { main.postDelayed({ if (running) startE2e() }, 1000); return }
+        prefs.camHost = prefs.e2eCam
+        cam = n; cell = n; camVia = "e2e"
+        camHttp = clientFor(n)
+        cellHttp = clientFor(n) { it.readTimeout(60, TimeUnit.SECONDS) }
+        cellWs = clientFor(n) { it.pingInterval(20, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS) }
+        camSince = SystemClock.elapsedRealtime()
+        Bus.log("테스트 모드: 가짜 대시캠 ${prefs.camHost}")
+        Bus.set { it.copy(camLinked = true, cellLinked = true, needPassword = false, wifiStatus = "테스트 · ${prefs.camHost}") }
+        runCatching { onChange() }
     }
 
     fun stop() {

@@ -32,7 +32,7 @@
 </style>
 </head>
 <body>
-<form class="card" method="post" action="/login">
+<form class="card" method="post" action="/login" id="f1">
   <h1><img src="/icon.svg" width="34" height="34" alt="">대시픽</h1>
   <p>블랙박스 중계 서버에 로그인하세요.</p>
   <input name="user" placeholder="아이디" aria-label="아이디" autocomplete="username" autocapitalize="none" required autofocus>
@@ -40,9 +40,19 @@
   <div class="err" id="err" role="alert"></div>
   <button>로그인</button>
 </form>
+<form class="card" method="post" action="/login" id="f2" hidden>
+  <h1><img src="/icon.svg" width="34" height="34" alt="">2단계 인증</h1>
+  <p>인증 앱의 6자리 코드를 입력하세요. 폰을 잃어버렸다면 복구 코드(xxxx-xxxx-xxxx)를 넣으세요.</p>
+  <input name="otp" class="code" inputmode="numeric" autocomplete="one-time-code" aria-label="인증 코드" maxlength="20" required>
+  <div class="err" id="err2" role="alert"></div>
+  <button>확인</button>
+  <a class="mut" href="/login">처음부터 다시</a>
+</form>
 <script>
-  const e = new URLSearchParams(location.search).get('e');
-  if (e) document.getElementById('err').textContent = e === 'locked' ? '실패가 많아 10분간 잠겼습니다' : '아이디 또는 비밀번호가 맞지 않습니다';
+  const q = new URLSearchParams(location.search), e = q.get('e');
+  if (q.get('step') === 'otp') { document.getElementById('f1').hidden = true; document.getElementById('f2').hidden = false; document.querySelector('[name=otp]').focus(); }
+  const M = { locked:'실패가 많아 10분간 잠겼습니다', expired:'시간이 지났습니다. 다시 로그인하세요', otp:'인증 코드가 맞지 않습니다' };
+  if (e) document.getElementById(e === 'otp' ? 'err2' : 'err').textContent = M[e] || '아이디 또는 비밀번호가 맞지 않습니다';
 </script>
 </body>
 </html>

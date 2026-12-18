@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { now, kstDay } = require('./util');
+const offsite = require('./offsite');
 
 const BK_RE = /^dashpic-\d{8}-\d{6}\.db$/;
 const KST = 9 * 3600;
@@ -40,6 +41,7 @@ function create({ db, env, cfg, alerts, media, logs, log }) {
       const info = { file: name, dir, size: fs.statSync(file).size, ms: Date.now() - t0, why, ts: now() };
       db.kv.set('lastBackup', info);
       log('백업 완료', name, Math.round(info.size / 1e6) + 'MB', dir);
+      if (offsite.target(cfg()) && cfg().offsitePass) add('offsite', { file }, 'offsite:' + name);   // 5차 5 외부 사본(재시도는 작업 큐가)
       return info;
     } catch (e) {
       fs.rmSync(tmp, { force: true });
@@ -109,6 +111,70 @@ function create({ db, env, cfg, alerts, media, logs, log }) {
   }
   function retry(id) { const j = upd(id, { state: 'queued', tries: 0, next: 0, err: null }); setImmediate(pump); return !!j; }
 
+  // ---------------- 5차 5 외부 사본·복원 점검 ----------------
+  const TABLES = ['clips', 'trips', 'gps', 'alerts', 'kv'];
+  /** SQLite 파일을 읽기 전용으로 열어 전체 무결성 검사 + 표별 행 수 */
+  function inspect(file) {
+    const { DatabaseSync } = require('node:sqlite');
+    const d = new DatabaseSync(file, { readOnly: true });
+    try {
+      const ic = Object.values(d.prepare('PRAGMA integrity_check').get())[0];
+      const counts = {};
+      for (const t of TABLES) { try { counts[t] = d.prepare(`SELECT COUNT(*) n FROM ${t}`).get().n; } catch { counts[t] = null; } }
+      const admin = (() => { try { return !!d.prepare("SELECT 1 FROM kv WHERE k = 'admin'").get(); } catch { return false; } })();
+      return { ok: ic === 'ok' && admin && TABLES.every((t) => counts[t] !== null), integrity: ic, counts, admin };
+    } finally { d.close(); }
+  }
+  const liveCounts = () => Object.fromEntries(TABLES.map((t) => { try { return [t, db.prepare(`SELECT COUNT(*) n FROM ${t}`).get().n]; } catch { return [t, null]; } }));
+  async function pushOffsite({ file }) {
+    const c = cfg(), t = offsite.target(c);
+    if (!t || !c.offsitePass) return true;   // 그사이 꺼짐
+    if (!fs.existsSync(file)) throw new Error('백업 파일이 없어짐(보관 개수로 정리됨)');
+    const name = path.basename(file) + '.enc', tmp = path.join(env.DATA_DIR, 'tmp-' + name);
+    const t0 = Date.now();
+    try {
+      await offsite.encryptFile(file, tmp, c.offsitePass);
+      await t.put(name, tmp);
+      const size = fs.statSync(tmp).size;
+      const all = (await t.list()).filter((x) => offsite.ENC_RE.test(x.file)).sort((a, b) => b.file.localeCompare(a.file));
+      for (const old of all.slice(c.offsiteKeep)) await t.del(old.file).catch((e) => log('외부 사본 정리 실패', old.file, e.message));
+      db.kv.set('lastOffsite', { file: name, size, ms: Date.now() - t0, ts: now(), type: c.offsiteType, count: Math.min(all.length, c.offsiteKeep) });
+      log('외부 사본 올림', name, c.offsiteType);
+      return true;
+    } catch (e) { db.kv.set('lastOffsite', { error: e.message, ts: now(), type: c.offsiteType }); throw e; }
+    finally { fs.rmSync(tmp, { force: true }); }
+  }
+  register('offsite', pushOffsite, '백업 외부 사본');
+
+  /** 복원 점검: 최신 로컬 백업과(설정돼 있으면) 최신 외부 사본을 실제로 풀어 열어 본다 */
+  async function restoreCheck(why = 'manual') {
+    const live = liveCounts();
+    const judge = (r) => { if (!r.ok) return r; const shrink = TABLES.filter((k) => live[k] > 0 && r.counts[k] === 0); return shrink.length ? { ...r, ok: false, err: '비어 있는 표: ' + shrink.join(', ') } : r; };
+    const out = { ts: now(), why, live };
+    const lf = list()[0];
+    if (!lf) out.local = { ok: false, err: '로컬 백업 없음' };
+    else { try { out.local = { file: lf.file, ...judge(inspect(path.join(bkDir(), lf.file))) }; } catch (e) { out.local = { file: lf.file, ok: false, err: e.message }; } }
+    const c = cfg(), t = offsite.target(c);
+    if (t && c.offsitePass) {
+      const enc = path.join(env.DATA_DIR, 'tmp-rc.enc'), plain = path.join(env.DATA_DIR, 'tmp-rc.db');
+      try {
+        const latest = (await t.list()).filter((x) => offsite.ENC_RE.test(x.file)).sort((a, b) => b.file.localeCompare(a.file))[0];
+        if (!latest) out.remote = { ok: false, err: '외부 사본 없음' };
+        else {
+          await t.get(latest.file, enc);
+          await offsite.decryptFile(enc, plain, c.offsitePass);
+          out.remote = { file: latest.file, ...judge(inspect(plain)) };
+        }
+      } catch (e) { out.remote = { ok: false, err: e.message }; }
+      finally { fs.rmSync(enc, { force: true }); fs.rmSync(plain, { force: true }); }
+    }
+    out.ok = !!out.local?.ok && (out.remote ? out.remote.ok : true);
+    db.kv.set('restoreCheck', out);
+    log('복원 점검', out.ok ? '통과' : '실패', out.local?.err || '', out.remote?.err || '');
+    if (!out.ok) alerts.raise({ type: 'backup', level: 'warn', title: '백업 복원 점검 실패', detail: [out.local && !out.local.ok && `로컬: ${out.local.err || out.local.integrity}`, out.remote && !out.remote.ok && `외부: ${out.remote.err || out.remote.integrity}`].filter(Boolean).join(' · '), dedupe: 6 * 3600 });
+    return out;
+  }
+
   // ---------------- 5 상태·경보 ----------------
   function dirBytes(d) {
     let n = 0;
@@ -128,7 +194,7 @@ function create({ db, env, cfg, alerts, media, logs, log }) {
       dirs: { clips: media.diskInfo().clipsBytes, snaps: dirBytes(path.join(env.DATA_DIR, 'snaps')), highlights: dirBytes(path.join(env.DATA_DIR, 'highlights')),
         timelapse: dirBytes(path.join(env.DATA_DIR, 'timelapse')), backups: list().reduce((a, b) => a + b.size, 0) },
       jobs: { queued: l.filter((j) => j.state === 'queued').length, running: l.filter((j) => j.state === 'running').length, failed: l.filter((j) => j.state === 'failed').length, recent: l.slice(-30).reverse() },
-      backup: { last: kv('lastBackup', null), dir: bkDir(), files: list().slice(0, 30) },
+      backup: { last: kv('lastBackup', null), dir: bkDir(), files: list().slice(0, 30), offsite: kv('lastOffsite', null), offsiteType: cfg().offsiteType, restoreCheck: kv('restoreCheck', null) },
       errors1h: logs.errorsSince(now() - 3600), logs: logs.recent(200),
       ...extra,
     };
@@ -140,9 +206,13 @@ function create({ db, env, cfg, alerts, media, logs, log }) {
     const h = new Date((now() + KST) * 1000).getUTCHours();
     const lb = kv('lastBackup', null);
     if (cfg().backupKeep > 0 && h === cfg().backupHour && (!lb || kstDay(lb.ts) !== kstDay(now()))) backup('daily');
+    // 매주 정한 요일, 백업 1시간 뒤 복원 점검
+    const dow = new Date((now() + KST) * 1000).getUTCDay(), rc = kv('restoreCheck', null);
+    if (cfg().restoreCheckDow >= 0 && dow === cfg().restoreCheckDow && h === (cfg().backupHour + 1) % 24 && (!rc || kstDay(rc.ts) !== kstDay(now())))
+      restoreCheck('weekly').catch((e) => log('복원 점검 오류', e.message));
   }
 
-  return { backup, list, backupFile, bkDir, register, add, resume, retry, jobs, pump, status, tick };
+  return { backup, list, backupFile, bkDir, register, add, resume, retry, jobs, pump, status, tick, restoreCheck, inspect };
 }
 
 module.exports = { create };

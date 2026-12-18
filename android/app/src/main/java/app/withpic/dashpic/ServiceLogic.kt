@@ -11,6 +11,34 @@ object ServiceLogic {
 
     /** KST 기준 날짜 "yyyy-MM-dd" (하루 업로드 한도 초기화 기준) */
     fun kstDay(epochMs: Long): String = Instant.ofEpochMilli(epochMs).atZone(KST).toLocalDate().toString()
+    /** KST 기준 달(yyyy-MM)과 그 달 1일 0시(ms) */
+    fun kstMonth(epochMs: Long): String = kstDay(epochMs).take(7)
+    fun kstMonthStartMs(epochMs: Long): Long = Instant.ofEpochMilli(epochMs).atZone(KST).toLocalDate().withDayOfMonth(1).atStartOfDay(KST).toInstant().toEpochMilli()
+
+    // ---------- 5차 3 서버 장애 감시 ----------
+    /**
+     * 서버 불통 판단: 터널이 끊긴 지 afterMin분 이상 + 지금 서버 /healthz도 실패 → 알림.
+     * 같은 장애 동안에는 6시간마다 한 번만. 복구되면 "복구" 한 번.
+     * @return "alert" | "recovered" | ""
+     */
+    fun watchStep(downSinceMs: Long?, nowMs: Long, afterMin: Long, healthOk: Boolean?, lastAlertMs: Long): String = when {
+        healthOk == true && lastAlertMs > 0 -> "recovered"
+        downSinceMs == null || healthOk != false -> ""
+        nowMs - downSinceMs < afterMin * 60_000 -> ""
+        lastAlertMs > 0 && nowMs - lastAlertMs < 6 * 3_600_000 -> ""
+        else -> "alert"
+    }
+
+    // ---------- 5차 2 월 데이터 예산 ----------
+    /** 예산 대비 단계: normal(80% 미만) | events(80% 이상: 일반 클립·후방 업로드 멈춤) | lite(100% 이상: 충격·주차도 경량본만) */
+    fun dataStage(monthBytes: Long, budgetMb: Long): String {
+        if (budgetMb <= 0) return "normal"
+        val pct = monthBytes * 100.0 / (budgetMb * 1_000_000.0)
+        return when { pct >= 100 -> "lite"; pct >= 80 -> "events"; else -> "normal" }
+    }
+    /** 단계에 따른 실제 업로드 범위(관리자 설정보다 좁히기만 한다) */
+    fun effectivePolicy(policy: String, stage: String): String = if (stage != "normal" && policy == "all") "events" else policy
+    fun stageText(stage: String) = when (stage) { "events" -> "예산 80% — 일반·후방 업로드 멈춤"; "lite" -> "예산 초과 — 충격·주차도 경량본만"; else -> "정상" }
 
     /** 상시 알림 본문 */
     fun statusLine(downloaded: Int, uploaded: Int, waiting: Int): String =

@@ -69,4 +69,30 @@ class TeamBServiceLogicTest {
         assertEquals(listOf("EV20261202-070000-000002F.MP4", "NO20261201-080000-000001F.MP4", "NO20261201-080000-000001R.MP4"),
             names.sortedByDescending { ServiceLogic.clipSortKey(it) })
     }
+
+    // ---------- 5차 2 월 예산 · 3 서버 장애 감시 ----------
+    @Test fun dataStageAndPolicy() {
+        assertEquals("normal", ServiceLogic.dataStage(9_000_000_000, 0))
+        assertEquals("normal", ServiceLogic.dataStage(3_999_000_000, 5000))
+        assertEquals("events", ServiceLogic.dataStage(4_000_000_000, 5000))
+        assertEquals("lite", ServiceLogic.dataStage(5_000_000_000, 5000))
+        assertEquals("events", ServiceLogic.effectivePolicy("all", "events"))
+        assertEquals("events", ServiceLogic.effectivePolicy("all", "lite"))
+        assertEquals("none", ServiceLogic.effectivePolicy("none", "lite"))
+        assertEquals("all", ServiceLogic.effectivePolicy("all", "normal"))
+        assertEquals("2026-12", ServiceLogic.kstMonth(1798729200000 - 1))   // 2026-12-31 23:59:59 KST
+        assertEquals("2027-01", ServiceLogic.kstMonth(1798729200000))       // 2027-01-01 00:00 KST
+        assertEquals(1796050800000, ServiceLogic.kstMonthStartMs(1797600000000))   // → 2026-12-01 00:00 KST
+    }
+
+    @Test fun watchStep() {
+        val m = 60_000L
+        assertEquals("", ServiceLogic.watchStep(null, 100 * m, 10, null, 0))                 // 연결됨
+        assertEquals("", ServiceLogic.watchStep(0, 5 * m, 10, false, 0))                     // 아직 10분 안 됨
+        assertEquals("alert", ServiceLogic.watchStep(0, 11 * m, 10, false, 0))
+        assertEquals("", ServiceLogic.watchStep(0, 11 * m, 10, true, 0))                     // 서버는 살아 있음(폰 쪽 문제)
+        assertEquals("", ServiceLogic.watchStep(0, 60 * m, 10, false, 11 * m))               // 6시간 안 다시 안 보냄
+        assertEquals("alert", ServiceLogic.watchStep(0, 7 * 60 * m, 10, false, 11 * m))
+        assertEquals("recovered", ServiceLogic.watchStep(null, 8 * 60 * m, 10, true, 11 * m))
+    }
 }

@@ -191,6 +191,11 @@ class Tunnel(
         if (o.has("maxLocalGb")) prefs.maxLocalGb = o.optLong("maxLocalGb", prefs.maxLocalGb).coerceAtLeast(1)
         if (o.has("phoneGps")) prefs.phoneGps = o.optBoolean("phoneGps")
         if (o.has("telemetrySec")) prefs.telemetrySec = o.optLong("telemetrySec", prefs.telemetrySec).coerceIn(3, 600)
+        if (o.has("monthBudgetMb")) prefs.monthBudgetMb = o.optLong("monthBudgetMb", 0).coerceIn(0, 10_000_000)
+        // 3 서버 장애 감시: 서버가 닿지 않으면 폰이 직접 알릴 곳
+        if (o.has("watchNtfy")) prefs.watchNtfy = o.optString("watchNtfy").take(300).takeIf { it.isEmpty() || it.startsWith("https://") || it.startsWith("http://") } ?: ""
+        if (o.has("watchNtfyToken")) prefs.watchNtfyToken = o.optString("watchNtfyToken").take(200)
+        if (o.has("watchAfterMin")) prefs.watchAfterMin = o.optLong("watchAfterMin", 10).coerceIn(3, 240)
         o.optJSONObject("features")?.let { applyFeatures(it) }
         prefs.managed = true
         val after = listOf(prefs.uploadPolicy, prefs.dailyCapMb, prefs.uploadRearOnNormal, prefs.downloadNormal, prefs.maxLocalGb, prefs.phoneGps, prefs.telemetrySec)

@@ -129,6 +129,71 @@ function create({ db, alerts, broadcast, log }) {
     return '\ufeff' + lines.join('\r\n') + '\r\n';
   }
 
+  // ---------------- 5차 9 업무용승용차 운행기록부(국세청 고시 별지 서식 ①~⑬) ----------------
+  const WD = ['일', '월', '화', '수', '목', '금', '토'];
+  const monthRange = (m) => { if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(m)) throw new Error('월 형식(YYYY-MM)'); const [y, mo] = m.split('-').map(Number); return [Date.UTC(y, mo - 1, 1) / 1000 - KST, Date.UTC(y, mo, 1) / 1000 - KST]; };
+  /** 기간의 주행을 서식 행으로: 출근·퇴근 → ⑧, 업무 → ⑨, 개인·미분류 → 둘 다 0 */
+  function logbookRows(from, to, c) {
+    const [a] = monthRange(from), [, b] = monthRange(to);
+    if (b <= a) throw new Error('기간이 거꾸로입니다');
+    if (b - a > 400 * 86400) throw new Error('기간은 13개월까지');
+    const trips = decorate(db.prepare('SELECT * FROM trips WHERE start_ts >= ? AND start_ts < ? ORDER BY start_ts').all(a, b));
+    // 계기판 누적거리 추정: 기준일의 계기판 값 + 그 뒤 GPS 주행거리(기준일 앞이면 뺌)
+    let odo = null;
+    if (c.odoBaseKm > 0 && /^\d{4}-\d{2}-\d{2}$/.test(c.odoBaseDay || '')) {
+      const [y, mo, d] = c.odoBaseDay.split('-').map(Number), base = Date.UTC(y, mo - 1, d) / 1000 - KST;
+      const between = (x, y2) => db.prepare('SELECT COALESCE(SUM(dist_m),0) m FROM trips WHERE start_ts >= ? AND start_ts < ?').get(Math.min(x, y2), Math.max(x, y2)).m / 1000;
+      odo = a >= base ? c.odoBaseKm + between(base, a) : c.odoBaseKm - between(a, base);
+    }
+    const r1 = (x) => Math.round(x * 10) / 10;
+    return trips.map((t) => {
+      const km = r1((t.dist_m || 0) / 1000), tag = t.tag_eff || '';
+      const before = odo != null ? r1(odo) : null; if (odo != null) odo += (t.dist_m || 0) / 1000;
+      const notes = [hhmm(t.start_ts) + '~' + hhmm(t.end_ts), [t.from_place, t.to_place].filter(Boolean).join(' → '), tag ? (t.tag ? tag : tag + '(자동 분류)') : '분류 안 함', t.note || ''].filter(Boolean);
+      const d = new Date((t.start_ts + KST) * 1000);
+      return { day: `${kstDay(t.start_ts)}(${WD[d.getUTCDay()]})`, km, before, after: before != null ? r1(before + km) : null,
+        commute: tag === '출근' || tag === '퇴근' ? km : 0, business: tag === '업무' ? km : 0, note: notes.join(' · '), auto: !t.tag && !!tag };
+    });
+  }
+  function logbookXlsx(from, to, c) {
+    const rows = logbookRows(from, to, c);
+    const H = (v) => ({ v, s: 2 }), T = (v) => ({ v, s: 3 }), N = (v) => ({ v, s: 4 });
+    const sheet = [
+      [{ v: '업무용승용차 운행기록부', s: 1 }],
+      [H('사업연도'), T(`${from} ~ ${to}`), null, H('법인명'), T(c.logbookCorp || ''), null, H('사업자등록번호'), T(c.logbookBizNo || ''), null],
+      [{ v: '1. 기본정보', s: 1 }],
+      [H('① 차종'), T(c.logbookCarType || ''), null, H('② 자동차등록번호'), T(c.logbookPlate || ''), null],
+      [{ v: '2. 업무용 사용비율 계산', s: 1 }],
+      [H('③ 사용일자(요일)'), H('④ 사용자'), null, H('운행 내역'), null, null, null, null, H('⑩ 비고')],
+      [null, H('부서'), H('성명'), H('⑤ 주행 전 계기판의 거리(㎞)'), H('⑥ 주행 후 계기판의 거리(㎞)'), H('⑦ 주행거리(㎞)'), H('업무용 사용거리(㎞)\n⑧ 출·퇴근용'), H('업무용 사용거리(㎞)\n⑨ 일반 업무용'), null],
+    ];
+    const first = sheet.length;
+    for (const r of rows) sheet.push([T(r.day), T(c.logbookDept || ''), T(c.logbookUser || ''), r.before != null ? N(r.before) : T(''), r.after != null ? N(r.after) : T(''), N(r.km), N(r.commute), N(r.business), T(r.note)]);
+    const last = sheet.length;   // 1부터 세면 first+1 ~ last
+    const sum = (col, k) => ({ f: rows.length ? `SUM(${col}${first + 1}:${col}${last})` : '0', v: Math.round(rows.reduce((a, r) => a + r[k], 0) * 10) / 10, s: 5 });
+    const total = rows.reduce((a, r) => a + r.km, 0), biz = rows.reduce((a, r) => a + r.commute + r.business, 0);
+    const sr = sheet.length + 1;
+    sheet.push([H('합계'), null, null, null, null, sum('F', 'km'), sum('G', 'commute'), sum('H', 'business'), T('')]);
+    sheet.push([H('⑪ 사업연도 총주행 거리(㎞)'), null, null, { f: `F${sr}`, v: Math.round(total * 10) / 10, s: 5 }, H('⑫ 사업연도 업무용 사용거리(㎞)'), null, { f: `G${sr}+H${sr}`, v: Math.round(biz * 10) / 10, s: 5 }, H('⑬ 업무사용비율(⑫/⑪)'), { f: `IF(D${sr + 1}=0,0,G${sr + 1}/D${sr + 1})`, v: total ? biz / total : 0, s: 6 }]);
+    sheet.push([]);
+    sheet.push([{ v: '대시픽 GPS 주행 기록으로 만든 초안입니다. ⑤⑥은 관리에서 넣은 기준일 계기판 값에 GPS 거리를 더한 추정치라 실제 계기판과 다를 수 있습니다. 출근·퇴근 → ⑧, 업무 → ⑨, 개인·분류 안 함 → 업무용 아님. 제출 전 실제 계기판·목적을 확인해 고치세요.' }]);
+    const merges = ['A1:I1', 'B2:C2', 'E2:F2', 'H2:I2', 'A3:I3', 'B4:C4', 'E4:F4', 'A5:I5', 'A6:A7', 'B6:C6', 'D6:H6', 'I6:I7', `A${sr}:E${sr}`, `A${sr + 1}:C${sr + 1}`, `E${sr + 1}:F${sr + 1}`, `A${sr + 3}:I${sr + 3}`];
+    return { buf: require('./xlsx').build({ name: '운행기록부', rows: sheet, merges, cols: [16, 10, 10, 14, 14, 11, 13, 13, 60], freeze: first }), rows: rows.length, totalKm: total, bizKm: biz };
+  }
+  /** 월별 업무 주행 요약(한 해) */
+  function logbookSummary(year, c) {
+    if (!/^\d{4}$/.test(String(year))) throw new Error('연도 형식');
+    const out = [];
+    for (let m = 1; m <= 12; m++) {
+      const mm = `${year}-${String(m).padStart(2, '0')}`;
+      const r = logbookRows(mm, mm, c);
+      const tot = r.reduce((a, x) => a + x.km, 0), com = r.reduce((a, x) => a + x.commute, 0), bus = r.reduce((a, x) => a + x.business, 0);
+      out.push({ month: mm, trips: r.length, totalKm: Math.round(tot * 10) / 10, commuteKm: Math.round(com * 10) / 10, businessKm: Math.round(bus * 10) / 10,
+        ratio: tot ? Math.round((com + bus) / tot * 1000) / 10 : 0, untagged: r.filter((x) => x.note.includes('분류 안 함')).length, auto: r.filter((x) => x.auto).length });
+    }
+    return out;
+  }
+
   // ---------------- 방문 장소 ----------------
   /** 주행과 주행 사이 5분 넘게 머문 곳(도착 지점) → 하루 목록 + 최근 60일 자주 간 곳(200m 안은 같은 곳) */
   function places(day) {
@@ -169,7 +234,7 @@ function create({ db, alerts, broadcast, log }) {
     return passes.reverse().slice(0, 50).map((x) => ({ ...x, maxKmh: Math.round(x.maxKmh), stayS: x.to - x.from }));
   }
 
-  return { near, hooks, TAGS, setSpotPhoto, setSpotNote, spot, parkStart, parkEnd, sessions, current, setTimer, cancelTimer, timer, tick,
+  return { logbookRows, logbookXlsx, logbookSummary, near, hooks, TAGS, setSpotPhoto, setSpotNote, spot, parkStart, parkEnd, sessions, current, setTimer, cancelTimer, timer, tick,
     decorate, setTag, monthly, exportCsv, places, placeAt };
 }
 

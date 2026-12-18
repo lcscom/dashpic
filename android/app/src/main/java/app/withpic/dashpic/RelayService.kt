@@ -30,6 +30,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 
 class RelayService : Service() {
@@ -144,6 +146,7 @@ class RelayService : Service() {
         keep("GPS") { gpsLoop() }
         keep("상태값") { telemetryLoop() }
         keep("상태 보고") { statusLoop() }
+        keep("서버 장애 감시") { watchLoop() }
         keep("자동 페어링") { autoPairLoop() }
         keep("업데이트 확인") { updateLoop() }
         keep("로그 전송") { logLoop() }
@@ -386,6 +389,51 @@ class RelayService : Service() {
         }
     }
 
+    /**
+     * 5차 3 서버 장애 감시: VM이 죽으면 서버는 알림을 못 보낸다 → 폰이 LTE로 서버를 확인하고 ntfy로 직접 알린다.
+     * 폰의 LTE 자체가 안 되면(ntfy도 못 보냄) 조용히 기다린다.
+     */
+    private suspend fun watchLoop() {
+        var downSince: Long? = null
+        while (scope.isActive) {
+            delay(60_000)
+            val now = System.currentTimeMillis()
+            val up = Bus.state.value.tunnel == "연결됨"
+            if (up) downSince = null else if (downSince == null) downSince = now
+            val target = prefs.watchNtfy
+            val http = links.cellHttp
+            if (target.isEmpty() || http == null || prefs.serverUrl.isEmpty()) continue
+            // 터널이 살아 있으면 서버도 산 것. 끊겼을 때만 /healthz로 확인
+            val health: Boolean? = if (up) true else if (downSince != null && now - downSince >= prefs.watchAfterMin * 60_000) withContext(Dispatchers.IO) {
+                runCatching {
+                    http.newCall(okhttp3.Request.Builder().url(prefs.serverUrl.trimEnd('/') + "/healthz").build()).execute().use { it.isSuccessful }
+                }.getOrDefault(false)
+            } else null
+            when (ServiceLogic.watchStep(downSince, now, prefs.watchAfterMin, health, prefs.watchAlerted)) {
+                "alert" -> {
+                    val mins = (now - (downSince ?: now)) / 60_000
+                    if (ntfy(http, target, "대시픽 서버 응답 없음", "폰이 ${mins}분째 서버(${prefs.serverUrl})에 닿지 못합니다. VM·인터넷·Cloudflare 터널을 확인하세요. 대시캠 녹화와 폰 저장은 계속됩니다.", "5", "rotating_light")) {
+                        prefs.watchAlerted = now; Bus.log("서버 불통 ${mins}분 — 폰이 직접 알림 보냄")
+                    }
+                }
+                "recovered" -> {
+                    if (ntfy(http, target, "대시픽 서버 복구", "서버에 다시 연결되었습니다.", "3", "white_check_mark")) prefs.watchAlerted = 0
+                    else prefs.watchAlerted = 0
+                }
+            }
+        }
+    }
+
+    private suspend fun ntfy(http: okhttp3.OkHttpClient, url: String, title: String, body: String, prio: String, tags: String): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            // 한글 제목은 헤더 대신 쿼리 매개변수로(ntfy가 지원, 헤더는 ASCII만)
+            val q = "title=" + java.net.URLEncoder.encode(title, "UTF-8") + "&priority=$prio&tags=$tags"
+            val b = okhttp3.Request.Builder().url(url + (if ('?' in url) "&" else "?") + q).post(body.toByteArray().toRequestBody(null))
+            if (prefs.watchNtfyToken.isNotEmpty()) b.header("Authorization", "Bearer ${prefs.watchNtfyToken}")
+            http.newCall(b.build()).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+    }
+
     /** 폰 상태(배터리·충전·데이터 사용량·큐)를 30초마다 보고 */
     private suspend fun statusLoop() {
         val bm = getSystemService(BATTERY_SERVICE) as android.os.BatteryManager
@@ -396,8 +444,25 @@ class RelayService : Service() {
             // 서버 설정(phoneGps)이 바뀌면 다시 시작하지 않아도 반영
             if (prefs.phoneGps && locAllowed && locCb == null) startPhoneGps()
             else if (!prefs.phoneGps && locCb != null) stopPhoneGps()
+            // 5차 2 월 데이터 예산
+            meter.refreshOs()
+            val month = meter.monthTotal
+            val stage = ServiceLogic.dataStage(month, prefs.monthBudgetMb)
+            if (stage != prefs.dataStage) {
+                val prev = prefs.dataStage
+                prefs.dataStage = stage
+                clips.onStageChanged(stage)
+                val title = "데이터 예산: ${ServiceLogic.stageText(stage)}"
+                Bus.log("$title (이번 달 ${month / 1_000_000}MB / ${prefs.monthBudgetMb}MB, 이전 $prev)")
+                tunnel.send(JSONObject().put("t", "feature").put("kind", "data").put("title", title)
+                    .put("detail", "이번 달 ${month / 1_000_000}MB / 예산 ${prefs.monthBudgetMb}MB").put("level", if (stage == "normal") "info" else "warn")
+                    .put("silent", stage == "normal").put("ts", System.currentTimeMillis() / 1000))
+            }
+            Bus.set { it.copy(feat = it.feat.copy(data = "이번 달 ${month / 1_000_000}MB" + (if (prefs.monthBudgetMb > 0) " / ${prefs.monthBudgetMb}MB · ${ServiceLogic.stageText(stage)}" else ""))) }
             val s = Bus.state.value
             tunnel.send(JSONObject().put("t", "status").put("ts", System.currentTimeMillis() / 1000)
+                .put("monthUp", meter.uploadMonth).put("monthTun", meter.tunnelMonth).put("monthOs", meter.osMonth).put("monthBytes", month)
+                .put("monthBudgetMb", prefs.monthBudgetMb).put("dataStage", stage).put("day", ServiceLogic.kstDay(System.currentTimeMillis()))
                 .put("battery", bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY))
                 .put("charging", bm.isCharging)
                 .put("upBytesToday", meter.uploadToday).put("tunnelBytesToday", meter.tunnelToday)
