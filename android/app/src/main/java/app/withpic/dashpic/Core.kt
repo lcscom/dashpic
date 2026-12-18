@@ -103,6 +103,8 @@ data class UiState(
     val updating: String? = null,
     /** 지금 대시캠에서 받는 중인 클립(진행률 표시) */
     val dl: DlProgress? = null,
+    /** 받기 대기열(파일 이름, 처리 순서대로) */
+    val dlQueue: List<String> = emptyList(),
 )
 
 /** 다운로드 진행 상황. conns = 동시에 받는 연결 수 */

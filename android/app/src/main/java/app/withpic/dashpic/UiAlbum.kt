@@ -37,6 +37,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -85,7 +86,7 @@ private fun pairUp(list: List<Proto.CamFile>): List<CamPair> =
         .map { (k, fs) -> CamPair(k, fs.firstOrNull { it.name.endsWith("F.MP4") }, fs.firstOrNull { it.name.endsWith("R.MP4") }) }
         .sortedByDescending { it.key.substring(2) }
 
-@kotlin.OptIn(ExperimentalFoundationApi::class)
+@kotlin.OptIn(ExperimentalFoundationApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 internal fun CamAlbum(st: UiState, prefs: Prefs, pad: PaddingValues) {
     val c = dc
@@ -99,7 +100,12 @@ internal fun CamAlbum(st: UiState, prefs: Prefs, pad: PaddingValues) {
             RelayService.instance?.clips?.albumAll(force = reload > 0) ?: (emptyList<Proto.CamFile>() to "중계가 꺼져 있습니다")
         }
     }
-    val allPairs = remember(result) { pairUp(result?.first.orEmpty()) }
+    var refreshing by remember { mutableStateOf(false) }
+    var lastResult by remember { mutableStateOf<Pair<List<Proto.CamFile>, String?>?>(null) }
+    LaunchedEffect(result) { if (result != null) { lastResult = result; refreshing = false } }
+    // 당겨서 새로고침하는 동안에는 이전 목록을 그대로 보여 준다
+    val shown = result ?: if (refreshing) lastResult else null
+    val allPairs = remember(shown) { pairUp(shown?.first.orEmpty()) }
     val pairs = remember(allPairs, kind) { allPairs.filter { it.kind == kind } }
     var albumMode by remember { mutableStateOf(false) }
     DisposableEffect(Unit) {
@@ -115,7 +121,7 @@ internal fun CamAlbum(st: UiState, prefs: Prefs, pad: PaddingValues) {
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             listOf("NO" to "주행", "EV" to "충격", "PA" to "주차").forEach { (k, l) ->
                 val n = allPairs.count { it.kind == k }
-                FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(if (result == null) l else "$l ${n}") }, modifier = Modifier.heightIn(min = 48.dp))
+                FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(if (shown == null) l else "$l ${n}") }, modifier = Modifier.heightIn(min = 48.dp))
             }
             FilterChip(selected = albumMode, enabled = ready, onClick = {
                 val want = !albumMode; albumMode = want
@@ -126,14 +132,17 @@ internal fun CamAlbum(st: UiState, prefs: Prefs, pad: PaddingValues) {
         when {
             !st.camLinked -> AlbumEmpty("대시캠 Wi-Fi에 연결되면\n대시캠에 저장된 녹화를 볼 수 있습니다.")
             !st.paired -> AlbumEmpty("대시캠과 페어링하면 녹화 목록을 볼 수 있습니다.\n진단 탭에서 페어링하세요.")
-            result == null -> AlbumEmpty("대시캠에서 목록을 받는 중…", loading = true)
-            pairs.isEmpty() -> AlbumEmpty(result?.second ?: "이 종류의 녹화가 없습니다.")
+            shown == null -> AlbumEmpty("대시캠에서 목록을 받는 중…", loading = true)
+            pairs.isEmpty() -> AlbumEmpty(shown.second ?: "이 종류의 녹화가 없습니다.\n아래로 당기거나 ⟳로 새로고침하세요.")
             else -> {
                 if (albumMode) Text("앨범 모드: 공식 앱처럼 대시캠이 파일 제공을 우선합니다. 녹화가 멈출 수 있으니 받은 뒤 꺼 주세요.",
                     color = c.warn, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp))
                 Text("대시캠 ${pairs.size}건 · ${gb(pairs.sumOf { it.size })}", color = c.muted, fontSize = 12.sp,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp))
+                androidx.compose.material3.pulltorefresh.PullToRefreshBox(isRefreshing = refreshing, onRefresh = { refreshing = true; reload++ },
+                    modifier = Modifier.fillMaxSize()) {
                 LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = pad.calculateBottomPadding() + 16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -144,6 +153,7 @@ internal fun CamAlbum(st: UiState, prefs: Prefs, pad: PaddingValues) {
                         }
                         items(list, key = { it.key }) { p -> AlbumRow(p, prefs.camHost, st.dl, local, onPlay = { playing = p }) }
                     }
+                }
                 }
             }
         }
@@ -262,10 +272,38 @@ private fun CamStreamPlayer(p: CamPair, prefs: Prefs, onClose: () -> Unit) {
                 FilterChip(selected = !rear, enabled = p.front != null, onClick = { rear = false }, label = { Text("전방") }, modifier = Modifier.heightIn(min = 48.dp))
                 FilterChip(selected = rear, enabled = p.rear != null, onClick = { rear = true }, label = { Text("후방") }, modifier = Modifier.heightIn(min = 48.dp))
                 Spacer(Modifier.width(8.dp))
-                TextButton(onClick = {
-                    RelayService.instance?.clips?.let { s -> p.files.forEach { s.fetchNow(it) } }
-                    Bus.set { it.copy(toast = "폰으로 받는 중 — 폰 보관함에 쌓입니다") }
-                }, modifier = Modifier.heightIn(min = 48.dp)) { Text("폰으로 받기", color = Color.White) }
+                val st by Bus.state.collectAsState()
+                var asked by remember(p.key) { mutableStateOf(false) }
+                val names = p.files.map { it.name }
+                val haveAll = p.files.all { f -> RelayService.instance?.clips?.localFile(f.name)?.let { it.exists() && (f.size == null || it.length() == f.size) } == true }
+                val mine = st.dl?.takeIf { it.name in names }
+                val qPos = st.dlQueue.indexOfFirst { it in names }
+                val label = when {
+                    haveAll -> "폰에 있음"
+                    mine != null -> "받는 중 ${mine.percent}%"
+                    qPos >= 0 -> "대기 ${qPos + 1}번째"
+                    asked -> "요청함"
+                    else -> "폰으로 받기"
+                }
+                TextButton(enabled = !haveAll && mine == null && qPos < 0, onClick = {
+                    val svc = RelayService.instance
+                    if (svc == null) { Bus.set { it.copy(toast = "중계가 꺼져 있어 받을 수 없습니다") }; return@TextButton }
+                    p.files.forEach { svc.clips.fetchNow(it) }
+                    asked = true
+                }, modifier = Modifier.heightIn(min = 48.dp)) { Text(label, color = Color.White) }
+            }
+            run {
+                val st by Bus.state.collectAsState()
+                val mine = st.dl?.takeIf { d -> p.files.any { it.name == d.name } }
+                if (mine != null) Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                    androidx.compose.material3.LinearProgressIndicator(progress = { mine.percent / 100f }, modifier = Modifier.fillMaxWidth().height(4.dp),
+                        color = Color(0xFF3D8BFF), trackColor = Color(0xFF242C38))
+                    Text("${mine.name} · ${mine.percent}% · ${"%.1f".format(mine.bytesPerSec / 1e6)} MB/s" +
+                        (if (mine.etaSec >= 0) " · 남은 ${mine.etaSec}초" else "") + " — 재생과 받기가 Wi-Fi를 나눠 써서 느려질 수 있습니다",
+                        color = Color(0xFFB0B8C4), fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+                } else if (st.dl != null && st.dlQueue.any { q -> p.files.any { it.name == q } })
+                    Text("지금 받는 ${st.dl!!.name}(${st.dl!!.percent}%)이 끝나면 바로 받습니다", color = Color(0xFFB0B8C4), fontSize = 11.sp,
+                        modifier = Modifier.padding(horizontal = 16.dp))
             }
             Text(cur.name, color = Color(0xFF8A94A3), fontSize = 11.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp))
         }

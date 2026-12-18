@@ -115,7 +115,7 @@ internal fun ClipsScreen(st: UiState, prefs: Prefs, pad: PaddingValues) {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun PhoneClips(st: UiState, prefs: Prefs, pad: PaddingValues) {
     val ctx = LocalContext.current
@@ -126,6 +126,8 @@ private fun PhoneClips(st: UiState, prefs: Prefs, pad: PaddingValues) {
     val clips by produceState<List<LocalClip>?>(null, st.downloaded, st.uploaded, refresh) {
         value = withContext(Dispatchers.IO) { ClipStore.list(ctx) }
     }
+    var pulling by remember { mutableStateOf(false) }
+    LaunchedEffect(clips) { pulling = false }
     var playing by remember { mutableStateOf<ClipGroup?>(null) }
     var deleting by remember { mutableStateOf<ClipGroup?>(null) }
     val all = clips.orEmpty()
@@ -158,7 +160,9 @@ private fun PhoneClips(st: UiState, prefs: Prefs, pad: PaddingValues) {
                     }, color = c.muted, fontSize = 14.sp, lineHeight = 21.sp, textAlign = TextAlign.Center)
                 }
             }
-        } else LazyColumn(
+        } else androidx.compose.material3.pulltorefresh.PullToRefreshBox(isRefreshing = pulling, onRefresh = { pulling = true; refresh++ },
+            modifier = Modifier.fillMaxSize()) { LazyColumn(
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = pad.calculateBottomPadding() + 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -177,7 +181,7 @@ private fun PhoneClips(st: UiState, prefs: Prefs, pad: PaddingValues) {
                     }, onShare = { f -> shareClip(ctx, f) }, onDelete = { deleting = g })
                 }
             }
-        }
+        } }
     }
     playing?.let { g -> ClipPlayer(g) { playing = null; refresh++ } }
     deleting?.let { g ->

@@ -155,14 +155,15 @@ class ClipSync(
         while (true) {
             if (pending.isEmpty()) pending.add(downloads.receive())
             while (true) { pending.add(downloads.tryReceive().getOrNull() ?: break) }
-            Bus.set { it.copy(queue = pending.size) }
+            publishQueue(pending)
             if (links.camHttp == null) { delay(3000); continue }
-            val next = pending.minByOrNull { if (it.first.startsWith("NO")) 1 else 0 }!!
+            // 사용자가 앨범에서 고른 것(urgent) → 충격·주차 → 주행
+            val next = pending.firstOrNull { it.first in urgent } ?: pending.minByOrNull { if (it.first.startsWith("NO")) 1 else 0 }!!
             pending.remove(next)
             val ok = try { download(next.first, next.second); true }
                 catch (e: CancellationException) { throw e }
                 catch (e: Exception) { Bus.log("다운로드 오류 ${next.first}: ${e.message ?: e.javaClass.simpleName}"); false }
-            if (ok) tries.remove(next.first)
+            if (ok) { tries.remove(next.first); urgent.remove(next.first) }
             else if (links.camHttp == null) pending.addLast(next)           // 대시캠 끊김: .part는 남아 있으니 다시 연결되면 이어 받기
             else {
                 val n = (tries[next.first] ?: 0) + 1
@@ -173,8 +174,13 @@ class ClipSync(
                     Bus.log("다운로드 포기 ${next.first} (3회 실패)")
                 }
             }
-            Bus.set { it.copy(queue = pending.size) }
+            publishQueue(pending)
         }
+    }
+
+    private fun publishQueue(pending: Collection<Pair<String, String?>>) {
+        val names = pending.map { it.first }.sortedBy { if (it in urgent) 0 else if (it.startsWith("NO")) 2 else 1 }
+        Bus.set { it.copy(queue = pending.size, dlQueue = names.take(50)) }
     }
 
     /**
@@ -631,9 +637,13 @@ class ClipSync(
     }
 
     /** 앨범에서 고른 클립을 지금 받기(이전에 받다 실패했어도 다시) */
+    private val urgent: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     fun fetchNow(f: Proto.CamFile) {
+        urgent.add(f.name)
         synchronized(seen) { seen.remove(f.name) }
         enqueue(f.name, f.url)
+        Bus.log("받기 요청(앨범): ${f.name} ${(f.size ?: 0) / 1_000_000}MB")
     }
 
     /** 이미 폰에 다 받은 클립(목록의 크기와 같으면 확실, 크기를 모르면 파일이 있으면) */
