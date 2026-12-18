@@ -1,5 +1,6 @@
 package app.withpic.dashpic
 
+import android.net.Network
 import java.io.BufferedInputStream
 import java.net.InetSocketAddress
 
@@ -12,10 +13,13 @@ data class DiagItem(val ok: Boolean?, val title: String, val detail: String = ""
  *  → 200 OK만으로는 판정 불가. SDP 본문에 실제 비디오 트랙(m=video)과 코덱이 있는지까지 본다.
  */
 object Diag {
+    /** A810 공식 앱 기준: 전방 /livestream/12, 후방 /livestream/13 (setremoteliveenable.cgi -enable=1 후). 나머지는 예비 */
     val RTSP_PATHS = listOf(
-        "/liveRTSP/av4", "/liveRTSP/livestream/12", "/livestream/12", "/liveRTSP/livestream/11",
-        "/livestream/11", "/liveRTSP/av1", "/liveRTSP/av2", "/xxx.mov", "/live",
+        "/livestream/12", "/livestream/13", "/liveRTSP/av4", "/liveRTSP/av5", "/liveRTSP/livestream/12",
+        "/liveRTSP/livestream/11", "/livestream/11", "/liveRTSP/av1", "/liveRTSP/av2", "/xxx.mov", "/live",
     )
+    /** 후방 전용 경로(라이브 기본 경로로는 전방을 우선 저장) */
+    val REAR_PATHS = setOf("/livestream/13", "/liveRTSP/av5")
 
     data class Sdp(val status: String, val video: String?, val tracks: Int)
 
@@ -38,14 +42,14 @@ object Diag {
                 val attr = api.call("getdeviceattr.cgi")
                 val ok = CamApi.ok(attr)
                 out += DiagItem(ok, "인증(페어링)", if (ok) "정상 · ${CamApi.json(attr)?.optJSONObject("Result")?.let { "${it.optString("name")} ${it.optString("softversion")}" } ?: ""}"
-                    else "저장된 인증이 거부됨(${attr?.take(80)}) → 다시 페어링")
+                    else "거부됨: ${CamApi.rcText(attr)} · ${attr?.take(80) ?: ""}")
                 for (cgi in listOf("getgpsstatus.cgi", "getsdstate.cgi", "getdvrstate.cgi", "getadasattr.cgi", "getfilecount.cgi")) {
                     val b = api.call(cgi)
-                    val rc = CamApi.json(b)?.optString("ResultCode")
-                    out += DiagItem(rc == "0", cgi.removeSuffix(".cgi"), when (rc) { "0" -> (CamApi.json(b)?.opt("Result")?.toString() ?: "").take(140); "-4444" -> "이 모델에 없음"; null -> "응답 없음"; else -> "ResultCode $rc" })
+                    val rc = Proto.resultCode(b)
+                    out += DiagItem(rc == "0", cgi.removeSuffix(".cgi"), if (rc == "0") (CamApi.json(b)?.opt("Result")?.toString() ?: "").take(140) else Proto.rcText(rc))
                 }
             }
-            CamApi.needsAuth(unsigned) -> out += DiagItem(false, "인증(페어링)", "필요 — 대시캠이 -6677로 거부. 정차 후 [페어링] → 대시캠 버튼 승인")
+            CamApi.needsAuth(unsigned) -> out += DiagItem(false, "인증(페어링)", "필요 — ${CamApi.rcText(unsigned)}. 정차 후 [페어링] → 대시캠 버튼 승인")
             unsigned == null -> out += DiagItem(false, "대시캠 API", "응답 없음")
             else -> out += DiagItem(true, "대시캠 API", "무인증 허용 · ${unsigned.take(120)}")
         }
@@ -53,39 +57,44 @@ object Diag {
         val gps = GpsTail.CANDIDATES.firstNotNullOfOrNull { p -> api.size(p)?.let { p to it } }
         out += DiagItem(gps != null, "카메라 GPS 로그", gps?.let { "${it.first} (${it.second / 1024} KB)" } ?: if (paired) "찾지 못함" else "찾지 못함 — 페어링 후 다시 확인")
 
-        // RTSP: SDP의 비디오 트랙으로 판정
-        val results = RTSP_PATHS.map { it to describe(links, host, it) }
+        // RTSP: 공식 앱처럼 먼저 라이브를 켜고(setremoteliveenable -enable=1), SDP의 비디오 트랙으로 판정
+        if (paired) {
+            val live = api.enableLive(true)
+            out += DiagItem(if (live == null) null else CamApi.ok(live), "라이브 켜기(setremoteliveenable)", CamApi.rcText(live))
+        }
+        val results = RTSP_PATHS.map { it to describe(net, host, it) }
         val withVideo = results.filter { it.second.video != null }
         val codecs = withVideo.map { it.second.video }.distinct()
         if (withVideo.isEmpty()) {
             out += DiagItem(false, "실시간 영상(RTSP)", "모든 경로가 비디오 트랙 없음 · 예: ${results.first().second.status}" +
                 if (!paired) " — 페어링 후 다시 확인" else "")
         } else {
-            val best = withVideo.first().first
+            val best = (withVideo.firstOrNull { it.first !in REAR_PATHS } ?: withVideo.first()).first
             prefs.livePath = best
-            out += DiagItem(true, "실시간 영상(RTSP)", "비디오 있는 경로 ${withVideo.size}개 · 코덱 ${codecs.joinToString()} · 저장: $best")
+            val rear = withVideo.firstOrNull { it.first in REAR_PATHS }?.first
+            out += DiagItem(true, "실시간 영상(RTSP)", "비디오 있는 경로 ${withVideo.size}개 · 후방 ${rear ?: "없음"} · 코덱 ${codecs.joinToString()} · 저장: $best")
             out += DiagItem(null, "경로별", withVideo.joinToString("\n") { "${it.first} → ${it.second.video} (트랙 ${it.second.tracks})" })
         }
         return out
     }
 
     /** DESCRIBE 응답 전체(헤더+SDP)를 읽어 비디오 트랙·코덱 확인 */
-    fun describe(links: Links, host: String, path: String): Sdp = runCatching {
-        links.cam!!.socketFactory.createSocket().use { s ->
-            s.connect(InetSocketAddress(host, 554), 2000); s.soTimeout = 3000
+    fun describe(links: Links, host: String, path: String): Sdp =
+        links.cam?.let { describe(it, host, path) } ?: Sdp("대시캠 Wi-Fi 미연결", null, 0)
+
+    fun describe(net: Network, host: String, path: String): Sdp = runCatching {
+        net.socketFactory.createSocket().use { s ->
+            s.soTimeout = 3000
+            s.connect(InetSocketAddress(host, 554), 2000)
             s.getOutputStream().write("DESCRIBE rtsp://$host:554$path RTSP/1.0\r\nCSeq: 2\r\nAccept: application/sdp\r\nUser-Agent: DashPic\r\n\r\n".toByteArray())
             val inp = BufferedInputStream(s.getInputStream())
             val head = StringBuilder()
-            while (!head.endsWith("\r\n\r\n")) { val c = inp.read(); if (c < 0) break; head.append(c.toChar()); if (head.length > 8192) break }
-            val status = head.lineSequence().firstOrNull()?.trim() ?: "응답 없음"
-            val len = Regex("(?i)content-length:\\s*(\\d+)").find(head)?.groupValues?.get(1)?.toInt() ?: 0
-            val body = ByteArray(len.coerceAtMost(16384)).also { var o = 0; while (o < it.size) { val n = inp.read(it, o, it.size - o); if (n < 0) break; o += n } }
-            val sdp = String(body)
-            val media = sdp.lines().filter { it.startsWith("m=") }
-            val video = if (media.any { it.startsWith("m=video") })
-                Regex("a=rtpmap:\\d+ ([A-Za-z0-9-]+)/").findAll(sdp).map { it.groupValues[1] }.firstOrNull { it.uppercase().startsWith("H26") || it.uppercase() == "MJPEG" || it.uppercase() == "JPEG" } ?: "video"
-            else null
-            Sdp(status, video, media.size)
+            while (!head.endsWith("\r\n\r\n") && head.length <= 8192) { val c = inp.read(); if (c < 0) break; head.append(c.toChar()) }
+            val status = head.lineSequence().firstOrNull()?.trim()?.takeIf { it.isNotEmpty() } ?: "응답 없음"
+            val len = Regex("(?i)content-length:\\s*(\\d+)").find(head)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            val body = ByteArray(len.coerceIn(0, 16384)).also { var o = 0; while (o < it.size) { val n = inp.read(it, o, it.size - o); if (n < 0) break; o += n } }
+            val sdp = String(body, Charsets.ISO_8859_1)
+            Sdp(status, Proto.sdpVideo(sdp), Proto.sdpTracks(sdp))
         }
     }.getOrElse { Sdp("오류 ${it.javaClass.simpleName}", null, 0) }
 }

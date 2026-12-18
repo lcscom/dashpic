@@ -4,9 +4,6 @@ import android.content.Context
 import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /** 앱 설정. 화면에서 바꾸고 서비스가 읽는다. */
 class Prefs(ctx: Context) {
@@ -39,6 +36,8 @@ class Prefs(ctx: Context) {
     var dailyCapMb by long("dailyCapMb", 2000L)
     /** 서버(관리 UI)에서 동작 설정을 받은 적이 있으면 true → 앱 설정 화면은 읽기 전용 */
     var managed by bool("managed", false)
+    /** 권한 요청 창을 한 번이라도 띄웠는지(이후엔 시스템이 막으면 설정 화면으로 안내) */
+    var permAsked by bool("permAsked", false)
     /** 앱을 열면 중계를 자동으로 시작 */
     var autoStart by bool("autoStart", true)
 
@@ -104,36 +103,36 @@ data class AppUpdate(val versionName: String, val versionCode: Int, val url: Str
 
 object BuildInfo { val VERSION: String = BuildConfig.VERSION_NAME; val CODE: Int = BuildConfig.VERSION_CODE }
 
-/** 하루 단위 데이터 사용량(KST 자정 초기화). 메모리에서 세고 30초마다 저장해 재시작에도 이어진다. */
+/** 하루 단위 데이터 사용량(KST 자정 초기화). 메모리에서 세고 30초마다 저장해 재시작에도 이어진다. 여러 스레드(터널·업로드)에서 호출된다. */
 class DataMeter(ctx: Context) {
     private val sp = ctx.getSharedPreferences("dashpic_meter", Context.MODE_PRIVATE)
-    private val dayFmt = SimpleDateFormat("yyyy-MM-dd", Locale.KOREA).apply { timeZone = java.util.TimeZone.getTimeZone("Asia/Seoul") }
-    private var day = sp.getString("day", "") ?: ""
+    @Volatile private var day = sp.getString("day", "") ?: ""
     private val up = java.util.concurrent.atomic.AtomicLong(sp.getLong("up", 0))
     private val tun = java.util.concurrent.atomic.AtomicLong(sp.getLong("tun", 0))
 
     private fun roll() {
-        val today = dayFmt.format(Date())
+        val today = ServiceLogic.kstDay(System.currentTimeMillis())
         if (today != day) synchronized(this) { if (today != day) { day = today; up.set(0); tun.set(0) } }
     }
     fun addUpload(n: Long) { roll(); up.addAndGet(n) }
     fun addTunnel(n: Long) { roll(); tun.addAndGet(n) }
     val uploadToday: Long get() { roll(); return up.get() }
     val tunnelToday: Long get() { roll(); return tun.get() }
-    fun persist() { roll(); sp.edit().putString("day", day).putLong("up", up.get()).putLong("tun", tun.get()).apply() }
+    fun persist() { roll(); synchronized(this) { sp.edit().putString("day", day).putLong("up", up.get()).putLong("tun", tun.get()).apply() } }
 }
 
 /** 서비스 ↔ 화면 공유 상태 */
 object Bus {
     val state = MutableStateFlow(UiState())
     val logs = MutableStateFlow<List<String>>(emptyList())
-    private val fmt = SimpleDateFormat("HH:mm:ss", Locale.KOREA)
+    // SimpleDateFormat은 스레드 안전하지 않다(여러 루프·OkHttp 스레드가 동시에 로그를 남김) → java.time 사용
+    private val fmt = java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss")
 
     /** 서버로 보낼 로그 대기열(관리 UI의 '폰 로그'). 서비스가 5초마다 비운다. */
     val outbox = java.util.concurrent.ConcurrentLinkedQueue<String>()
 
     fun log(msg: String) {
-        val line = "${fmt.format(Date())} $msg"
+        val line = "${java.time.LocalTime.now().format(fmt)} $msg"
         runCatching { android.util.Log.i("DashPic", msg) }
         logs.update { (listOf(line) + it).take(300) }
         outbox.add(line)

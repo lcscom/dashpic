@@ -11,14 +11,18 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.os.Build
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -31,12 +35,23 @@ import org.json.JSONObject
 class RelayService : Service() {
 
     companion object {
-        fun start(ctx: Context) = ctx.startForegroundService(Intent(ctx, RelayService::class.java))
+        /** 백그라운드 시작 제한(Android 12+) 등으로 거부되면 앱을 죽이지 않고 false */
+        fun start(ctx: Context): Boolean = try {
+            ctx.startForegroundService(Intent(ctx, RelayService::class.java)); true
+        } catch (e: Exception) {
+            Bus.log("중계 시작 거부됨(${e.javaClass.simpleName}) — 앱을 열어 다시 켜 주세요"); false
+        }
         fun stop(ctx: Context) = ctx.stopService(Intent(ctx, RelayService::class.java))
-        @Volatile var instance: RelayService? = null
+        @Volatile var instance: RelayService? = null; private set
+        private const val NOTIF_ID = 1
+        private const val WAKE_MS = 30 * 60_000L
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    /** 루프 밖으로 새어 나온 예외도 앱을 죽이지 않고 기록만 한다 */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e ->
+        Bus.log("중계 작업 오류: ${e.javaClass.simpleName} ${e.message ?: ""}")
+        CrashLog.record("코루틴", e)
+    })
     private lateinit var prefs: Prefs
     lateinit var links: Links; private set
     lateinit var api: CamApi; private set
@@ -46,7 +61,11 @@ class RelayService : Service() {
     private lateinit var meter: DataMeter
     @Volatile private var lastCam: Boolean? = null
     private var wake: PowerManager.WakeLock? = null
-    private var locCb: LocationCallback? = null
+    @Volatile private var locCb: LocationCallback? = null
+    /** 위치 유형으로 포그라운드가 허용됐는지(재부팅 직후 백그라운드 시작이면 false) */
+    @Volatile private var locAllowed = false
+    /** onStartCommand는 여러 번 불릴 수 있다(앱 열기·QR·재부팅) → 루프는 한 번만 띄운다. 메인 스레드에서만 접근 */
+    private var started = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -61,10 +80,18 @@ class RelayService : Service() {
         meter = DataMeter(this)
         tunnel = Tunnel(prefs, links, meter, ::onCmd)
         clips = ClipSync(this, prefs, api, links, meter) { tunnel.send(it) }
-        // 서버에 연결될 때마다: 지난번 앱 오류 보고
+        runCatching {
+            getSystemService(NotificationManager::class.java)
+                .createNotificationChannel(NotificationChannel("relay", "대시캠 중계", NotificationManager.IMPORTANCE_LOW))
+        }
+        // 서버에 연결될 때마다: 지난번 앱 오류 보고(보낸 것만 지움) + 폰 보유 클립 목록. 파일을 훑으므로 웹소켓 스레드를 막지 않게 따로 실행
         tunnel.onConnected = { ws ->
-            for ((ts, text) in CrashLog.drain(this)) ws.send(JSONObject().put("t", "crash").put("ts", ts / 1000).put("text", text).toString())
-            runCatching { ws.send(clips.inventory().toString()) }   // 폰에만 있는 클립을 서버 목록에 표시
+            scope.launch {
+                CrashLog.drain(this@RelayService) { ts, text ->
+                    ws.send(JSONObject().put("t", "crash").put("ts", ts / 1000).put("text", text).toString())
+                }
+                runCatching { ws.send(clips.inventory().toString()) }   // 폰에만 있는 클립을 서버 목록에 표시
+            }
         }
         // 대시캠 Wi-Fi 연결/해제 = 대시캠 전원 켜짐/꺼짐 → 서버가 주차 위치를 고정한다
         links.onChange = {
@@ -77,56 +104,127 @@ class RelayService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (Bus.state.value.running) return START_STICKY
-        val hasLoc = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        // connectedDevice: 대시캠(외부 기기)과 계속 통신 — dataSync는 Android 15에서 하루 6시간 제한이 있어 쓰지 않는다.
-        // 재부팅 직후처럼 백그라운드에서 시작되면 위치 유형이 거부될 수 있다 → 그때는 위치 없이 시작(대시캠 GPS는 그대로 받음)
-        var locOk = hasLoc
-        try {
-            startForeground(1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or (if (hasLoc) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0))
-        } catch (e: Exception) {
-            locOk = false
-            startForeground(1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
-            Bus.log("폰 GPS 없이 시작(백그라운드 시작) — 앱을 한 번 열면 폰 GPS도 켜집니다")
+        // startForegroundService()로 불렸으면 이미 실행 중이어도 startForeground를 다시 불러야 한다(안 부르면 시스템이 앱을 종료).
+        // 앱을 연 뒤의 재호출이면 위치 유형도 허용되므로, 재부팅 직후 위치 없이 시작했던 경우 여기서 폰 GPS가 켜진다.
+        val loc = goForeground()
+        if (loc == null) {
+            if (!started) { stopSelf(); return START_NOT_STICKY }
+            return START_STICKY
         }
-        wake = (getSystemService(POWER_SERVICE) as PowerManager)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "dashpic:relay").apply { acquire() }
+        if (started) {
+            if (loc && prefs.phoneGps && locCb == null) startPhoneGps()
+            else if (!loc && locCb != null) stopPhoneGps()      // 위치 유형을 잃었으면 폰 GPS 중지
+            return START_STICKY
+        }
+        started = true
+        holdWake()
         Bus.set { it.copy(running = true, paired = prefs.camToken.isNotEmpty()) }
-        Bus.log("중계 시작")
+        Bus.log(if (intent == null) "중계 시작(시스템 재시작)" else "중계 시작")
 
         links.start()
-        scope.launch { tunnel.run() }
-        scope.launch { clips.downloadLoop() }
-        scope.launch { clips.uploadLoop() }
-        scope.launch { keepAliveLoop() }
-        scope.launch { gpsLoop() }
-        scope.launch { telemetryLoop() }
-        scope.launch { statusLoop() }
-        scope.launch { autoPairLoop() }
-        scope.launch { updateLoop() }
-        scope.launch { logLoop() }
-        if (locOk && prefs.phoneGps) startPhoneGps()
-        scope.launch { runCatching { clips.resumeBacklog() } }
+        keep("터널") { tunnel.run() }
+        keep("다운로드") { clips.downloadLoop() }
+        keep("업로드") { clips.uploadLoop() }
+        keep("연결 유지") { keepAliveLoop() }
+        keep("GPS") { gpsLoop() }
+        keep("상태값") { telemetryLoop() }
+        keep("상태 보고") { statusLoop() }
+        keep("자동 페어링") { autoPairLoop() }
+        keep("업데이트 확인") { updateLoop() }
+        keep("로그 전송") { logLoop() }
+        keep("알림") { notifyLoop() }
+        if (loc && prefs.phoneGps) startPhoneGps()
+        scope.launch { runCatching { clips.resumeBacklog() }.onFailure { Bus.log("업로드 대기열 복구 오류: ${it.message}") } }
         return START_STICKY
     }
 
+    /**
+     * 포그라운드 전환. true = 위치 포함, false = connectedDevice만, null = 전환 실패(백그라운드 시작 금지 등).
+     * connectedDevice: 대시캠(외부 기기)과 계속 통신 — dataSync는 Android 15에서 하루 6시간 제한이 있어 쓰지 않는다.
+     * 재부팅 직후처럼 백그라운드에서 시작되면 위치 유형이 거부될 수 있다 → 그때는 위치 없이 시작(대시캠 GPS는 그대로 받음)
+     */
+    private fun goForeground(): Boolean? {
+        val hasLoc = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val n = notification(statusTitle(), statusText())
+        if (hasLoc) {
+            try {
+                startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+                locAllowed = true
+                return true
+            } catch (_: Exception) { }
+        }
+        return try {
+            startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            if (hasLoc && !locAllowed) Bus.log("폰 GPS 없이 시작(백그라운드 시작) — 앱을 한 번 열면 폰 GPS도 켜집니다")
+            locAllowed = false
+            false
+        } catch (e: Exception) {
+            Bus.log("포그라운드 전환 실패: ${e.javaClass.simpleName} ${e.message ?: ""}")
+            CrashLog.record("startForeground", e)
+            null
+        }
+    }
+
+    /** 영구 웨이크락 대신 30분 제한으로 잡고 상태 보고(30초)마다 갱신 — 루프가 멈추거나 비정상 종료돼도 배터리를 계속 붙잡지 않음 */
+    private fun holdWake() {
+        runCatching {
+            val w = wake ?: (getSystemService(POWER_SERVICE) as PowerManager)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "dashpic:relay").apply { setReferenceCounted(false) }.also { wake = it }
+            w.acquire(WAKE_MS)
+        }
+    }
+
+    /** 루프 하나가 예외로 죽어도 다른 루프·서비스는 계속 — 기록하고 잠시 뒤 그 루프만 다시 시작 */
+    private fun keep(name: String, body: suspend () -> Unit) = scope.launch {
+        var backoff = 2000L
+        while (isActive) {
+            try { body(); break }
+            catch (e: CancellationException) { throw e }
+            catch (e: Throwable) {
+                Bus.log("$name 루프 오류 — ${backoff / 1000}초 뒤 다시 시작: ${e.javaClass.simpleName} ${e.message ?: ""}")
+                CrashLog.record("$name 루프", e)
+                delay(backoff); backoff = minOf(backoff * 2, 60_000L)
+            }
+        }
+    }
+
+    /** Android 15: 시간 제한이 있는 유형으로 실행된 경우 시스템이 부른다(connectedDevice엔 없음). 몇 초 안에 멈추지 않으면 앱이 종료되므로 정리. */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Bus.log("포그라운드 시간 제한 도달(유형 $fgsType) — 중계 중지")
+        stopSelf()
+    }
+
     override fun onDestroy() {
-        Bus.set { it.copy(running = false, camLinked = false, cellLinked = false, tunnel = "끊김") }
+        if (started) Bus.set { it.copy(running = false, camLinked = false, cellLinked = false, tunnel = "끊김") }
+        started = false
         Bus.log("중계 중지")
-        locCb?.let { LocationServices.getFusedLocationProviderClient(this).removeLocationUpdates(it) }
-        meter.persist()
-        tunnel.stop()
-        links.stop()
+        stopPhoneGps()
+        runCatching { meter.persist() }
+        runCatching { tunnel.stop() }
+        runCatching { links.stop() }
         scope.cancel()
-        wake?.let { if (it.isHeld) it.release() }
-        instance = null
+        wake?.let { w -> runCatching { if (w.isHeld) w.release() } }
+        wake = null
+        if (instance === this) instance = null
         super.onDestroy()
     }
 
     /** 공식 앱처럼 연결 유지 신호를 보내야 카메라가 앱 연결 상태를 유지한다. */
     private suspend fun keepAliveLoop() {
+        var n = 0
+        var liveOnFor: String? = null
         while (scope.isActive) {
-            if (links.camHttp != null) runCatching { api.register(links.camLocalIp) }
+            if (links.camHttp != null) {
+                runCatching { api.register(links.camLocalIp) }
+                // 페어링된 상태면 대시캠의 원격 라이브(RTSP /livestream/12·13)를 켜 둔다 — 토큰이 바뀌면 즉시, 아니면 1분마다
+                val tok = prefs.camToken
+                if (tok.isNotEmpty() && (liveOnFor != tok || n % 12 == 0)) {
+                    val r = runCatching { api.enableLive(true) }.getOrNull()
+                    if (liveOnFor != tok) Bus.log("원격 라이브 켜기: ${r?.take(120) ?: "응답 없음"}")
+                    liveOnFor = tok
+                }
+                n++
+            } else liveOnFor = null
             delay(5000)
         }
     }
@@ -258,6 +356,10 @@ class RelayService : Service() {
         val bm = getSystemService(BATTERY_SERVICE) as android.os.BatteryManager
         while (scope.isActive) {
             meter.persist()
+            holdWake()   // 웨이크락 제한 시간 갱신
+            // 서버 설정(phoneGps)이 바뀌면 다시 시작하지 않아도 반영
+            if (prefs.phoneGps && locAllowed && locCb == null) startPhoneGps()
+            else if (!prefs.phoneGps && locCb != null) stopPhoneGps()
             val s = Bus.state.value
             tunnel.send(JSONObject().put("t", "status").put("ts", System.currentTimeMillis() / 1000)
                 .put("battery", bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY))
@@ -272,19 +374,30 @@ class RelayService : Service() {
 
     @SuppressLint("MissingPermission")
     private fun startPhoneGps() {
+        if (locCb != null) return
         val req = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1000).setMinUpdateIntervalMillis(1000).build()
         val cb = object : LocationCallback() {
             override fun onLocationResult(res: LocationResult) {
                 val l = res.lastLocation ?: return
-                val fix = GpsFix("phone", l.time / 1000, true, l.latitude, l.longitude,
-                    if (l.hasSpeed()) l.speed * 3.6 else null)
-                Bus.set { it.copy(phoneGps = fix) }
-                tunnel.send(gpsJson(fix).put("acc", l.accuracy).put("bearing", if (l.hasBearing()) l.bearing else JSONObject.NULL)
-                    .put("alt", if (l.hasAltitude()) l.altitude else JSONObject.NULL))
+                runCatching {
+                    val fix = GpsFix("phone", l.time / 1000, true, l.latitude, l.longitude,
+                        if (l.hasSpeed()) l.speed * 3.6 else null)
+                    Bus.set { it.copy(phoneGps = fix) }
+                    tunnel.send(gpsJson(fix).put("acc", l.accuracy.toDouble()).put("bearing", if (l.hasBearing()) l.bearing.toDouble() else JSONObject.NULL)
+                        .put("alt", if (l.hasAltitude()) l.altitude else JSONObject.NULL))
+                }
             }
         }
-        locCb = cb
-        LocationServices.getFusedLocationProviderClient(this).requestLocationUpdates(req, cb, Looper.getMainLooper())
+        // 권한이 도중에 회수되면 SecurityException → 앱이 죽지 않게
+        runCatching { LocationServices.getFusedLocationProviderClient(this).requestLocationUpdates(req, cb, Looper.getMainLooper()) }
+            .onSuccess { locCb = cb }
+            .onFailure { Bus.log("폰 GPS 시작 실패: ${it.message}") }
+    }
+
+    private fun stopPhoneGps() {
+        val cb = locCb ?: return
+        locCb = null
+        runCatching { LocationServices.getFusedLocationProviderClient(this).removeLocationUpdates(cb) }
     }
 
     private fun gpsJson(f: GpsFix) = JSONObject().put("t", "gps").put("src", f.src).put("ts", f.ts).put("fix", f.fix)
@@ -316,16 +429,53 @@ class RelayService : Service() {
         return JSONObject().put("ok", body != null).put("body", CamApi.json(body) ?: body ?: JSONObject.NULL)
     }
 
-    private fun notification(): Notification {
+    // ---------- 상시 알림 ----------
+
+    private fun statusTitle(): String {
+        val s = Bus.state.value
+        return when {
+            !s.camLinked -> "대시픽 · 대시캠 찾는 중"
+            s.tunnel != "연결됨" -> "대시픽 · 서버 연결 대기"
+            clips.capReached -> "대시픽 · 오늘 업로드 한도 도달"
+            else -> "대시픽 중계 중"
+        }
+    }
+
+    private fun statusText(): String {
+        val s = Bus.state.value
+        return ServiceLogic.statusLine(s.downloaded, s.uploaded, s.queue + clips.uploadPending)
+    }
+
+    /** 알림에 실시간 상태(받음·올림·대기)를 표시. 바뀌었을 때만, 최대 10초에 한 번 갱신 */
+    private suspend fun notifyLoop() {
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel("relay", "대시캠 중계", NotificationManager.IMPORTANCE_LOW))
+        var last: String? = null
+        var lastAt = 0L
+        while (scope.isActive) {
+            delay(3000)
+            val title = statusTitle()
+            val text = statusText()
+            val key = title + "\n" + text
+            val now = SystemClock.elapsedRealtime()
+            if (ServiceLogic.shouldRefresh(last, key, lastAt, now)) {
+                last = key; lastAt = now
+                runCatching { nm.notify(NOTIF_ID, notification(title, text)) }   // 알림 권한이 없으면 표시되지 않을 뿐 오류 아님
+            }
+        }
+    }
+
+    private fun notification(title: String, text: String): Notification {
         val pi = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        return Notification.Builder(this, "relay")
-            .setContentTitle("대시픽 중계 중")
-            .setContentText("대시캠 → 폰 → 서버")
+        val b = Notification.Builder(this, "relay")
+            .setContentTitle(title)
+            .setContentText(text)
             .setSmallIcon(android.R.drawable.presence_video_online)
             .setContentIntent(pi)
             .setOngoing(true)
-            .build()
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setCategory(Notification.CATEGORY_SERVICE)
+        if (Build.VERSION.SDK_INT >= 31) b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        return b.build()
     }
 }

@@ -1,14 +1,20 @@
 package app.withpic.dashpic
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.File
+import java.io.FileFilter
+import java.io.IOException
 import java.io.RandomAccessFile
+import java.util.concurrent.TimeUnit
 
 /**
  * 완료된 클립을 즉시 폰으로 받고(카메라 Wi-Fi), 정책에 맞으면 서버로 올린다(LTE).
@@ -32,11 +38,18 @@ class ClipSync(
     val downloads = Channel<Pair<String, String?>>(Channel.UNLIMITED)   // 파일명, 카메라 경로(알면)
     /** 업로드 대기열: 충격·주차 → 서버 요청 → 일반 순, 같은 등급은 오래된 것부터. 앱 재시작 시 폰 저장분에서 다시 채운다. */
     private val upQueue = LinkedHashMap<String, Pair<File, Boolean>>()   // 이름 → (파일, 강제=서버 요청)
+    /** 하루 한도로 미룬 일반 클립: 한도가 풀리면(KST 자정·한도 상향) 다시 대기열로. upQueue 잠금으로 보호 */
+    private val capDeferred = LinkedHashMap<String, File>()
+    /** 여러 번 실패해 잠시 미룬 업로드: 이름 → (파일, 강제, 다시 시도할 시각). upQueue 잠금으로 보호 */
+    private val retryLater = LinkedHashMap<String, Triple<File, Boolean, Long>>()
     private val upSignal = Channel<Unit>(Channel.CONFLATED)
-    val uploadPending: Int get() = synchronized(upQueue) { upQueue.size }
+    val uploadPending: Int get() = synchronized(upQueue) { upQueue.size + retryLater.size }
+    /** 서버가 401로 거부한 토큰. 설정에서 토큰이 바뀔 때까지 업로드를 멈춘다(헛된 LTE 사용 방지). */
+    @Volatile private var rejectedToken: String? = null
 
     fun queueUpload(f: File, force: Boolean = false) {
         synchronized(upQueue) {
+            if (force) { capDeferred.remove(f.name); retryLater.remove(f.name) }
             val cur = upQueue[f.name]
             if (cur != null && (cur.second || !force)) return
             upQueue[f.name] = f to force
@@ -47,6 +60,19 @@ class ClipSync(
     private fun nextUpload(): Pair<File, Boolean>? = synchronized(upQueue) {
         upQueue.values.minByOrNull { Proto.uploadOrder(it.first.name, it.second) }
             ?.also { upQueue.remove(it.first.name) }
+    }
+
+    /** 다시 시도할 때가 된 업로드와, 한도가 풀린 일반 클립을 대기열로 되돌린다. */
+    private fun promoteDeferred() {
+        val now = System.currentTimeMillis()
+        val back = ArrayList<Pair<File, Boolean>>()
+        val capOpen = !capReached
+        synchronized(upQueue) {
+            val it = retryLater.entries.iterator()
+            while (it.hasNext()) { val e = it.next().value; if (e.third <= now) { back += e.first to e.second; it.remove() } }
+            if (capOpen && capDeferred.isNotEmpty()) { capDeferred.values.forEach { back += it to false }; capDeferred.clear() }
+        }
+        for ((f, force) in back) if (f.exists()) queueUpload(f, force)
     }
 
     private fun wantsUpload(f: File): Boolean {
@@ -88,7 +114,7 @@ class ClipSync(
         for (c in ClipStore.list(ctx, 3000)) arr.put(org.json.JSONArray().put(c.file.name).put(c.size).put(if (c.uploaded) 1 else 0))
         return JSONObject().put("t", "inventory").put("clips", arr)
     }
-    private val root get() = File(ctx.getExternalFilesDir("Movies"), "DashPic")
+    private val root: File get() = ClipStore.root(ctx)
 
     /** 전방 클립 하나가 끝났다는 신호 → 전·후방 두 파일을 큐에 넣는다. */
     fun onClipFinished(front: String) {
@@ -117,18 +143,32 @@ class ClipSync(
         return sides.flatMap { listOf("///mnt/sd/$dir/$it/$name", "/mnt/sd/$dir/$it/$name") }
     }
 
-    /** 다운로드 루프: 이벤트·주차 클립 우선 */
+    /** 다운로드 루프: 이벤트·주차 클립 우선. 실패하면 3번까지 다시, 대시캠이 끊겨 실패한 건 횟수에 넣지 않고 다시 연결되면 이어 받는다. */
     suspend fun downloadLoop() {
         val pending = ArrayDeque<Pair<String, String?>>()
+        val tries = HashMap<String, Int>()
         while (true) {
             if (pending.isEmpty()) pending.add(downloads.receive())
             while (true) { pending.add(downloads.tryReceive().getOrNull() ?: break) }
+            Bus.set { it.copy(queue = pending.size) }
+            if (links.camHttp == null) { delay(3000); continue }
             val next = pending.minByOrNull { if (it.first.startsWith("NO")) 1 else 0 }!!
             pending.remove(next)
-            Bus.set { it.copy(queue = maxOf(0, it.queue - 1)) }
-            if (links.camHttp == null) { delay(3000); pending.addFirst(next); continue }
-            runCatching { download(next.first, next.second) }
-                .onFailure { Bus.log("다운로드 오류 ${next.first}: ${it.message}") }
+            val ok = try { download(next.first, next.second); true }
+                catch (e: CancellationException) { throw e }
+                catch (e: Exception) { Bus.log("다운로드 오류 ${next.first}: ${e.message ?: e.javaClass.simpleName}"); false }
+            if (ok) tries.remove(next.first)
+            else if (links.camHttp == null) pending.addLast(next)           // 대시캠 끊김: .part는 남아 있으니 다시 연결되면 이어 받기
+            else {
+                val n = (tries[next.first] ?: 0) + 1
+                if (n < 3) { tries[next.first] = n; pending.addLast(next); delay(3000) }
+                else {
+                    tries.remove(next.first)
+                    synchronized(seen) { seen.remove(next.first) }          // 다음 목록 훑기 때 다시 받을 수 있게
+                    Bus.log("다운로드 포기 ${next.first} (3회 실패)")
+                }
+            }
+            Bus.set { it.copy(queue = pending.size) }
         }
     }
 
@@ -150,96 +190,240 @@ class ClipSync(
             if (s2 == total) break
             total = s2
         }
-        val day = File(root, name.substring(2, 10)).apply { mkdirs() }
-        val out = File(day, name)
+        if (total <= 0) { Bus.log("카메라 파일 크기 0: $name — 건너뜀"); return }
+        val out = File(File(root, name.substring(2, 10)), name)
         if (out.exists() && out.length() == total) { afterDownload(out); return }
+        ensureSpace(total, name)
+        val day = out.parentFile!!
+        if (!day.isDirectory && !day.mkdirs()) throw IOException("저장 폴더를 만들 수 없음(저장소 사용 불가?)")
         val part = File(day, "$name.part")
+        if (part.length() > total) part.delete()                         // 다른 크기의 옛 조각 → 처음부터
         val t0 = System.currentTimeMillis()
+        val startHave = part.length()
         RandomAccessFile(part, "rw").use { raf ->
             var have = raf.length()
-            raf.seek(have)
             val chunk = 2L shl 20
-            while (have < total) {
-                val bytes = api.range(src, have, minOf(total, have + chunk) - 1)
-                    ?: throw java.io.IOException("Range 실패 @$have")
-                raf.write(bytes); have += bytes.size
+            var grow = 0
+            while (true) {
+                while (have < total) {
+                    val end = minOf(total, have + chunk) - 1
+                    val bytes = api.range(src, have, end) ?: throw IOException("Range 실패 @$have")
+                    when (ServiceLogic.judgeRange(have, end, total, bytes.size)) {
+                        ServiceLogic.RangeResult.APPEND -> { raf.seek(have); raf.write(bytes); have += bytes.size }
+                        ServiceLogic.RangeResult.FULL_BODY -> { raf.setLength(0); raf.seek(0); raf.write(bytes); have = bytes.size.toLong() }
+                        ServiceLogic.RangeResult.EMPTY -> throw IOException("빈 응답 @$have")
+                        ServiceLogic.RangeResult.TOO_LONG -> throw IOException("요청보다 긴 응답 @$have (${bytes.size}B)")
+                    }
+                }
+                // 받는 사이 카메라 쪽 파일이 더 커졌으면(녹화 마무리) 이어서 받는다
+                val s3 = if (grow < 3) api.size(src) else null
+                if (s3 != null && s3 > total) { total = s3; grow++; continue }
+                break
             }
         }
-        part.renameTo(out)
+        if (part.length() != total) throw IOException("크기 불일치(${part.length()} ≠ ${total}) — 다시 받음")
+        if (out.exists() && !out.delete()) throw IOException("기존 파일을 지울 수 없음: ${out.name}")
+        if (!part.renameTo(out)) throw IOException("이름 바꾸기 실패: ${part.name}")
         val sec = (System.currentTimeMillis() - t0) / 1000.0
-        Bus.log("받음 $name ${"%.1f".format(total / 1e6)}MB (${"%.1f".format(total / 1e6 / maxOf(sec, 0.1))}MB/s)")
+        val got = total - startHave
+        Bus.log("받음 $name ${"%.1f".format(total / 1e6)}MB (${"%.1f".format(got / 1e6 / maxOf(sec, 0.1))}MB/s)")
         Bus.set { it.copy(downloaded = it.downloaded + 1) }
         afterDownload(out)
-        prune()
+        runCatching { prune(total, name) }.onFailure { Bus.log("저장 공간 정리 오류: ${it.message}") }
     }
 
     private fun afterDownload(f: File) {
         send(JSONObject().put("t", "clip").put("name", f.name).put("kind", f.name.take(2)).put("size", f.length()).put("status", "phone"))
-        if (wantsUpload(f)) queueUpload(f)
+        if (wantsUpload(f) && !ClipStore.markerOf(f).exists()) queueUpload(f)
     }
 
-    /** 업로드 루프: LTE 소켓으로, 끊겨도 서버에 저장된 크기부터 이어 올린다. */
+    private enum class Up { DONE, DROP, AUTH, FAIL }
+
+    /**
+     * 업로드 루프: LTE 소켓으로, 끊겨도 서버에 저장된 크기부터 이어 올린다.
+     * 네트워크·토큰이 준비된 뒤에 대기열에서 꺼내므로, 기다리는 동안 들어온 충격 클립이 먼저 나간다.
+     */
     suspend fun uploadLoop() {
+        var lastAuthLog = ""
         while (true) {
-            val (f, force) = nextUpload() ?: run { upSignal.receive(); null } ?: continue
+            promoteDeferred()
+            val token = prefs.agentToken
+            if (links.cellHttp == null || token.isEmpty()) { delay(5000); continue }
+            if (token == rejectedToken) {
+                if (lastAuthLog != token) { lastAuthLog = token; Bus.log("서버가 폰 토큰을 거부함(401) — 설정에서 폰 토큰을 확인하세요. 업로드 일시 중지") }
+                delay(30_000); continue
+            }
+            val item = nextUpload()
+            if (item == null) { withTimeoutOrNull(60_000) { upSignal.receive() }; continue }   // 1분마다 미룬 항목·자정 확인
+            val (f, force) = item
             if (!f.exists()) continue
+            if (!force && ClipStore.markerOf(f).exists()) continue
             if (!force && f.name.startsWith("NO") && capReached) {
-                Bus.log("오늘 업로드 한도(${prefs.dailyCapMb}MB) 도달 — ${f.name}은 폰에만 보관")
+                val first = synchronized(upQueue) { capDeferred.isEmpty().also { capDeferred[f.name] = f } }
+                if (first) Bus.log("오늘 업로드 한도(${prefs.dailyCapMb}MB) 도달 — 일반 클립은 폰에 두고 자정(또는 한도 상향) 뒤 다시 올림")
                 continue
             }
             var tries = 0
             while (true) {
                 val http = links.cellHttp
                 if (http == null || prefs.agentToken.isEmpty()) { delay(5000); continue }
-                val ok = runCatching { upload(http, f) }.onFailure { Bus.log("업로드 오류 ${f.name}: ${it.message}") }.getOrDefault(false)
-                if (ok) break
-                tries++
-                if (tries >= 8) { Bus.log("업로드 보류 ${f.name} — 나중에 다시"); break }   // 다른 클립이 막히지 않게
-                delay(minOf(60_000L, 3000L * tries))
+                val r = try { upload(http, f) }
+                    catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { Bus.log("업로드 오류 ${f.name}: ${e.message ?: e.javaClass.simpleName}"); Up.FAIL }
+                when (r) {
+                    Up.DONE, Up.DROP -> {}
+                    Up.AUTH -> { rejectedToken = prefs.agentToken; queueUpload(f, force) }
+                    Up.FAIL -> {
+                        tries++
+                        if (tries < 8) { delay(ServiceLogic.backoffMs(tries)); continue }
+                        Bus.log("업로드 보류 ${f.name} — 10분 뒤 다시")   // 다른 클립이 막히지 않게
+                        synchronized(upQueue) { retryLater[f.name] = Triple(f, force, System.currentTimeMillis() + 10 * 60_000L) }
+                    }
+                }
+                break
             }
         }
     }
 
-    private fun upload(http: okhttp3.OkHttpClient, f: File): Boolean {
+    /** 업로드가 멈춘 연결에 오래 묶이지 않게 읽기·쓰기 시간 제한(60초)을 확실히 둔 클라이언트(LTE 망 바뀌면 다시 만듦) */
+    private var upBase: OkHttpClient? = null
+    private var upClient: OkHttpClient? = null
+    private fun uploadClient(b: OkHttpClient): OkHttpClient {
+        synchronized(this) {
+            val cur = upClient
+            if (upBase === b && cur != null) return cur
+            val c = b.newBuilder().readTimeout(60, TimeUnit.SECONDS).writeTimeout(60, TimeUnit.SECONDS).build()
+            upBase = b; upClient = c
+            return c
+        }
+    }
+
+    private fun upload(cell: OkHttpClient, f: File): Up {
+        val http = uploadClient(cell)
         val base = prefs.serverUrl.trimEnd('/')
         val auth = "Bearer ${prefs.agentToken}"
+        val len = f.length()
+        if (len <= 0L) return Up.DROP
         val st = http.newCall(Request.Builder().url("$base/api/upload/status?name=${f.name}").header("Authorization", auth).build())
-            .execute().use { JSONObject(it.body!!.string()) }
+            .execute().use { r ->
+                when (ServiceLogic.uploadAction(r.code)) {
+                    ServiceLogic.UpAction.OK -> JSONObject(r.body?.string() ?: "{}")
+                    ServiceLogic.UpAction.AUTH -> return Up.AUTH
+                    ServiceLogic.UpAction.BAD_REQUEST -> { Bus.log("서버가 업로드를 거부함 ${f.name}: HTTP ${r.code}"); return Up.DROP }
+                    else -> throw IOException("상태 확인 HTTP ${r.code}")
+                }
+            }
+        if (st.optBoolean("done")) { finished(f, "이미 서버에 있음"); return Up.DONE }
         var off = st.optLong("size", 0)
+        if (off < 0 || off > len) throw IOException("서버 쪽 크기(${off})가 폰 파일(${len})과 맞지 않음")
         val type = "application/octet-stream".toMediaType()
+        var resync = 0
         RandomAccessFile(f, "r").use { raf ->
             val buf = ByteArray(4 shl 20)
-            while (off < f.length()) {
+            while (off < len) {
+                val want = minOf(buf.size.toLong(), len - off).toInt()
                 raf.seek(off)
-                val n = raf.read(buf)
-                val body = buf.copyOf(n).toRequestBody(type)
-                http.newCall(Request.Builder().url("$base/api/upload?name=${f.name}&offset=$off&total=${f.length()}")
-                    .header("Authorization", auth).post(body).build()).execute().use {
-                    if (!it.isSuccessful) throw java.io.IOException("HTTP ${it.code}")
-                    off = JSONObject(it.body!!.string()).getLong("size")
-                    meter.addUpload(n.toLong())
+                raf.readFully(buf, 0, want)
+                val body = buf.toRequestBody(type, 0, want)
+                http.newCall(Request.Builder().url("$base/api/upload?name=${f.name}&offset=$off&total=$len")
+                    .header("Authorization", auth).post(body).build()).execute().use { r ->
+                    val text = r.body?.string().orEmpty()
+                    when (ServiceLogic.uploadAction(r.code)) {
+                        ServiceLogic.UpAction.OK -> {
+                            val n = JSONObject(text).getLong("size")
+                            if (n <= off || n > len) throw IOException("서버 응답 크기 이상($n) @$off")
+                            meter.addUpload(want.toLong())
+                            off = n
+                        }
+                        ServiceLogic.UpAction.RESYNC -> {          // 다른 시도와 엇갈림 → 서버가 알려준 크기부터
+                            if (++resync > 5) throw IOException("오프셋 불일치 반복 @$off")
+                            val j = runCatching { JSONObject(text) }.getOrNull()
+                            val n = j?.optLong("size", -1) ?: -1L
+                            if (n < 0 || n > len) throw IOException("HTTP ${r.code}")
+                            if (j?.optBoolean("busy") == true) Thread.sleep(3000L * resync)   // 끊긴 이전 조각을 서버가 아직 처리 중
+                            off = n
+                        }
+                        ServiceLogic.UpAction.AUTH -> return Up.AUTH
+                        ServiceLogic.UpAction.BAD_REQUEST -> { Bus.log("서버가 업로드를 거부함 ${f.name}: HTTP ${r.code}"); return Up.DROP }
+                        ServiceLogic.UpAction.RETRY -> throw IOException("HTTP ${r.code}")
+                    }
                 }
             }
         }
-        Bus.log("업로드 완료 ${f.name}")
-        ClipStore.markUploaded(f)
-        Bus.set { it.copy(uploaded = it.uploaded + 1) }
-        return true
+        finished(f, "업로드 완료")
+        return Up.DONE
     }
 
-    /** 폰 저장 용량 상한: 올린 일반 → 안 올린 일반 → 올린 이벤트 → 안 올린 이벤트 순으로, 각각 오래된 것부터 지운다. */
-    private fun prune() {
-        val all = root.walkTopDown().filter { it.isFile && it.name.endsWith(".MP4") }.toList()
-        var total = all.sumOf { it.length() }
-        val cap = prefs.maxLocalGb * 1_000_000_000L
-        if (total <= cap) return
-        var n = 0
-        for (f in all.sortedBy { Proto.pruneOrder(it.name, ClipStore.markerOf(it).exists()) }) {
-            if (total <= cap) break
-            total -= f.length(); f.delete(); ClipStore.markerOf(f).delete(); n++
-            send(JSONObject().put("t", "clip").put("name", f.name).put("kind", f.name.take(2)).put("size", 0).put("status", "phone_deleted"))
+    private fun finished(f: File, msg: String) {
+        Bus.log("$msg ${f.name}")
+        ClipStore.markUploaded(f)
+        Bus.set { it.copy(uploaded = it.uploaded + 1) }
+    }
+
+    // ---------- 폰 저장 공간 ----------
+
+    private val pruneLock = Any()
+    /** 폰에 있는 클립 총 크기 추정치(-1 = 아직 안 셈). 매 다운로드마다 수천 개 파일을 훑지 않으려고 누적한다. */
+    private var localBytes = -1L
+    private var sinceScan = 0
+
+    /** 받기 전에 여유 공간 확인 → 모자라면 정리, 그래도 모자라면 이번 클립은 실패 처리(다음에 다시) */
+    private fun ensureSpace(clip: Long, keep: String) {
+        val r = root.apply { mkdirs() }
+        val need = ServiceLogic.spaceNeeded(clip)
+        if (r.usableSpace >= need) return
+        runCatching { prune(0, keep, extraFree = need - r.usableSpace) }
+        if (r.usableSpace < need) {
+            Bus.log("폰 저장 공간 부족(남은 ${"%.0f".format(r.usableSpace / 1e6)}MB) — $keep 받기 보류")
+            throw IOException("저장 공간 부족")
         }
-        Bus.log("폰 저장 공간 정리: ${n}개 삭제(상한 ${prefs.maxLocalGb}GB)")
+    }
+
+    /**
+     * 폰 저장 용량 상한: 올린 일반 → 안 올린 일반 → 올린 이벤트 → 안 올린 이벤트 순으로, 각각 오래된 것부터 지운다.
+     * 누적 크기가 상한 안이면 파일 목록을 읽지 않는다(100번마다 한 번은 실제로 다시 센다).
+     */
+    private fun prune(added: Long, keep: String?, extraFree: Long = 0) {
+        synchronized(pruneLock) {
+            val cap = prefs.maxLocalGb * 1_000_000_000L
+            if (extraFree <= 0 && localBytes >= 0 && sinceScan < 100) {
+                localBytes += added; sinceScan++
+                if (localBytes <= cap) return
+            }
+            val all = ClipStore.entries(ctx)
+            val total = all.sumOf { it.second.size }
+            localBytes = total; sinceScan = 0
+            val target = if (extraFree > 0) minOf(cap, total - extraFree) else cap
+            val plan = ServiceLogic.planPrune(all.map { it.second }, target, setOfNotNull(keep))
+            val files = all.associate { it.second.name to it.first }
+            var n = 0
+            var freed = 0L
+            for (e in plan) {
+                val f = files[e.name] ?: continue
+                if (!f.delete()) continue
+                ClipStore.markerOf(f).delete(); n++; freed += e.size
+                send(JSONObject().put("t", "clip").put("name", f.name).put("kind", f.name.take(2)).put("size", 0).put("status", "phone_deleted"))
+            }
+            localBytes = total - freed
+            cleanStale()
+            if (n > 0) Bus.log("폰 저장 공간 정리: ${n}개 삭제(상한 ${prefs.maxLocalGb}GB)")
+        }
+    }
+
+    /** 오래된 .part 조각, 짝 없는 업로드 표시 파일, 빈 날짜 폴더 정리 */
+    private fun cleanStale() {
+        val old = System.currentTimeMillis() - 2 * 86_400_000L
+        val days = root.listFiles(FileFilter { it.isDirectory }) ?: return
+        for (d in days) {
+            val files = d.listFiles() ?: continue
+            val names = files.mapTo(HashSet()) { it.name }
+            for (f in files) {
+                val n = f.name
+                if (n.endsWith(".part") && f.lastModified() < old) f.delete()
+                else if (n.startsWith(".") && n.endsWith(".up") && n.substring(1, n.length - 3) !in names) f.delete()
+            }
+            if (d.list()?.isEmpty() == true) d.delete()
+        }
     }
 
     /** 서명 API가 되면 이벤트 목록을 주기적으로 훑어 GPS 로그에 안 잡힌 클립(주차 중 충격 등)까지 받는다. */

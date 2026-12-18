@@ -1,6 +1,7 @@
 package app.withpic.dashpic
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -10,6 +11,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -74,7 +76,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var prefs: Prefs
 
     private val perms = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        if (prefs.autoStart && !Bus.state.value.running) RelayService.start(this)
+        // 실행 중이었다면 다시 불러 새로 받은 위치 권한으로 폰 GPS를 켠다
+        if (prefs.autoStart || Bus.state.value.running) RelayService.start(this)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -82,13 +85,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
         CrashLog.install(this)
-        handleSetupLink(intent)
-        val need = buildList {
-            add(Manifest.permission.ACCESS_FINE_LOCATION)
-            if (Build.VERSION.SDK_INT >= 33) { add(Manifest.permission.NEARBY_WIFI_DEVICES); add(Manifest.permission.POST_NOTIFICATIONS) }
-        }.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-        if (need.isNotEmpty()) perms.launch(need.toTypedArray())
-        else if (prefs.autoStart && !Bus.state.value.running) RelayService.start(this)
+        if (savedInstanceState == null) handleSetupLink(intent)
+        // 화면 복원 때는 다시 묻지 않는다. 자동으로는 한 번만 묻고, 이후엔 홈의 권한 안내에서 직접 허용/설정으로 이동
+        val need = requiredPerms().filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (savedInstanceState == null && need.isNotEmpty() && !prefs.permAsked) {
+            prefs.permAsked = true
+            perms.launch(withCoarse(need))
+        } else if (prefs.autoStart && !Bus.state.value.running) RelayService.start(this)
 
         lifecycleScope.launch { Updater.check(prefs) }
         setContent {
@@ -117,6 +120,16 @@ class MainActivity : ComponentActivity() {
         restartRelay(this)
     }
 }
+
+/** 중계에 필요한 실행 중 권한(위치: Wi-Fi 연결·폰 GPS, 근처 기기: Wi-Fi 검색, 알림: 상태 표시) */
+private fun requiredPerms(): List<String> = buildList {
+    add(Manifest.permission.ACCESS_FINE_LOCATION)
+    if (Build.VERSION.SDK_INT >= 33) { add(Manifest.permission.NEARBY_WIFI_DEVICES); add(Manifest.permission.POST_NOTIFICATIONS) }
+}
+
+/** Android 12+는 정밀 위치만 단독으로 요청하면 요청 자체를 무시한다 → 대략 위치를 함께 요청 */
+private fun withCoarse(p: List<String>): Array<String> =
+    (if (Manifest.permission.ACCESS_FINE_LOCATION in p) p + Manifest.permission.ACCESS_COARSE_LOCATION else p).distinct().toTypedArray()
 
 fun restartRelay(ctx: Context) {
     if (!Bus.state.value.running) { RelayService.start(ctx); return }
@@ -183,6 +196,7 @@ private fun App(prefs: Prefs) {
 private fun HomeScreen(st: UiState, prefs: Prefs, goTab: (Int) -> Unit) {
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         st.update?.let { u -> item { UpdateBanner(u, st.updating) } }
+        item { PermissionBanner(prefs) }
         item { BatteryBanner() }
         item { StatusHero(st, prefs, goTab) }
         item { Pipeline(st, prefs) }
@@ -208,8 +222,50 @@ private fun BatteryBanner() {
         Button(onClick = {
             runCatching {
                 ctx.startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}")))
-            }.onFailure { ctx.startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+            }.recoverCatching { ctx.startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+                .onFailure { Bus.set { s -> s.copy(toast = "설정 화면을 열 수 없습니다. 설정 → 앱 → 대시픽 → 배터리에서 '제한 없음'을 고르세요") } }
         }) { Text("해제") }
+    }
+}
+
+/**
+ * 빠진 권한 안내. 처음엔 시스템 요청 창을 띄우고, 두 번 거부돼 시스템이 더 이상 창을 띄우지 않으면
+ * (shouldShowRequestPermissionRationale == false) 앱 설정 화면으로 보낸다 → 무한 재요청 없음.
+ */
+@Composable
+private fun PermissionBanner(prefs: Prefs) {
+    val ctx = LocalContext.current
+    val check = { requiredPerms().filter { ctx.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED } }
+    var missing by remember { mutableStateOf(check()) }
+    LaunchedEffect(Unit) { while (true) { delay(3000); missing = check() } }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        missing = check()
+        // 꺼져 있으면 자동 시작 설정에 따라 켜고, 실행 중이면 다시 불러 새 위치 권한으로 폰 GPS를 켠다
+        if (prefs.autoStart || Bus.state.value.running) RelayService.start(ctx)
+    }
+    if (missing.isEmpty()) return
+    val labels = missing.map {
+        when (it) {
+            Manifest.permission.ACCESS_FINE_LOCATION -> "위치"
+            Manifest.permission.POST_NOTIFICATIONS -> "알림"
+            else -> "근처 기기"
+        }
+    }.distinct().joinToString(" · ")
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFF3A2F14)).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("권한이 필요해요: " + labels, color = Txt, fontWeight = FontWeight.Bold)
+            Text("위치·근처 기기는 대시캠 Wi-Fi 자동 연결과 폰 GPS에, 알림은 중계 상태 표시에 씁니다.", color = Muted, fontSize = 12.sp)
+        }
+        Button(onClick = {
+            val act = ctx as? Activity
+            val canAsk = !prefs.permAsked || (act != null && missing.any { act.shouldShowRequestPermissionRationale(it) })
+            if (canAsk) {
+                prefs.permAsked = true
+                runCatching { launcher.launch(withCoarse(missing)) }
+            } else runCatching {
+                ctx.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
+            }
+        }) { Text("허용") }
     }
 }
 
@@ -353,8 +409,8 @@ private fun LivePlayer(prefs: Prefs) {
     val ctx = LocalContext.current
     val net = RelayService.instance?.links?.cam
     if (net == null) { Text("대시캠 연결이 끊겼습니다", color = Muted); return }
-    var status by remember { mutableStateOf("연결 중…") }
-    val player = remember {
+    var status by remember(net) { mutableStateOf("연결 중…") }
+    val player = remember(net) {
         ExoPlayer.Builder(ctx)
             .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(300, 2000, 250, 300).build())
             .build().apply {
@@ -371,9 +427,10 @@ private fun LivePlayer(prefs: Prefs) {
                 prepare(); playWhenReady = true
             }
     }
-    DisposableEffect(Unit) { onDispose { player.release() } }
+    DisposableEffect(player) { onDispose { player.release() } }
     Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).background(Color.Black)) {
-        AndroidView({ PlayerView(it).apply { this.player = player; useController = false } }, Modifier.fillMaxSize())
+        AndroidView(factory = { PlayerView(it).apply { this.player = player; useController = false } }, modifier = Modifier.fillMaxSize(),
+            update = { it.player = player })
         if (status.isNotEmpty()) Text(status, color = Color.White, fontSize = 13.sp,
             modifier = Modifier.align(Alignment.Center).padding(16.dp).background(Color(0x99000000), RoundedCornerShape(8.dp)).padding(10.dp))
     }
@@ -432,8 +489,8 @@ private fun ClipsScreen(st: UiState, prefs: Prefs) {
 @Composable
 private fun ClipPlayer(c: LocalClip, onClose: () -> Unit) {
     val ctx = LocalContext.current
-    val player = remember { ExoPlayer.Builder(ctx).build().apply { setMediaItem(MediaItem.fromUri(Uri.fromFile(c.file))); prepare(); playWhenReady = true } }
-    DisposableEffect(Unit) { onDispose { player.release() } }
+    val player = remember(c.file) { ExoPlayer.Builder(ctx).build().apply { setMediaItem(MediaItem.fromUri(Uri.fromFile(c.file))); prepare(); playWhenReady = true } }
+    DisposableEffect(player) { onDispose { player.release() } }
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(Modifier.fillMaxWidth().padding(12.dp).clip(RoundedCornerShape(18.dp)).background(Card).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -443,7 +500,8 @@ private fun ClipPlayer(c: LocalClip, onClose: () -> Unit) {
                 Text("${c.date} ${c.time} · ${c.camLabel}", color = Txt, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "닫기", tint = Muted) }
             }
-            AndroidView({ PlayerView(it).apply { this.player = player } }, Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)))
+            AndroidView(factory = { PlayerView(it).apply { this.player = player } }, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)),
+                update = { it.player = player })
             Text(c.file.name + if (c.uploaded) " · 서버에 있음" else " · 폰에만 있음", color = Muted, fontSize = 12.sp)
         }
     }
@@ -453,19 +511,19 @@ private fun ClipPlayer(c: LocalClip, onClose: () -> Unit) {
 @Composable
 private fun SettingsScreen(prefs: Prefs) {
     val ctx = LocalContext.current
-    var server by remember { mutableStateOf(prefs.serverUrl) }
-    var token by remember { mutableStateOf(prefs.agentToken) }
-    var policy by remember { mutableStateOf(prefs.uploadPolicy) }
-    var normal by remember { mutableStateOf(prefs.downloadNormal) }
-    var rear by remember { mutableStateOf(prefs.uploadRearOnNormal) }
-    var phoneGps by remember { mutableStateOf(prefs.phoneGps) }
-    var auto by remember { mutableStateOf(prefs.autoStart) }
-    var cap by remember { mutableStateOf(prefs.dailyCapMb.toString()) }
-    var maxGb by remember { mutableStateOf(prefs.maxLocalGb.toString()) }
-    var adv by remember { mutableStateOf(prefs.ssidManual.isNotBlank()) }
-    var ssid by remember { mutableStateOf(prefs.ssidManual) }
-    var pass by remember { mutableStateOf(prefs.wifiPass) }
-    var host by remember { mutableStateOf(prefs.camHost) }
+    var server by rememberSaveable { mutableStateOf(prefs.serverUrl) }
+    var token by rememberSaveable { mutableStateOf(prefs.agentToken) }
+    var policy by rememberSaveable { mutableStateOf(prefs.uploadPolicy) }
+    var normal by rememberSaveable { mutableStateOf(prefs.downloadNormal) }
+    var rear by rememberSaveable { mutableStateOf(prefs.uploadRearOnNormal) }
+    var phoneGps by rememberSaveable { mutableStateOf(prefs.phoneGps) }
+    var auto by rememberSaveable { mutableStateOf(prefs.autoStart) }
+    var cap by rememberSaveable { mutableStateOf(prefs.dailyCapMb.toString()) }
+    var maxGb by rememberSaveable { mutableStateOf(prefs.maxLocalGb.toString()) }
+    var adv by rememberSaveable { mutableStateOf(prefs.ssidManual.isNotBlank()) }
+    var ssid by rememberSaveable { mutableStateOf(prefs.ssidManual) }
+    var pass by rememberSaveable { mutableStateOf(prefs.wifiPass) }
+    var host by rememberSaveable { mutableStateOf(prefs.camHost) }
 
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {

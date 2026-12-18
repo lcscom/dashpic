@@ -2,6 +2,8 @@ package app.withpic.dashpic
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.SigningInfo
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -31,44 +33,103 @@ object Updater {
             }
         }.getOrNull() ?: return@withContext null
         val code = o.optInt("versionCode", 0)
-        val u = if (code > BuildInfo.CODE) AppUpdate(o.optString("versionName"), code, base + o.optString("url", "/app/dashpic.apk"), o.optLong("size")) else null
+        val path = o.optString("url", "/app/dashpic.apk").ifBlank { "/app/dashpic.apk" }
+        val url = if (path.startsWith("https://") || path.startsWith("http://")) path else base + (if (path.startsWith("/")) path else "/$path")
+        val u = if (code > BuildInfo.CODE) AppUpdate(o.optString("versionName"), code, url, o.optLong("size")) else null
         Bus.set { it.copy(update = u) }
         u
     }
 
+    /** 받기·설치가 겹치지 않게(버튼 연타·알림에서 다시 누름) */
+    private val busy = java.util.concurrent.atomic.AtomicBoolean(false)
+
     suspend fun install(ctx: Context, u: AppUpdate) {
         if (Build.VERSION.SDK_INT >= 26 && !ctx.packageManager.canRequestPackageInstalls()) {
             Bus.set { it.copy(toast = "대시픽의 '앱 설치 허용'을 켠 뒤 다시 누르세요") }
-            ctx.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            runCatching {
+                ctx.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
             return
         }
+        if (!busy.compareAndSet(false, true)) return
+        try {
+            Bus.set { it.copy(updating = "받는 중") }
+            val f = withContext(Dispatchers.IO) {
+                runCatching { download(ctx, u) }.getOrElse { Bus.set { s -> s.copy(toast = "업데이트 받기 실패: ${it.message}") }; null }
+            }
+            Bus.set { it.copy(updating = null) }
+            if (f == null) return
+            val bad = withContext(Dispatchers.IO) { runCatching { verify(ctx, f, u) }.getOrElse { "APK 확인 실패: ${it.message}" } }
+            if (bad != null) {
+                f.delete()
+                Bus.log("업데이트 중단: $bad")
+                Bus.set { it.copy(toast = bad) }
+                return
+            }
+            val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f)
+            runCatching {
+                ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+            }.onFailure { Bus.set { s -> s.copy(toast = "설치 화면을 열 수 없습니다: ${it.message}") } }
+        } finally {
+            busy.set(false)
+        }
+    }
+
+    /** .part로 받고 크기가 맞을 때만 이름을 바꾼다(끊긴 다운로드를 설치 화면에 넘기지 않음) */
+    private fun download(ctx: Context, u: AppUpdate): File {
         val dir = File(ctx.cacheDir, "updates").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
         val f = File(dir, "dashpic-${u.versionCode}.apk")
-        val ok = withContext(Dispatchers.IO) {
-            runCatching {
-                http.newCall(Request.Builder().url(u.url).build()).execute().use { r ->
-                    if (!r.isSuccessful) error("HTTP ${r.code}")
-                    val body = r.body!!
-                    val total = body.contentLength().takeIf { it > 0 } ?: u.size
-                    body.byteStream().use { inp ->
-                        f.outputStream().use { out ->
-                            val buf = ByteArray(64 * 1024); var got = 0L; var lastPct = -1
-                            while (true) {
-                                val n = inp.read(buf); if (n < 0) break
-                                out.write(buf, 0, n); got += n
-                                val pct = if (total > 0) (got * 100 / total).toInt() else -1
-                                if (pct != lastPct) { lastPct = pct; Bus.set { it.copy(updating = "받는 중 ${if (pct >= 0) "$pct%" else ""}") } }
-                            }
-                        }
+        val part = File(dir, f.name + ".part")
+        http.newCall(Request.Builder().url(u.url).build()).execute().use { r ->
+            if (!r.isSuccessful) error("HTTP ${r.code}")
+            val body = r.body ?: error("빈 응답")
+            val total = body.contentLength().takeIf { it > 0 } ?: u.size
+            var got = 0L
+            body.byteStream().use { inp ->
+                part.outputStream().use { out ->
+                    val buf = ByteArray(64 * 1024); var lastPct = -1
+                    while (true) {
+                        val n = inp.read(buf); if (n < 0) break
+                        out.write(buf, 0, n); got += n
+                        val pct = if (total > 0) (got * 100 / total).toInt() else -1
+                        if (pct != lastPct) { lastPct = pct; Bus.set { it.copy(updating = "받는 중 ${if (pct >= 0) "${pct}%" else ""}") } }
                     }
                 }
-                true
-            }.getOrElse { Bus.set { s -> s.copy(updating = null, toast = "업데이트 받기 실패: ${it.message}") }; false }
+            }
+            if (total > 0 && got != total) error("크기 불일치(${got} / ${total})")
         }
-        if (!ok) return
-        Bus.set { it.copy(updating = null) }
-        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f)
-        ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+        if (!part.renameTo(f)) error("파일 저장 실패")
+        return f
+    }
+
+    /**
+     * 설치 전에 받은 APK가 이 앱의 새 버전인지 확인한다. 문제 있으면 안내 문구, 괜찮으면 null.
+     *  - 패키지 이름이 같아야 하고, 버전 코드가 지금보다 커야 한다
+     *  - 서명 키가 다르면 덮어 설치가 안 된다(안드로이드가 "앱이 설치되지 않음"만 보여 줌) → 미리 이유를 알린다
+     */
+    @Suppress("DEPRECATION")
+    private fun verify(ctx: Context, f: File, u: AppUpdate): String? {
+        val pm = ctx.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+        val info = pm.getPackageArchiveInfo(f.path, flags) ?: return "받은 파일이 올바른 APK가 아닙니다(손상됐을 수 있음). 잠시 뒤 다시 시도하세요"
+        if (info.packageName != ctx.packageName) return "다른 앱의 APK입니다(${info.packageName}) — 설치하지 않습니다"
+        val code = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+        if (code <= BuildInfo.CODE) return "받은 APK 버전(${code})이 현재(${BuildInfo.CODE})보다 높지 않습니다"
+        if (code != u.versionCode.toLong()) Bus.log("업데이트: 안내 버전 ${u.versionCode}, 실제 APK ${code}")
+        if (Build.VERSION.SDK_INT >= 28) {
+            val mine = signers(pm.getPackageInfo(ctx.packageName, PackageManager.GET_SIGNING_CERTIFICATES).signingInfo)
+            val theirs = signers(info.signingInfo)
+            // 보관 파일 서명 정보를 못 읽는 기기도 있다 → 둘 다 읽혔을 때만 판단
+            if (mine.isNotEmpty() && theirs.isNotEmpty() && mine.intersect(theirs).isEmpty())
+                return "새 버전의 서명 키가 지금 설치된 앱과 달라 덮어 설치할 수 없습니다. 기존 앱을 삭제한 뒤 ${u.url} 에서 새로 설치하세요(폰 설정은 다시 해야 함)"
+        }
+        return null
+    }
+
+    private fun signers(si: SigningInfo?): Set<String> {
+        if (si == null || Build.VERSION.SDK_INT < 28) return emptySet()
+        val arr = (if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory) ?: return emptySet()
+        return arr.map { Proto.md5(it.toCharsString()) }.toSet()
     }
 }

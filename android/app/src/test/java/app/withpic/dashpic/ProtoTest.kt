@@ -16,10 +16,16 @@ class ProtoTest {
         assertEquals("6a75e5041f9c63626c7df138aa20cdfd", Proto.pairKey("1609430587"))
     }
 
+    // 근거: A810 공식 앱 디컴파일 기반 구현(ClanSlum_Kino dashcamApi.ts computeAuthSignkey·registerClient):
+    //   앞에 '&' 없음, -source=wifi가 항상 마지막, signkey = md5("<cgi>?<params>&-timestamp=<ts>" + token)
     @Test fun signedQueryHashesCgiQueryAndToken() {
-        val q = Proto.signedQuery("setaccessalbum.cgi", listOf("enable" to "1"), 1638893029, "TOKEN")
-        val expect = "&-enable=1&-timestamp=1638893029"
-        assertEquals("?$expect&-signkey=" + Proto.md5("setaccessalbum.cgi?${expect}TOKEN"), q)
+        val q = Proto.signedQuery("client.cgi", listOf("operation" to "register", "ip" to "192.168.0.20"), 1638893029, "TOKEN")
+        val expect = "-operation=register&-ip=192.168.0.20&-source=wifi&-timestamp=1638893029"
+        assertEquals("?$expect&-signkey=" + Proto.md5("client.cgi?${expect}TOKEN"), q)
+        val bare = Proto.signedQuery("getwifi.cgi", emptyList(), 1, "T")
+        assertEquals("?-source=wifi&-timestamp=1&-signkey=" + Proto.md5("getwifi.cgi?-source=wifi&-timestamp=1T"), bare)
+        // 키에 '-'가 이미 붙어 있거나 source를 따로 넘겨도 한 번만
+        assertEquals("-enable=1&-source=wifi", Proto.paramStr(listOf("-enable" to "1", "source" to "x")))
     }
 
     // 근거: Mapillary 포럼의 A810 계열 GPSData000001.txt 샘플, GPXSee·dashcam-gpx-converter의 [5]=0.01 m/s 해석
