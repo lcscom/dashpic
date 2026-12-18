@@ -442,6 +442,7 @@ private fun LivePlayer(prefs: Prefs, path: String, retryKey: Int, onRetry: () ->
                     }
                     override fun onPlayerError(e: PlaybackException) {
                         failed = true
+                        Bus.log("미리보기 오류 $path: ${e.errorCodeName} · ${e.cause?.javaClass?.simpleName ?: "-"} ${e.cause?.message?.take(120) ?: ""}")
                         status = "재생 실패: ${e.errorCodeName}" + if (prefs.camToken.isEmpty()) " — 페어링 후 다시 시도하세요" else " — 진단에서 경로를 확인하세요"
                     }
                 })

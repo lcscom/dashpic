@@ -77,6 +77,13 @@ object Diag {
             val rear = withVideo.firstOrNull { it.first in REAR_PATHS }?.first
             out += DiagItem(true, "실시간 영상(RTSP)", "비디오 있는 경로 ${withVideo.size}개 · 후방 ${rear ?: "없음"} · 코덱 ${codecs.joinToString()} · 저장: $best")
             out += DiagItem(null, "경로별", withVideo.joinToString("\n") { "${it.first} → ${it.second.video} (트랙 ${it.second.tracks})" })
+            // 실제로 영상 데이터가 흐르는지: SETUP→PLAY까지 해 보고 2초간 받은 양을 잰다.
+            // 서버 라이브는 터널(TCP)로만 갈 수 있어 TCP(interleaved) 지원 여부가 중요하다.
+            val tcp = playProbe(net, host, best, tcp = true)
+            val udp = playProbe(net, host, best, tcp = false)
+            Bus.log("RTSP 전송 시험 $best — TCP: ${tcp.second} / UDP: ${udp.second}")
+            out += DiagItem(if (tcp.first) true else false, "영상 전송(RTSP PLAY)",
+                "TCP(서버 라이브용): ${tcp.second}\nUDP(폰 미리보기 예비): ${udp.second}")
         }
         return out
     }
@@ -100,4 +107,71 @@ object Diag {
             Sdp(status, Proto.sdpVideo(sdp), Proto.sdpTracks(sdp))
         }
     }.getOrElse { Sdp("오류 ${it.javaClass.simpleName}", null, 0) }
+
+    /** RTSP 응답 머리(+본문) 하나 읽기 */
+    private fun readResp(inp: BufferedInputStream): Pair<String, String> {
+        val head = StringBuilder()
+        while (!head.endsWith("\r\n\r\n") && head.length <= 8192) { val c = inp.read(); if (c < 0) break; head.append(c.toChar()) }
+        val len = Regex("(?i)content-length:\\s*(\\d+)").find(head)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        val body = ByteArray(len.coerceIn(0, 16384)).also { var o = 0; while (o < it.size) { val n = inp.read(it, o, it.size - o); if (n < 0) break; o += n } }
+        return head.toString() to String(body, Charsets.ISO_8859_1)
+    }
+
+    private fun statusOf(head: String) = head.lineSequence().firstOrNull()?.trim()?.removePrefix("RTSP/1.0 ")?.takeIf { it.isNotEmpty() } ?: "응답 없음"
+
+    /**
+     * DESCRIBE → SETUP → PLAY 후 2초 동안 들어온 영상 데이터 양. (성공 여부, 사람이 읽을 요약)
+     * tcp=true: RTP를 RTSP 연결 안에 끼워 받기(interleaved) — 서버 라이브(터널)는 이것만 가능
+     * tcp=false: 대시캠 Wi-Fi에 묶은 UDP 소켓으로 받기
+     */
+    fun playProbe(net: Network, host: String, path: String, tcp: Boolean): Pair<Boolean, String> = runCatching {
+        val url = "rtsp://$host:554$path"
+        val udp = if (tcp) null else java.net.DatagramSocket(0).also { net.bindSocket(it); it.soTimeout = 500 }
+        try {
+            net.socketFactory.createSocket().use { s ->
+                s.soTimeout = 4000
+                s.connect(InetSocketAddress(host, 554), 2000)
+                val out = s.getOutputStream()
+                val inp = BufferedInputStream(s.getInputStream())
+                out.write("DESCRIBE $url RTSP/1.0\r\nCSeq: 1\r\nAccept: application/sdp\r\nUser-Agent: DashPic\r\n\r\n".toByteArray())
+                val (dHead, sdp) = readResp(inp)
+                if (!statusOf(dHead).startsWith("200")) return@runCatching false to "DESCRIBE ${statusOf(dHead)}"
+                val base = (Regex("(?i)content-base:\\s*(\\S+)").find(dHead)?.groupValues?.get(1) ?: url).trimEnd('/')
+                val video = sdp.substringAfter("m=video", "")
+                val control = Regex("a=control:(\\S+)").find(video)?.groupValues?.get(1) ?: ""
+                val setupUrl = when { control.startsWith("rtsp://") -> control; control.isEmpty() || control == "*" -> base; else -> "$base/$control" }
+                val transport = if (tcp) "RTP/AVP/TCP;unicast;interleaved=0-1" else "RTP/AVP;unicast;client_port=${udp!!.localPort}-${udp.localPort + 1}"
+                out.write("SETUP $setupUrl RTSP/1.0\r\nCSeq: 2\r\nTransport: $transport\r\nUser-Agent: DashPic\r\n\r\n".toByteArray())
+                val (sHead, _) = readResp(inp)
+                val sStatus = statusOf(sHead)
+                if (!sStatus.startsWith("200")) return@runCatching false to "SETUP $sStatus"
+                val session = Regex("(?i)session:\\s*([^;\\r\\n]+)").find(sHead)?.groupValues?.get(1)?.trim() ?: ""
+                val gotTransport = Regex("(?i)transport:\\s*([^\\r\\n]+)").find(sHead)?.groupValues?.get(1)?.trim() ?: "-"
+                out.write("PLAY $base RTSP/1.0\r\nCSeq: 3\r\nSession: $session\r\nRange: npt=0.000-\r\nUser-Agent: DashPic\r\n\r\n".toByteArray())
+                val (pHead, _) = readResp(inp)
+                val pStatus = statusOf(pHead)
+                if (!pStatus.startsWith("200")) return@runCatching false to "SETUP 200 · PLAY $pStatus"
+                var bytes = 0L
+                var interleaved = false
+                val until = System.currentTimeMillis() + 2000
+                val buf = ByteArray(65536)
+                while (System.currentTimeMillis() < until) {
+                    if (tcp) {
+                        val n = try { inp.read(buf) } catch (_: java.net.SocketTimeoutException) { 0 }
+                        if (n < 0) break
+                        if (bytes == 0L && n > 0) interleaved = buf[0] == '$'.code.toByte()
+                        bytes += n
+                    } else {
+                        val pk = java.net.DatagramPacket(buf, buf.size)
+                        try { udp!!.receive(pk); bytes += pk.length } catch (_: java.net.SocketTimeoutException) {}
+                    }
+                }
+                runCatching { out.write("TEARDOWN $base RTSP/1.0\r\nCSeq: 4\r\nSession: $session\r\n\r\n".toByteArray()) }
+                val kb = bytes / 1024
+                val ok = bytes > 2048 && (!tcp || interleaved)
+                ok to ("${if (ok) "영상 수신" else "영상 없음"} ${kb} KB/2초" +
+                    (if (tcp && bytes > 0 && !interleaved) " (TCP 끼워넣기 형식 아님)" else "") + " · 응답 전송방식 $gotTransport")
+            }
+        } finally { udp?.close() }
+    }.getOrElse { false to "오류 ${it.javaClass.simpleName}: ${it.message?.take(80)}" }
 }
