@@ -430,19 +430,24 @@ private fun LivePlayer(prefs: Prefs, path: String, retryKey: Int, onRetry: () ->
     if (net == null) { LiveEmpty("대시캠 연결이 끊겼습니다"); return }
     var status by remember(net, path, retryKey) { mutableStateOf("연결 중…") }
     var failed by remember(net, path, retryKey) { mutableStateOf(false) }
-    val player = remember(net, path, retryKey) {
+    // A810은 PLAY 요청 주소를 자기 Content-Base와 그대로 비교하는 것으로 보인다(실기기: :554 포함 주소로 PLAY 404) → 주소 형태를 바꿔 가며 시도
+    val cands = remember(path) { listOf("rtsp://${prefs.camHost}$path", "rtsp://${prefs.camHost}$path/", "rtsp://${prefs.camHost}:554$path/", "rtsp://${prefs.camHost}:554$path") }
+    var attempt by remember(net, path, retryKey) { mutableStateOf(0) }
+    val player = remember(net, path, retryKey, attempt) {
         ExoPlayer.Builder(ctx)
             .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(300, 2000, 250, 300).build())
             .build().apply {
                 setMediaSource(RtspMediaSource.Factory().setForceUseRtpTcp(true).setSocketFactory(net.socketFactory)
-                    .setTimeoutMs(8000).createMediaSource(MediaItem.fromUri("rtsp://${prefs.camHost}:554$path")))
+                    .setTimeoutMs(8000).createMediaSource(MediaItem.fromUri(cands[attempt])))
                 addListener(object : Player.Listener {
                     override fun onPlaybackStateChanged(s: Int) {
+                        if (s == Player.STATE_READY && status.isNotEmpty()) Bus.log("미리보기 연결: ${cands[attempt]}")
                         status = when (s) { Player.STATE_BUFFERING -> "버퍼링…"; Player.STATE_READY -> ""; Player.STATE_ENDED -> "스트림 종료"; else -> status }
                     }
                     override fun onPlayerError(e: PlaybackException) {
+                        Bus.log("미리보기 오류 ${cands[attempt]}: ${e.errorCodeName} · ${e.cause?.javaClass?.simpleName ?: "-"} ${e.cause?.message?.take(120) ?: ""}")
+                        if (attempt < cands.lastIndex) { attempt++; status = "다른 주소로 다시 연결…"; return }
                         failed = true
-                        Bus.log("미리보기 오류 $path: ${e.errorCodeName} · ${e.cause?.javaClass?.simpleName ?: "-"} ${e.cause?.message?.take(120) ?: ""}")
                         status = "재생 실패: ${e.errorCodeName}" + if (prefs.camToken.isEmpty()) " — 페어링 후 다시 시도하세요" else " — 진단에서 경로를 확인하세요"
                     }
                 })

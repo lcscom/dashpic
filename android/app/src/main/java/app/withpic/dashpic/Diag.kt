@@ -110,12 +110,26 @@ object Diag {
 
     /** RTSP 응답 머리(+본문) 하나 읽기 */
     private fun readResp(inp: BufferedInputStream): Pair<String, String> {
+        // A810(Novatek)은 SETUP 직후부터 영상 프레임($ 채널 길이 데이터)을 보내, 응답 앞에 프레임이 끼어 온다 → 건너뛴다
+        while (true) {
+            inp.mark(4)
+            val b = inp.read()
+            if (b < 0) return "" to ""
+            if (b != '$'.code) { inp.reset(); break }
+            inp.read(); val hi = inp.read(); val lo = inp.read()
+            if (lo < 0) return "" to ""
+            var n = (hi shl 8) or lo
+            skippedBytes += n + 4
+            while (n > 0) { val k = inp.skip(n.toLong()).toInt(); if (k > 0) n -= k else { if (inp.read() < 0) break; n-- } }
+        }
         val head = StringBuilder()
         while (!head.endsWith("\r\n\r\n") && head.length <= 8192) { val c = inp.read(); if (c < 0) break; head.append(c.toChar()) }
         val len = Regex("(?i)content-length:\\s*(\\d+)").find(head)?.groupValues?.get(1)?.toIntOrNull() ?: 0
         val body = ByteArray(len.coerceIn(0, 16384)).also { var o = 0; while (o < it.size) { val n = inp.read(it, o, it.size - o); if (n < 0) break; o += n } }
         return head.toString() to String(body, Charsets.ISO_8859_1)
     }
+
+    @Volatile private var skippedBytes = 0L
 
     private fun statusOf(head: String) = head.lineSequence().firstOrNull()?.trim()?.removePrefix("RTSP/1.0 ")?.takeIf { it.isNotEmpty() } ?: "응답 없음"
 
@@ -147,19 +161,28 @@ object Diag {
                 if (!sStatus.startsWith("200")) return@runCatching false to "SETUP $sStatus"
                 val session = Regex("(?i)session:\\s*([^;\\r\\n]+)").find(sHead)?.groupValues?.get(1)?.trim() ?: ""
                 val gotTransport = Regex("(?i)transport:\\s*([^\\r\\n]+)").find(sHead)?.groupValues?.get(1)?.trim() ?: "-"
-                out.write("PLAY $base RTSP/1.0\r\nCSeq: 3\r\nSession: $session\r\nRange: npt=0.000-\r\nUser-Agent: DashPic\r\n\r\n".toByteArray())
-                val (pHead, _) = readResp(inp)
-                val pStatus = statusOf(pHead)
-                if (!pStatus.startsWith("200")) return@runCatching false to "SETUP 200 · PLAY $pStatus"
-                var bytes = 0L
-                var interleaved = false
+                skippedBytes = 0
+                val contentBase = Regex("(?i)content-base:\\s*(\\S+)").find(dHead)?.groupValues?.get(1) ?: "없음"
+                out.write("PLAY $url RTSP/1.0\r\nCSeq: 3\r\nSession: $session\r\nRange: npt=0.000-\r\nUser-Agent: DashPic\r\n\r\n".toByteArray())
+                val p1 = statusOf(readResp(inp).first)
+                var pStatus = p1
+                var playNote = "PLAY(요청 주소) $p1"
+                if (!p1.startsWith("200") && base != url) {
+                    out.write("PLAY $base RTSP/1.0\r\nCSeq: 4\r\nSession: $session\r\nRange: npt=0.000-\r\nUser-Agent: DashPic\r\n\r\n".toByteArray())
+                    pStatus = statusOf(readResp(inp).first)
+                    playNote += " · PLAY(Content-Base) $pStatus"
+                }
+                playNote += " · Content-Base $contentBase"
+                if (!pStatus.startsWith("200")) return@runCatching false to "SETUP 200 · $playNote"
+                var bytes = skippedBytes
+                var interleaved = !tcp || skippedBytes > 0
                 val until = System.currentTimeMillis() + 2000
                 val buf = ByteArray(65536)
                 while (System.currentTimeMillis() < until) {
                     if (tcp) {
                         val n = try { inp.read(buf) } catch (_: java.net.SocketTimeoutException) { 0 }
                         if (n < 0) break
-                        if (bytes == 0L && n > 0) interleaved = buf[0] == '$'.code.toByte()
+                        if (!interleaved && n > 0) interleaved = buf[0] == '$'.code.toByte()
                         bytes += n
                     } else {
                         val pk = java.net.DatagramPacket(buf, buf.size)
@@ -170,7 +193,7 @@ object Diag {
                 val kb = bytes / 1024
                 val ok = bytes > 2048 && (!tcp || interleaved)
                 ok to ("${if (ok) "영상 수신" else "영상 없음"} ${kb} KB/2초" +
-                    (if (tcp && bytes > 0 && !interleaved) " (TCP 끼워넣기 형식 아님)" else "") + " · 응답 전송방식 $gotTransport")
+                    (if (tcp && bytes > 0 && !interleaved) " (TCP 끼워넣기 형식 아님)" else "") + " · $playNote · 전송방식 $gotTransport")
             }
         } finally { udp?.close() }
     }.getOrElse { false to "오류 ${it.javaClass.simpleName}: ${it.message?.take(80)}" }
