@@ -1,0 +1,141 @@
+'use strict';
+// 기능 API: 대시캠 기능 실행, 주차·주행 기록(3차), 하이라이트·타임랩스·증거 패키지·감지 장면·리포트(4차), 장소로 찾기
+//   server.js 라우터에서 분리. 처리하지 않은 요청이면 NEXT를 돌려준다(다음 라우트로).
+const { NEXT } = require('./next');
+
+function create(ctx) {
+  const { clipGroups, dayParam, db, decode, evidence, extras, journal, json, kstDay, log, now, num, path, pkgDetail, readJson, sendCmd, sendConfig, serveFile, snaps } = ctx;
+  return async function route(req, res, p, u, sess) {
+    // ---------- 기능(대시캠 API 조합) ----------
+    if (p === '/api/feature' && req.method === 'POST') {   // 폰에 기능 실행 요청: snapshot | live | clock | adas | parking | quiet
+      const o = await readJson(req, 4096);
+      const ops = { snapshot: 60000, live: 20000, clock: 20000, adas: 30000, parking: 30000, quiet: 15000,
+        preserve: 20000, record: 20000, edog: 20000, restore: 60000, cfgbackup: 40000, sostest: 15000, homebackup: 15000 };
+      if (!(o.op in ops)) return json(res, 400, { error: '알 수 없는 기능' });
+      const extra = {};
+      if (o.op === 'edog') {
+        if (!['edog_on', 'edog_photo_enable', 'edog_ratelimit_enable', 'edog_roadconditions_enable'].includes(o.key)) return json(res, 400, { error: '단속 안내 항목 오류' });
+        extra.key = o.key; extra.on = !!o.on;
+      }
+      if (o.op === 'restore') {
+        const items = Array.isArray(o.items) ? o.items.slice(0, 30) : [];
+        if (!items.length || !items.every((x) => x && /^[A-Za-z_]{1,40}$/.test(x.key) && /^[\w.-]{0,16}$/.test(String(x.value)))) return json(res, 400, { error: '복원 항목 형식 오류' });
+        extra.items = items.map((x) => ({ key: x.key, value: String(x.value) }));
+      }
+      if (o.op === 'live') extra.rear = !!o.rear;
+      if (o.op === 'quiet') extra.on = !!o.on;
+      if (o.op === 'adas') { if (!['highway', 'city', 'restore'].includes(o.profile)) return json(res, 400, { error: '프로필: highway | city | restore' }); extra.profile = o.profile; }
+      const r = await sendCmd('', {}, o.op, ops[o.op], extra);
+      log('기능 실행', o.op, r.ok ? '성공' : r.error || '실패');
+      return json(res, 200, r);
+    }
+    // ---------- 3차: 주차·주행 기록 ----------
+    if (p === '/api/park/note' && req.method === 'POST') { const o = await readJson(req, 1024); return json(res, 200, journal.setSpotNote(o.note)); }
+    if (p === '/api/park/timer') {
+      if (req.method === 'POST') { const o = await readJson(req, 1024); try { return json(res, 200, journal.setTimer(o.minutes)); } catch (e) { return json(res, 400, { error: e.message }); } }
+      if (req.method === 'DELETE') { journal.cancelTimer('직접 취소'); return json(res, 200, { ok: true }); }
+      return json(res, 200, journal.timer());
+    }
+    if (p === '/api/parks') return json(res, 200, { current: journal.current(), spot: journal.spot(), timer: journal.timer(), sessions: journal.sessions(30) });
+    if (p === '/api/near') {   // 장소로 영상 찾기: 그 근처를 지난 시간 + 그때의 클립·감지 장면
+      const lat = +u.searchParams.get('lat'), lon = +u.searchParams.get('lon');
+      if (!(Math.abs(lat) <= 90 && Math.abs(lon) <= 180) || !u.searchParams.get('lat')) return json(res, 400, { error: '좌표 필요' });
+      const r = Math.min(1000, Math.max(30, +u.searchParams.get('r') || 150)), days = Math.min(365, Math.max(1, +u.searchParams.get('days') || 60));
+      const passes = journal.near(lat, lon, r, days).map((x) => ({ ...x,
+        clips: clipGroups('ts >= ? AND ts <= ?', [x.from - 60, x.to]).filter((c) => c.front?.server || c.rear?.server || c.front?.phone || c.rear?.phone),
+        snaps: snaps.between(x.from - 30, x.to + 30).filter((s) => s.persons || s.vehicles).length }));
+      return json(res, 200, { r, days, passes });
+    }
+    if (p === '/api/stats/monthly') return json(res, 200, journal.monthly(12));
+    if (p === '/api/places') return json(res, 200, journal.places(dayParam(u.searchParams.get('day'))));
+    if (p === '/api/trips/export') {
+      let csv; try { csv = journal.exportCsv(String(u.searchParams.get('month') || '')); } catch (e) { return json(res, 400, { error: e.message }); }
+      res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="trips-${u.searchParams.get('month')}.csv"`, 'cache-control': 'no-store' });
+      return res.end(csv);
+    }
+    if (/^\/api\/trips\/\d+$/.test(p) && req.method === 'PUT') {
+      const o = await readJson(req, 2048);
+      try { return json(res, 200, { ok: journal.setTag(+p.split('/').pop(), o.tag, o.note) }); } catch (e) { return json(res, 400, { error: e.message }); }
+    }
+    // ---------- 4차 ----------
+    if (p === '/api/highlights') return json(res, 200, extras.highlights());
+    if (p.startsWith('/highlights/')) { const f = extras.highlightFile(decode(path.basename(p))); return f ? serveFile(req, res, f, 'private, max-age=86400') : json(res, 404, {}); }
+    if (p === '/api/timelapses') {
+      if (req.method === 'DELETE') return json(res, 200, { ok: extras.removeTimelapse(String(u.searchParams.get('file') || '')) });
+      return json(res, 200, extras.timelapses());
+    }
+    if (p.startsWith('/timelapse/')) { const f = extras.tlFile(decode(path.basename(p))); return f ? serveFile(req, res, f, 'private, max-age=86400') : json(res, 404, {}); }
+    if (p === '/api/timelapse/make' && req.method === 'POST') {   // 폰에 그날 타임랩스 만들기 요청
+      const o = await readJson(req, 1024);
+      const day = dayParam(o.day) || kstDay(now());
+      return json(res, 200, await sendCmd('', {}, 'timelapse', 15000, { day }));
+    }
+    if (p === '/api/reports/weekly') {
+      if (req.method === 'POST') return json(res, 200, extras.weekly(true));
+      return json(res, 200, extras.reports());
+    }
+    if (p === '/api/geofences/profile' && req.method === 'PUT') {   // 6 장소별 대시캠 프로필
+      const o = await readJson(req, 4096);
+      const id = num(o.id); const pr = o.profile;
+      const KEYS = { parkSens: /^\d{1,3}$/, volume: /^\d{1,2}$/, mute: /^[01]$/, edog: /^[01]$/, motion: /^[01]$/, motionRoi: /^(all|bottom|center|left|right)$/, parkSpot: /^[01]$/ };
+      if (pr !== null && (typeof pr !== 'object' || Array.isArray(pr) || Object.entries(pr).some(([k, v]) => !KEYS[k] || (v !== '' && v != null && !KEYS[k].test(String(v)))))) return json(res, 400, { error: '프로필 항목 오류' });
+      const clean = pr && Object.fromEntries(Object.entries(pr).filter(([, v]) => v !== '' && v != null).map(([k, v]) => [k, String(v)]));
+      const r = db.prepare('UPDATE geofences SET profile = ? WHERE id = ?').run(clean && Object.keys(clean).length ? JSON.stringify(clean) : null, id);
+      sendConfig();
+      return json(res, 200, { ok: r.changes > 0 });
+    }
+    if (p === '/api/packages') return json(res, 200, evidence.packages());
+    if (p.startsWith('/api/packages/')) {
+      const [id, action] = p.slice(14).split('/');
+      const pk = evidence.getPkg(id);
+      if (!pk) return json(res, 404, { error: '패키지 없음' });
+      if (action === 'share' && req.method === 'POST') {
+        const o = await readJson(req, 1024);
+        const r = evidence.share(id, o.days, { blur: !!o.blur });
+        if (o.blur) {   // 폰에 사람 찾기 요청 → 'boxes'로 오면 가림본을 만든다
+          const names = clipGroups('ts >= ? AND ts <= ?', [pk.from - 60, pk.to]).flatMap((c) => [c.front, c.rear]).filter((x) => x && x.server).map((x) => x.name).slice(0, 12);
+          const res2 = await sendCmd('', {}, 'blurscan', 15000, { names });
+          r.blurScan = res2.ok ? `폰에서 ${names.length}개 분석 중` : `폰 연결 필요(${res2.error || '실패'}) — 연결되면 다시 공유를 만드세요`;
+        }
+        return json(res, 200, r);
+      }
+      if (action === 'share' && req.method === 'DELETE') return json(res, 200, evidence.unshare(id));
+      if (!action && req.method === 'DELETE') return json(res, 200, { ok: evidence.removePkg(id) });
+      if (!action) return json(res, 200, pkgDetail(pk, false));
+      return json(res, 404, {});
+    }
+    if (p === '/api/camcfg') {
+      const h = evidence.camCfg();
+      const i = num(u.searchParams.get('i'));
+      if (i !== null) return h[i] ? json(res, 200, h[i]) : json(res, 404, {});
+      return json(res, 200, h.map((e, k) => ({ i: k, ts: e.ts, reason: e.reason, n: Object.keys(e.flat).length, diff: e.diff })));
+    }
+    if (p === '/api/snaps') {
+      if (req.method === 'DELETE') return json(res, 200, { ok: snaps.remove(String(u.searchParams.get('file') || '')) });
+      return json(res, 200, snaps.query({ persons: u.searchParams.get('persons') === '1', limit: num(u.searchParams.get('limit')) || 60 }));
+    }
+    if (p.startsWith('/snaps/')) {
+      const f = snaps.fileOf(decode(path.basename(p)));
+      return f ? serveFile(req, res, f, 'private, max-age=86400') : json(res, 404, {});
+    }
+    if (p === '/api/trips/report') {   // 10 주행 리포트: 주행 + 그 시간대의 충격·주차 클립·사람 감지·알림
+      const t = db.prepare('SELECT * FROM trips WHERE id = ?').get(num(u.searchParams.get('id')));
+      if (!t) return json(res, 404, { error: '주행 없음' });
+      const a = t.start_ts - 60, b = t.end_ts + 300;
+      const clipsIn = clipGroups("kind != 'NO' AND ts >= ? AND ts <= ?", [a, b]);
+      const al = db.prepare("SELECT * FROM alerts WHERE ts >= ? AND ts <= ? AND type NOT IN ('drive','park','phone','battery','data') ORDER BY ts").all(a, b);
+      const persons = snaps.between(a, b).filter((s) => s.persons > 0);
+      const mv = t.moving_s || 0;
+      return json(res, 200, {
+        score: evidence.driveScore(t.start_ts, t.end_ts), gaps: evidence.gapsIn(t.start_ts, t.end_ts),
+        trip: t, durationS: t.end_ts - t.start_ts, movingS: mv,
+        avgKmh: mv > 0 ? +(t.dist_m / mv * 3.6).toFixed(1) : null,
+        clips: clipsIn, alerts: al, persons,
+        summary: { impacts: clipsIn.filter((c) => c.kind === 'EV').length, parking: clipsIn.filter((c) => c.kind === 'PA').length,
+          persons: persons.length, warnings: al.filter((x) => x.level !== 'info').length },
+      });
+    }
+    return NEXT;
+  };
+}
+module.exports = { create };

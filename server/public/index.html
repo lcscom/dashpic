@@ -650,6 +650,11 @@ body.saving main { padding-bottom:120px; }
           <span class="legend" aria-label="속도 색상"><span><i style="background:#3ddc97"></i>~30</span><span><i style="background:#facc15"></i>~60</span><span><i style="background:#fb923c"></i>~90</span><span><i style="background:#f43f5e"></i>90+ km/h</span><span><i style="background:#f43f5e;width:10px;height:10px;border-radius:50%"></i>충격</span><span><i style="background:#f6b94a;width:10px;height:10px;border-radius:50%"></i>주차</span></span>
         </div>
         <div id="tripMap" class="map" role="region" aria-label="주행 경로 지도"></div>
+        <div class="row" style="margin-top:10px"><button class="btn sm" id="nearBtn" aria-pressed="false">이 장소 지난 영상 찾기</button>
+          <select id="nearR" aria-label="반경"><option value="100">100m</option><option value="200" selected>200m</option><option value="500">500m</option></select>
+          <select id="nearDays" aria-label="기간"><option value="30">30일</option><option value="90" selected>90일</option><option value="365">1년</option></select>
+          <span class="mut" id="nearMsg"></span></div>
+        <div class="rep" id="nearList"></div>
       </section>
       <section class="card">
         <div class="card-h"><h2 id="tripsTitle">주행</h2><button class="btn sm" id="dayAll"><i data-ic="route"></i>하루 전체 경로</button></div>
@@ -743,7 +748,7 @@ body.saving main { padding-bottom:120px; }
               <div style="display:grid; gap:12px; min-width:0; width:100%">
                 <p class="note">폰 기본 카메라로 찍으면 대시픽 앱이 열리고 서버 주소·토큰이 자동 저장됩니다. <b style="color:var(--warn)">토큰이 들어 있으니 공유하지 마세요.</b></p>
                 <div class="kv" id="phoneKv"></div>
-                <div class="row"><button class="btn danger" id="rotateToken"><i data-ic="key"></i>토큰 재발급</button></div>
+                <div class="row"><button class="btn" id="rotateToken"><i data-ic="key"></i>토큰 교체(폰에 자동 전달)</button><button class="btn danger" id="revokeToken">즉시 폐기·재발급</button></div>
               </div>
             </div>
             <div class="qrrow sub">
@@ -782,6 +787,11 @@ body.saving main { padding-bottom:120px; }
           <div class="as-b">
             <div class="form"></div>
             <div class="row"><button class="btn" id="testAlert"><i data-ic="send"></i>테스트 알림</button></div>
+            <h3 class="sub-h">이 브라우저로 알림 받기(웹 푸시)</h3>
+            <div class="row"><select id="pushLevel" aria-label="받을 알림 수준"><option value="critical">긴급만</option><option value="warn" selected>경고 이상</option><option value="info">모두</option></select>
+              <button class="btn" id="pushOn">켜기</button><button class="btn" id="pushOff">끄기</button><button class="btn sm" id="pushTest">보내 보기</button><span class="mut" id="pushMsg"></span></div>
+            <p class="note">ntfy 앱 없이 휴대폰·PC 브라우저로 바로 옵니다. 아이폰은 홈 화면에 추가한 대시픽에서만 됩니다(iOS 16.4+).</p>
+            <div class="rep" id="pushSubs"></div>
             <p class="note">ntfy: 폰에 ntfy 앱을 깔고 추측하기 어려운 토픽(예: https://ntfy.sh/dashpic-랜덤문자)을 구독한 뒤 같은 주소를 넣으세요.</p>
           </div>
         </section>
@@ -789,6 +799,21 @@ body.saving main { padding-bottom:120px; }
         <section class="card as" id="secRetain" data-ic="archive" data-nav="보존">
           <button class="as-h" aria-expanded="false"><span class="as-ic"><i data-ic="archive"></i></span><span class="as-t">보존<small>클립·위치 기록 보존 기간과 용량</small></span><span class="as-chev"><i data-ic="chevDown"></i></span></button>
           <div class="as-b"><div class="form"></div><div class="kv sub" id="srv"></div></div>
+        </section>
+
+        <section class="card as" id="as-ops" data-ic="server" data-nav="서버 상태·백업">
+          <button class="as-h" aria-expanded="false"><span class="as-ic"><i data-ic="server"></i></span><span class="as-t">서버 상태 · 백업<small>디스크, 작업 대기열, DB 백업, 서버 로그</small></span><span id="opsBadge" class="chip">-</span><span class="as-chev"><i data-ic="chevDown"></i></span></button>
+          <div class="as-b">
+            <div class="kv" id="opsKv"></div>
+            <h3 class="sub-h">무거운 작업(모자이크·하이라이트)</h3><div class="rep" id="opsJobs"></div>
+            <h3 class="sub-h">DB 백업</h3>
+            <div class="row"><button class="btn" id="bkRun"><i data-ic="archive"></i>지금 백업</button><span class="mut" id="bkMsg"></span></div>
+            <div class="rep" id="bkList"></div>
+            <div class="form" id="secOps"></div>
+            <h3 class="sub-h">서버 로그(최근)</h3>
+            <div class="row"><label><input type="checkbox" id="opsErrOnly"> 오류만</label><button class="btn sm" id="opsReload">새로고침</button></div>
+            <pre class="logbox" id="opsLogs" tabindex="0" aria-label="서버 로그"></pre>
+          </div>
         </section>
 
         <section class="card as" id="secLive" data-ic="broadcast" data-nav="라이브 경로">
@@ -1209,7 +1234,7 @@ function connect() {
     st.sse = 'ok';
     switch (o.t) {
       case 'state':
-        Object.assign(st, { online:o.online, camOnline:o.camOnline, car:o.car, phoneStatus:o.phone, feat:o.feat, parkSpot:o.parkSpot, parkTimer:o.parkTimer });
+        Object.assign(st, { online:o.online, camOnline:o.camOnline, car:o.car, phoneStatus:o.phone, feat:o.feat, parkSpot:o.parkSpot, parkTimer:o.parkTimer, liveMode:o.liveMode });
         renderPark();
         renderFeat();
         if (o.gps?.cam) st.cam = o.gps.cam; if (o.gps?.phone) st.phone = o.gps.phone;
@@ -1276,6 +1301,45 @@ function hlsAttach(video, path, { onOk, onFail } = {}) {
   video.src = src; video.play().then(() => onOk && onOk()).catch(() => {});
   return { destroy() { video.removeAttribute('src'); video.load(); } };
 }
+/** WebRTC(WHEP) 시도: 4.5초 안에 영상이 오면 사용, 아니면 실패(외부망이면 대개 실패 → HLS) */
+function whepAttach(video, path, { onOk, onFail } = {}) {
+  const pc = new RTCPeerConnection({ bundlePolicy:'max-bundle' });
+  let session = null, done = false;
+  const fail = (why) => { if (done) return; done = true; try { pc.close(); } catch {} if (session) fetch(session, { method:'DELETE' }).catch(() => {}); onFail && onFail(why); };
+  const timer = setTimeout(() => fail('시간 초과'), 4500);
+  pc.addTransceiver('video', { direction:'recvonly' }); pc.addTransceiver('audio', { direction:'recvonly' });
+  pc.ontrack = (e) => { if (e.track.kind === 'video') { video.srcObject = e.streams[0] || new MediaStream([e.track]); video.play().catch(() => {}); } };
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState === 'connected' && !done) { done = true; clearTimeout(timer); onOk && onOk(); }
+    if (['failed', 'disconnected'].includes(pc.connectionState) && done) onFail && onFail('연결 끊김');
+    if (pc.connectionState === 'failed') fail('ICE 실패');
+  };
+  (async () => {
+    try {
+      const offer = await pc.createOffer(); await pc.setLocalDescription(offer);
+      const r = await fetch(`/webrtc/${path}/whep`, { method:'POST', headers:{ 'content-type':'application/sdp' }, body:offer.sdp });
+      if (!r.ok) return fail('HTTP ' + r.status);
+      session = r.headers.get('location');
+      await pc.setRemoteDescription({ type:'answer', sdp:await r.text() });
+    } catch (e) { fail(e.message); }
+  })();
+  return { kind:'webrtc', destroy() { done = true; clearTimeout(timer); try { pc.close(); } catch {} if (session) fetch(session, { method:'DELETE' }).catch(() => {}); video.srcObject = null; } };
+}
+/** 설정(liveMode)에 따라 WebRTC → 안 되면 저지연 HLS */
+function liveAttach(video, path, cb = {}) {
+  const mode = st.liveMode || 'auto';
+  if (mode === 'hls' || !window.RTCPeerConnection) return Object.assign(hlsAttach(video, path, cb), { kind:'hls' });
+  const holder = { kind:'webrtc', inner:null, destroy() { this.inner && this.inner.destroy(); } };
+  holder.inner = whepAttach(video, path, {
+    onOk:() => { holder.kind = 'webrtc'; cb.onOk && cb.onOk('webrtc'); },
+    onFail:(why) => {
+      if (mode === 'webrtc') return cb.onFail && cb.onFail('WebRTC ' + why);
+      holder.kind = 'hls'; video.srcObject = null;
+      holder.inner = hlsAttach(video, path, { onOk:() => cb.onOk && cb.onOk('hls'), onFail:cb.onFail });
+    },
+  });
+  return holder;
+}
 const otherCam = () => live.src === 'cam' ? 'cam2' : 'cam';
 function syncLiveUi() {
   document.querySelectorAll('#liveSrc button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.src === live.src)));
@@ -1289,8 +1353,8 @@ function startMain() {
   if (live.main) live.main.destroy();
   live.on = true; syncLiveUi();
   $('liveMsg').textContent = '연결 중… (폰이 대시캠 영상을 여는 데 몇 초 걸립니다)';
-  live.main = hlsAttach(v, live.src, {
-    onOk:() => { $('liveMsg').textContent = '재생 중'; },
+  live.main = liveAttach(v, live.src, {
+    onOk:(kind) => { $('liveMsg').textContent = kind === 'webrtc' ? '재생 중 · WebRTC(지연 1초 안쪽)' : '재생 중 · 저지연 HLS(약 1~3초)'; },
     onFail:(d) => { $('liveMsg').textContent = `실패: ${d}. 폰 연결·대시캠 전원·LIVE_PATH를 확인하세요`; },
   });
 }
@@ -1298,11 +1362,11 @@ function startSub() {
   if (live.sub) { live.sub.destroy(); live.sub = null; }
   if (!live.on || !live.pip) { syncLiveUi(); return; }
   syncLiveUi();
-  live.sub = hlsAttach($('live2'), otherCam(), { onFail:() => { live.pip = false; if (live.sub) live.sub.destroy(); live.sub = null; syncLiveUi(); $('liveMsg').textContent = `${CAMNAME[otherCam()]} 영상이 없어 PiP를 껐습니다`; } });
+  live.sub = liveAttach($('live2'), otherCam(), { onFail:() => { live.pip = false; if (live.sub) live.sub.destroy(); live.sub = null; syncLiveUi(); $('liveMsg').textContent = `${CAMNAME[otherCam()]} 영상이 없어 PiP를 껐습니다`; } });
 }
 function stopLive() {
   for (const k of ['main', 'sub']) if (live[k]) { live[k].destroy(); live[k] = null; }
-  for (const v of [$('live'), $('live2')]) { v.removeAttribute('src'); v.load(); }
+  for (const v of [$('live'), $('live2')]) { v.srcObject = null; v.removeAttribute('src'); v.load(); }
   live.on = false; $('liveMsg').textContent = ''; syncLiveUi();
 }
 $('liveBtn').onclick = () => { startMain(); startSub(); };
@@ -1545,6 +1609,27 @@ async function drawTrack(url) {
     L.circleMarker([near[1], near[2]], { radius:9, color:'#fff', weight:2.5, fillColor:c.kind === 'EV' ? '#f43f5e' : '#f6b94a', fillOpacity:1 })
       .bindTooltip(`${KIND[c.kind]} ${KST(c.ts)} — 눌러서 재생`).on('click', () => openClip(c)).addTo(tripMarks);
   }
+}
+
+// ---------- 장소로 영상 찾기 ----------
+let nearMode = false, nearCircle = null;
+$('nearBtn').onclick = () => {
+  nearMode = !nearMode; $('nearBtn').setAttribute('aria-pressed', String(nearMode));
+  $('nearMsg').textContent = nearMode ? '지도에서 찾을 곳을 누르세요' : '';
+  if (nearMode && tripMap && !tripMap._nearHooked) { tripMap._nearHooked = true; tripMap.on('click', (e) => { if (nearMode) findNear(e.latlng.lat, e.latlng.lng); }); }
+};
+async function findNear(lat, lon) {
+  const r = +$('nearR').value, days = +$('nearDays').value;
+  if (nearCircle) nearCircle.remove();
+  nearCircle = L.circle([lat, lon], { radius:r, color:'#3d8bff', weight:2, fillOpacity:.1 }).addTo(tripMap);
+  $('nearMsg').textContent = '찾는 중…';
+  const d = await api(`/api/near?lat=${lat.toFixed(6)}&lon=${lon.toFixed(6)}&r=${r}&days=${days}`);
+  if (!d || !Array.isArray(d.passes)) { $('nearMsg').textContent = d?.error || '실패'; return; }
+  $('nearMsg').textContent = `${d.passes.length}번 지나감(최근 ${days}일)`;
+  const byKey = {};
+  $('nearList').innerHTML = d.passes.map((x, i) => `<div class="kv"><span>${esc(KST(x.from, true))}${x.stayS > 90 ? ` · ${Math.round(x.stayS / 60)}분 머묾` : ''} · 최고 ${x.maxKmh}km/h${x.snaps ? ` · 감지 ${x.snaps}` : ''}</span><span>${x.clips.map((c, j) => { byKey[`${i}-${j}`] = c; return `<button class="btn sm" data-nc="${i}-${j}">${KIND[c.kind]} ${esc(hhmm(c.ts))}${whereOf(c) === 'server' ? '' : '(폰)'}</button>`; }).join(' ') || '<span class="mut">영상 없음</span>'}</span></div>`).join('')
+    || '<div class="mut">이 근처를 지난 기록이 없습니다</div>';
+  $('nearList').querySelectorAll('[data-nc]').forEach((b) => b.onclick = () => openClip(byKey[b.dataset.nc]));
 }
 
 // ---------- 4차 ----------
@@ -1865,7 +1950,7 @@ const setp = (o, k, v) => { const ks = k.split('.'); let c = o; ks.slice(0, -1).
 const SECTIONS = {
   secUpdate: [
     ['autoUpdate', '3분마다 GitHub에서 자동 업데이트', 'bool'],
-    ['updateBranch', '업데이트 브랜치', 'text', null, '비워 두면 main', { re:/^([\w./-]{1,60})?$/, msg:'영문·숫자·. / - _ 60자 이내' }],
+    ['updateBranch', '업데이트 브랜치', 'text', null, '비워 두면 server-stable(GitHub에서 서버 테스트를 통과한 커밋만). 테스트 없이 바로 받으려면 main', { re:/^([\w./-]{1,60})?$/, msg:'영문·숫자·. / - _ 60자 이내' }],
   ],
   secTunnel: [
     ['publicUrl', '공개 주소', 'text', null, '폰 설정 QR·알림 링크에 쓰입니다. 예: https://dashpic.withpic.app', { url:true, required:true }],
@@ -1937,7 +2022,15 @@ const SECTIONS = {
     ['retainDaysNormal', '일반 클립 보존 (일)', 'number', null, null, { min:1, max:3650 }], ['retainDaysEvent', '충격·주차 클립 보존 (일)', 'number', null, null, { min:1, max:3650 }],
     ['retainDaysGps', '위치 기록 보존 (일)', 'number', null, null, { min:1, max:36500 }], ['maxClipsGb', '클립 전체 용량 상한 (GB, 0=무제한)', 'number', null, null, { min:0, max:100000 }],
   ],
-  secLive: [['livePath', '전방 경로 (cam)', 'text', null, 'A810: /livestream/12', { path:true }], ['livePath2', '후방 경로 (cam2)', 'text', null, 'A810: /livestream/13 · 저장하면 라이브 변환기에 바로 적용됩니다.', { path:true }],
+  secOps: [
+    ['backupDir', '백업 폴더(서버 안 경로)', 'text', null, '기본 /backup = VM의 /opt/dashpic/backup. NAS를 마운트해 두면 그쪽으로.'],
+    ['backupKeep', '백업 보관 개수', 'number', null, '0이면 자동 백업 끔', { min:0, max:365 }],
+    ['backupHour', '자동 백업 시각(한국 시간, 시)', 'number', null, null, { min:0, max:23 }],
+    ['diskAlertPct', '디스크 경보(사용률 %)', 'number', null, null, { min:50, max:99 }],
+  ],
+  secLive: [['liveMode', '라이브 방식', 'select', [['auto', '자동: WebRTC 먼저, 안 되면 저지연 HLS'], ['hls', '저지연 HLS만(터널로 어디서나 1~3초)'], ['webrtc', 'WebRTC만(같은 망·포트 포워딩, 1초 안쪽)']]],
+    ['webrtcHosts', 'WebRTC 주소', 'text', null, '서버 VM의 내부망 IP(예: 192.168.0.20). 밖에서도 쓰려면 공유기에서 8189(UDP·TCP)를 포워딩하고 공인 IP·도메인을 쉼표로 추가. Cloudflare 터널은 WebRTC 영상을 못 넘깁니다.'],
+    ['livePath', '전방 경로 (cam)', 'text', null, 'A810: /livestream/12', { path:true }], ['livePath2', '후방 경로 (cam2)', 'text', null, 'A810: /livestream/13 · 저장하면 라이브 변환기에 바로 적용됩니다.', { path:true }],
     ['liveAutoFromPhone', '폰 진단이 찾은 경로를 기본 경로에 자동 적용', 'bool']],
 };
 const FIELDS = Object.entries(SECTIONS).flatMap(([id, fields]) => fields.map((f, i) => ({ sec:id, id:`${id}-${i}`, k:f[0], label:f[1], type:f[2], rule:f[5] })));
@@ -1987,7 +2080,7 @@ $('saveAll').onclick = async () => {
   const dirty = FIELDS.filter(isDirty); if (!dirty.length) return;
   if (!FIELDS.every(checkField)) return updateSaveBar();
   const patch = {};
-  dirty.forEach((fd) => { const v = curVal(fd); setp(patch, fd.k, fd.type === 'number' ? +v : fd.k === 'updateBranch' ? (v || 'main') : v); });
+  dirty.forEach((fd) => { const v = curVal(fd); setp(patch, fd.k, fd.type === 'number' ? +v : fd.k === 'updateBranch' ? (v || 'server-stable') : v); });
   $('saveAll').disabled = true;
   const ok = await saveSettings(patch, `설정 ${dirty.length}개`);
   $('saveAll').disabled = false;
@@ -2011,8 +2104,15 @@ async function ctl(action, extra = {}) {
 document.querySelectorAll('[data-ctl]').forEach((b) => b.onclick = () => ctl(b.dataset.ctl));
 $('cfTokenBtn').onclick = () => ctl('tunnel_token', { token:$('cfToken').value.trim() });
 $('rotateToken').onclick = async () => {
-  if (!confirm('폰 토큰을 새로 만들면 지금 폰 연결이 끊기고, 폰에서 새 QR을 다시 찍어야 합니다. 계속할까요?')) return;
-  await api('/api/admin/token', { method:'POST' }); $('setupQr').src = '/api/setup-qr?' + Date.now(); toast({ level:'info', title:'토큰 재발급 — 폰에서 QR을 다시 찍으세요' });
+  if (!confirm('폰 토큰을 새로 만들어 연결된 폰에 넘겨줍니다. 폰이 받으면 이전 토큰은 바로 폐기됩니다(폰이 꺼져 있으면 24시간 안에 다시 붙을 때 전달). 계속할까요?')) return;
+  const r = await api('/api/admin/token', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ mode:'handoff' }) });
+  $('setupQr').src = '/api/setup-qr?' + Date.now();
+  toast({ level:'info', title:'토큰 교체', detail:r.sent ? '연결된 폰에 새 토큰을 보냈습니다' : '폰이 연결되면 새 토큰을 넘깁니다(24시간 유예)' });
+};
+$('revokeToken').onclick = async () => {
+  if (!confirm('토큰이 샜을 때만 쓰세요. 이전 토큰을 바로 막고 폰 연결을 끊습니다. 폰에서 새 QR을 다시 찍어야 합니다. 계속할까요?')) return;
+  await api('/api/admin/token', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ mode:'revoke' }) });
+  $('setupQr').src = '/api/setup-qr?' + Date.now(); toast({ level:'info', title:'토큰 폐기 — 폰에서 QR을 다시 찍으세요' });
 };
 $('testAlert').onclick = async () => {
   const r = await fetch('/api/admin/test-alert', { method:'POST' }); let j = {}; try { j = await r.json(); } catch {}
@@ -2137,7 +2237,80 @@ async function loadSettings() {
   loadSystem();
   loadPhoneDiag();
   loadFences();
+  loadOps(); pushState(); loadPushSubs();
 }
+// ---------- 서버 상태 · 백업 ----------
+const JOBN = { blur:'모자이크 사본', highlight:'하이라이트 영상' };
+const JOBS = { queued:'대기', running:'진행 중', done:'완료', failed:'실패' };
+async function loadOps() {
+  const s = await api('/api/admin/status');
+  if (!s || !s.ts) return;
+  const d = s.disk || {}, bad = (d.pct >= (adminCfg?.diskAlertPct || 90)) || s.jobs.failed || s.backup.last?.error;
+  pill('opsBadge', bad ? 'bad' : 'ok', d.pct != null ? `디스크 ${d.pct}%` : '상태');
+  const up = s.uptimeS > 86400 ? `${Math.floor(s.uptimeS / 86400)}일` : s.uptimeS > 3600 ? `${Math.floor(s.uptimeS / 3600)}시간` : `${Math.floor(s.uptimeS / 60)}분`;
+  $('opsKv').innerHTML = kv([
+    ['디스크', d.total ? `${d.pct}% 사용 · 남은 공간 ${mb(d.free)} / ${mb(d.total)}` : '-'],
+    ['용량 내역', `클립 ${mb(s.dirs.clips)} · 감지 장면 ${mb(s.dirs.snaps)} · 하이라이트 ${mb(s.dirs.highlights)} · 타임랩스 ${mb(s.dirs.timelapse)} · DB ${mb(s.dbBytes)} · 백업 ${mb(s.dirs.backups)}`],
+    ['서버', `켜진 지 ${up} · 메모리 ${s.memMb}MB · Node ${esc(s.node)}`],
+    ['연결', `폰 ${s.agent ? '연결됨' : '끊김'}${s.phoneSeenS != null ? ` (${s.phoneSeenS}초 전)` : ''} · 보는 사람 ${s.sse} · 업로드 중 ${s.uploads.length}`],
+    ['작업', `대기 ${s.jobs.queued} · 진행 ${s.jobs.running} · 실패 ${s.jobs.failed}`],
+    ['최근 1시간 오류', String(s.errors1h)],
+    ['마지막 백업', s.backup.last ? (s.backup.last.error ? `<span class="bad">실패 ${esc(ago(s.backup.last.ts))} — ${esc(s.backup.last.error)}</span>` : `${esc(ago(s.backup.last.ts))} · ${mb(s.backup.last.size)} · ${esc(s.backup.last.dir)}`) : '아직 없음'],
+  ]);
+  $('opsJobs').innerHTML = s.jobs.recent.map((j) => `<div class="kv"><span>${esc(JOBN[j.type] || j.type)} · ${esc(JOBS[j.state] || j.state)}${j.tries ? ` · 시도 ${j.tries}` : ''}${j.err ? ` · <span class="bad">${esc(j.err)}</span>` : ''}<span class="mut"> ${esc(ago(j.updated))}</span></span>${j.state === 'failed' ? `<button class="btn sm" data-jretry="${esc(j.id)}">다시</button>` : '<span></span>'}</div>`).join('') || '<div class="mut">작업 기록 없음</div>';
+  $('opsJobs').querySelectorAll('[data-jretry]').forEach((b) => b.onclick = async () => { await api('/api/admin/jobs/retry', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ id:b.dataset.jretry }) }); loadOps(); });
+  $('bkList').innerHTML = s.backup.files.map((f) => `<div class="kv"><span>${esc(f.file)}</span><span>${mb(f.size)} <a class="btn sm" href="/api/admin/backups/${encodeURIComponent(f.file)}" download>받기</a></span></div>`).join('') || `<div class="mut">${esc(s.backup.dir)} 에 백업이 없습니다</div>`;
+  const lines = $('opsErrOnly').checked ? s.logs.filter((l) => l.err) : s.logs;
+  $('opsLogs').textContent = lines.slice(-200).reverse().map((l) => `${new Date(l.ts * 1000).toLocaleString('ko-KR', { hour12:false })}  ${l.err ? '⚠ ' : ''}${l.line}`).join('\n') || '(로그 없음)';
+}
+$('bkRun').onclick = async () => {
+  $('bkMsg').textContent = '백업 중…';
+  const r = await api('/api/admin/backups', { method:'POST' });
+  $('bkMsg').textContent = r.error ? '실패: ' + r.error : `완료 · ${mb(r.size)} · ${r.ms}ms`;
+  loadOps();
+};
+$('opsReload').onclick = loadOps; $('opsErrOnly').onchange = loadOps;
+
+// ---------- 웹 푸시 ----------
+const b64u = (s) => { const p = '='.repeat((4 - s.length % 4) % 4); const b = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(b, (c) => c.charCodeAt(0)); };
+async function pushReg() {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) throw new Error('이 브라우저는 웹 푸시를 지원하지 않습니다' + (/iPhone|iPad/.test(navigator.userAgent) ? '(홈 화면에 추가한 대시픽에서 여세요)' : ''));
+  return navigator.serviceWorker.register('/sw.js');
+}
+async function pushState() {
+  try { const reg = await navigator.serviceWorker?.getRegistration('/'); const sub = await reg?.pushManager.getSubscription(); $('pushMsg').textContent = sub ? '이 브라우저: 켜짐' : 'Notification' in window && Notification.permission === 'denied' ? '브라우저에서 알림이 차단됨' : '이 브라우저: 꺼짐'; return sub; }
+  catch { return null; }
+}
+$('pushOn').onclick = async () => {
+  try {
+    const reg = await pushReg();
+    if (await Notification.requestPermission() !== 'granted') throw new Error('알림 권한이 거부되었습니다');
+    const { key } = await api('/api/push/key');
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly:true, applicationServerKey:b64u(key) });
+    const r = await api('/api/push/subscribe', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ sub:sub.toJSON(), level:$('pushLevel').value }) });
+    if (r.error) throw new Error(r.error);
+    toast({ level:'info', title:'웹 푸시 켜짐' }); pushState(); loadPushSubs();
+  } catch (e) { toast({ level:'warn', title:'웹 푸시 실패', detail:e.message }); }
+};
+$('pushOff').onclick = async () => {
+  const sub = await pushState(); if (!sub) return;
+  await api('/api/push/unsubscribe', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ endpoint:sub.endpoint }) });
+  await sub.unsubscribe().catch(() => {}); pushState(); loadPushSubs();
+};
+$('pushTest').onclick = async () => {
+  const sub = await pushState();
+  const r = await api('/api/push/test', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ endpoint:sub?.endpoint || '' }) });
+  const ok = (r.results || []).filter((x) => x.ok).length;
+  $('pushMsg').textContent = r.results?.length ? `${r.results.length}곳 중 ${ok}곳 전송` : '구독한 브라우저가 없습니다';
+};
+async function loadPushSubs() {
+  if (document.body.classList.contains('role-video')) return;
+  const r = await api('/api/admin/push'); if (!r?.subs) return;
+  const LV = { critical:'긴급만', warn:'경고 이상', info:'모두' };
+  $('pushSubs').innerHTML = r.subs.map((x) => `<div class="kv"><span>${esc(x.user || '-')} · ${esc(x.host)}</span><b>${LV[x.level] || x.level} · ${esc(ago(x.ts))}</b></div>`).join('') || '<div class="mut">구독한 브라우저 없음</div>';
+}
+
 async function loadFences() {
   const [fences, stats] = await Promise.all([api('/api/geofences'), api('/api/stats')]);
   fenceLayer.clearLayers();

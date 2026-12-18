@@ -64,9 +64,22 @@ EOF
     qrencode -t ANSIUTF8 -m 2 "$link" 2>/dev/null || echo "$link" ;;
   backup)
     need_root "$@"
-    mkdir -p "$ROOT/backups"; f="$ROOT/backups/dashpic-$(date +%Y%m%d-%H%M%S).db"
+    mkdir -p "$ROOT/backup"; f="$ROOT/backup/dashpic-$(date +%Y%m%d-%H%M%S).db"
     python3 -c "import sqlite3; s=sqlite3.connect('$ROOT/data/dashpic.db'); d=sqlite3.connect('$f'); s.backup(d)"
     echo "DB 백업(설정·주행·알림 포함, 영상 제외): $f" ;;
+  restore)
+    need_root "$@"
+    f="${2:-}"
+    if [ -z "$f" ]; then echo "사용: sudo dashpic restore <백업 파일>  (목록: ls $ROOT/backup)"; ls -1t "$ROOT/backup" 2>/dev/null | head -10; exit 1; fi
+    [ -f "$f" ] || { echo "파일 없음: $f"; exit 1; }
+    ok=$(python3 -c "import sqlite3,sys; c=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro', uri=True); print(c.execute('pragma integrity_check').fetchone()[0])" "$f" 2>&1)
+    [ "$ok" = "ok" ] || { echo "백업 파일이 손상됨: $ok"; exit 1; }
+    dc stop hub
+    cp -a "$ROOT/data/dashpic.db" "$ROOT/data/dashpic.db.before-restore-$(date +%Y%m%d-%H%M%S)" 2>/dev/null || true
+    rm -f "$ROOT/data/dashpic.db-wal" "$ROOT/data/dashpic.db-shm"
+    cp "$f" "$ROOT/data/dashpic.db"
+    dc start hub
+    echo "복원 완료: $f (이전 DB는 data/dashpic.db.before-restore-* 로 보관)" ;;
   *)
     cat <<EOF
 설정은 웹 관리 UI(관리 탭)에서 합니다. 이 명령은 점검·비상용입니다.
@@ -78,7 +91,8 @@ EOF
   sudo dashpic setup-code   처음 설정 코드 보기
   sudo dashpic reset-admin  관리자 계정 초기화(비밀번호 분실 시)
   sudo dashpic qr           폰 앱 설정 QR
-  sudo dashpic backup       DB 백업
+  sudo dashpic backup       DB 백업(웹 관리 → 서버 상태·백업에서도, 매일 자동)
+  sudo dashpic restore <파일>  백업으로 DB 되돌리기(무결성 확인 → hub 멈춤 → 교체 → 시작)
 EOF
     ;;
 esac

@@ -26,6 +26,7 @@ function open(dataDir) {
     ) WITHOUT ROWID;
     CREATE INDEX IF NOT EXISTS gps_clip ON gps(clip);
     CREATE INDEX IF NOT EXISTS gps_ts ON gps(ts);
+    CREATE INDEX IF NOT EXISTS gps_lat ON gps(lat);
     CREATE TABLE IF NOT EXISTS trips (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       start_ts INTEGER NOT NULL, end_ts INTEGER NOT NULL,

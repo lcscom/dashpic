@@ -106,9 +106,9 @@ const jsonb = (o) => ({ body: JSON.stringify(o), headers: { 'content-type': 'app
     r = await req('GET', '/api/clips?day=2026-12-18'); g = r.json.find((x) => x.front && x.front.name === A); assert(!g.front.phone);
     console.log('OK 폰 보유 클립 동기화·웹에서 가져오기 요청·폰 정리 반영');
 
-    // 토큰 재발급 → 폰 연결 끊김
+    // 토큰 즉시 폐기 → 폰 연결 끊김(넘겨주기 방식은 e2e9)
     const closed = new Promise((ok) => ws.on('close', (code) => ok(code)));
-    r = await req('POST', '/api/admin/token'); assert.strictEqual(await closed, 4001); console.log('OK 토큰 재발급 시 기존 폰 연결 종료');
+    r = await req('POST', '/api/admin/token', jsonb({ mode: 'revoke' })); assert.strictEqual(await closed, 4001); console.log('OK 토큰 즉시 폐기 시 기존 폰 연결 종료');
 
     // 비밀번호 변경 → 이전 세션 만료
     const oldCookie = cookie;

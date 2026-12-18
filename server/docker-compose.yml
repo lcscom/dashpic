@@ -24,8 +24,10 @@ services:
       DATA_DIR: /data
       MEDIAMTX_HLS: http://mediamtx:8888
       MEDIAMTX_API: http://mediamtx:9997
+      MEDIAMTX_WEBRTC: http://mediamtx:8889
     volumes:
       - /opt/dashpic/data:/data
+      - /opt/dashpic/backup:/backup   # 매일 DB 백업. NAS·다른 디스크를 호스트의 이 폴더에 마운트하면 디스크 고장에도 남는다
     ports:
       - "8080:8080"
     depends_on:
@@ -50,6 +52,9 @@ services:
     # -ffmpeg 변형은 alpine 기반이라 헬스체크용 wget이 있다(기본 이미지는 scratch라 헬스체크 불가)
     image: bluenviron/mediamtx:1-ffmpeg
     restart: unless-stopped
+    ports:
+      - "8189:8189/udp"   # WebRTC 영상(같은 망 또는 공유기 포트 포워딩 시). 신호는 hub 경유
+      - "8189:8189/tcp"
     init: true
     stop_grace_period: 10s
     volumes:

@@ -480,7 +480,10 @@ def recover_inflight():
 
 def update(force=False):
     cfg = config()
-    branch = str(cfg.get("branch") or "main")
+    # 기본은 server-stable: GitHub Actions에서 서버 통합 테스트를 통과한 커밋만 올라오는 브랜치.
+    # 아직 없으면(첫 CI 전) main으로. 관리 UI에서 branch를 정했으면 그대로.
+    chosen = bool(cfg.get("branch"))
+    branch = str(cfg.get("branch") or "server-stable")
     if not re.fullmatch(r"[A-Za-z0-9._/-]{1,100}", branch) or ".." in branch:
         branch = "main"
     recover_inflight()
@@ -492,6 +495,9 @@ def update(force=False):
     if not repo_ok():
         Status.log("코드 저장소 손상/없음 감지 → 새로 받기")
         ok, err = reclone(branch)
+        if not ok and branch == "server-stable":
+            branch = "main"
+            ok, err = reclone(branch)
         if not ok:
             Status.update(lastResult=f"저장소 복구 실패(GitHub 연결 확인, 현재 컨테이너는 계속 동작): {err}", githubOk=False)
             return
@@ -504,6 +510,12 @@ def update(force=False):
 
     f = git("fetch", "-q", "--depth", "1", "--no-tags", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}",
             timeout=180)
+    if not f.ok and branch == "server-stable":
+        Status.log("server-stable 브랜치가 아직 없음 → main 사용")
+        branch = "main"
+        Status.update(branch=branch)
+        f = git("fetch", "-q", "--depth", "1", "--no-tags", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}",
+                timeout=180)
     if not f.ok:
         st = Status.get()
         Status.update(lastResult=f"GitHub 확인 실패(현재 버전으로 계속 동작): {f.tail(200)}", githubOk=False,

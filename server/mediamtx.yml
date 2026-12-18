@@ -1,17 +1,24 @@
 # 라이브 변환기. 경로(cam, cam2)의 소스는 hub가 관리 UI 설정에 맞춰 API로 바꾼다(재시작 불필요).
-# 포트는 외부에 열지 않는다(hub가 /hls/ 로 인증 뒤에서 프록시).
+# HLS·WebRTC 신호는 hub가 인증 뒤에서 프록시(/hls/, /webrtc/). WebRTC 영상(UDP/TCP 8189)만 호스트에 직접 열린다.
 logLevel: info
 api: yes
 apiAddress: :9997
 rtsp: no
 rtmp: no
-webrtc: no
+# WebRTC: 지연 1초 안쪽. 같은 망(또는 8189 포트 포워딩)에서만 영상이 이어진다 → 웹은 실패하면 HLS로 자동 전환
+webrtc: yes
+webrtcAddress: :8889
+webrtcLocalUDPAddress: :8189
+webrtcLocalTCPAddress: :8189
+webrtcAdditionalHosts: []   # hub가 관리 UI의 'WebRTC 주소'로 바꾼다(호스트의 내부망 IP·공인 IP)
 srt: no
+# 저지연 HLS(LL-HLS, fMP4 조각 0.2초): Cloudflare 터널로도 약 1~2초
 hls: yes
 hlsAddress: :8888
-hlsVariant: mpegts
-hlsSegmentCount: 4
+hlsVariant: lowLatency
+hlsSegmentCount: 7
 hlsSegmentDuration: 1s
+hlsPartDuration: 200ms
 
 # 내부 네트워크 전용이므로 hub의 API 호출을 허용한다
 authInternalUsers:

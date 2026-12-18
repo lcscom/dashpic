@@ -4,6 +4,7 @@
 const { now } = require('./util');
 
 function create({ db, broadcast, cfg, log }) {
+  const sinks = [];   // 추가 전송처(웹 푸시 등): async (row) => [{target, ok, detail}]
   const ins = db.prepare('INSERT INTO alerts(ts, type, level, title, detail, lat, lon, clip) VALUES(?,?,?,?,?,?,?,?)');
   const recent = new Map(); // dedupe key -> ts
 
@@ -27,12 +28,13 @@ function create({ db, broadcast, cfg, log }) {
         body: JSON.stringify({ ...a, text: `[대시픽] ${a.title}${a.detail ? ' — ' + a.detail : ''}`, link }) }));
     }
     const names = [env.ntfyUrl && 'ntfy', env.webhookUrl && '웹훅'].filter(Boolean);
+    const extra = (await Promise.allSettled(sinks.map((f) => f(a)))).flatMap((r) => (r.status === 'fulfilled' ? r.value || [] : []));
     const res = await Promise.allSettled(tasks);
-    return res.map((r, i) => {
+    return [...extra, ...res.map((r, i) => {
       const ok = r.status === 'fulfilled' && r.value.ok;
       if (!ok) log('알림 전송 실패', names[i], r.reason?.message || r.value?.status);
       return { target: names[i], ok, detail: r.status === 'fulfilled' ? `HTTP ${r.value.status}` : r.reason?.message };
-    });
+    })];
   }
 
   /**
@@ -57,7 +59,7 @@ function create({ db, broadcast, cfg, log }) {
     return row;
   }
 
-  return { raise, test: (row) => push({ id: 0, ts: Math.floor(Date.now() / 1000), type: 'test', level: 'warn', title: '대시픽 테스트 알림', detail: '알림 설정이 정상입니다', ...row }) };
+  return { raise, addSink: (f) => sinks.push(f), test: (row) => push({ id: 0, ts: Math.floor(Date.now() / 1000), type: 'test', level: 'warn', title: '대시픽 테스트 알림', detail: '알림 설정이 정상입니다', ...row }) };
 }
 
 module.exports = { create };

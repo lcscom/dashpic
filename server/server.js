@@ -21,7 +21,8 @@ const env = {
 };
 fs.mkdirSync(env.DATA_DIR, { recursive: true });
 
-const log = (...a) => console.log(new Date().toISOString(), ...a);
+const logs = require('./src/logring');
+const log = logs.log;   // 콘솔 + 최근 400줄(관리 → 서버 상태)
 const logErr = (where, e) => console.error(new Date().toISOString(), '오류', where, e && e.stack ? e.stack : String(e));
 
 // 24시간 운영: 예상 못 한 예외로 프로세스가 죽지 않게 기록만 하고 계속. 1분에 20번 넘게 터지면 깨끗이 재시작(도커가 다시 띄움).
@@ -46,6 +47,8 @@ function sseWrite(r, s) {
 }
 const broadcast = (o) => { const s = `data: ${JSON.stringify(o)}\n\n`; for (const r of sse) sseWrite(r, s); };
 const alerts = require('./src/alerts').create({ db, broadcast, cfg, log });
+const wpush = require('./src/webpush').create({ db, cfg, log });
+alerts.addSink((a) => wpush.send(a));
 const tracker = require('./src/tracker').create({ db, alerts, broadcast });
 const media = require('./src/media').create({ db, env, cfg, log, broadcast });
 const auth = require('./src/auth').create({ db, settings, env, log });
@@ -55,15 +58,20 @@ const snaps = require('./src/snaps').create({ db, env, log });
 const evidence = require('./src/evidence').create({ db, cfg, alerts, log });
 media.setProtect(evidence.protectedRanges);
 const journal = require('./src/journal').create({ db, alerts, broadcast, log });
-const extras = require('./src/extras').create({ db, env, cfg, alerts, media, snaps, evidence, journal, broadcast, log });
+const ops = require('./src/ops').create({ db, env, cfg, alerts, media, logs, log });
+const extras = require('./src/extras').create({ db, env, cfg, alerts, media, snaps, evidence, journal, broadcast, log, ops });
+ops.resume();
 journal.hooks.end = (sess) => extras.highlight(sess);
 
 const hostOf = (u) => { try { return new URL(u).host; } catch { return ''; } };
 const syncHost = (s) => control.writeConfig({ autoUpdate: s.autoUpdate, branch: s.updateBranch, hostname: hostOf(s.publicUrl) });
 syncHost(cfg());
 mediamtx.apply(cfg());
+const webrtcHosts = (s) => String(s.webrtcHosts || '').split(',').map((x) => x.trim()).filter(Boolean);
+mediamtx.setWebrtcHosts(webrtcHosts(cfg()));
 settings.onChange((s, prev) => {
   syncHost(s);
+  if (s.webrtcHosts !== prev.webrtcHosts) mediamtx.setWebrtcHosts(webrtcHosts(s));
   if (s.livePath !== prev.livePath || s.livePath2 !== prev.livePath2) mediamtx.apply(s);
   if (JSON.stringify(s.phone) !== JSON.stringify(prev.phone)) sendConfig();
 });
@@ -85,7 +93,7 @@ function snapshot() {
   return {
     online: !!state.agent, lastSeen: state.lastSeen, hello: state.hello, phone: state.phone,
     camOnline: state.camOnline, gps: state.gps, telemetry: state.telemetry, feat: state.feat,
-    parkSpot: journal.spot(), parkTimer: journal.timer(), parkCur: journal.current(),
+    parkSpot: journal.spot(), parkTimer: journal.timer(), parkCur: journal.current(), liveMode: cfg().liveMode,
     car: db.kv.get('car'), tripId: tracker.currentTripId(),
     tunnel: { active: tunnel.active(), ...tunnel.stats },
   };
@@ -141,6 +149,14 @@ function onAgent(o, replay = false) {
       return;
     }
     case 'hello': state.hello = { ...o, at: now() }; break;
+    case 'tokenAck': {   // 폰이 새 토큰을 저장함 → 이전 토큰 즉시 폐기, 새 토큰으로 다시 붙으라고 끊는다
+      if (replay || o.token !== settings.agentToken()) return;
+      settings.dropPrevAgentToken();
+      log('폰 토큰 교체 완료 — 이전 토큰 폐기');
+      alerts.raise({ type: 'phone', level: 'info', title: '폰 토큰 교체 완료', silent: true });
+      if (state.agent?.tokenKind === 'prev') try { state.agent.close(4002, 'token switched'); } catch {}
+      return;
+    }
     case 'gps': {
       const p = tracker.ingest(o, replay);
       if (!p || replay) return;
@@ -334,7 +350,7 @@ const decode = (v) => { try { return decodeURIComponent(v); } catch { throw new 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const dayParam = (v) => { if (v == null || v === '') return null; if (!DAY_RE.test(v)) throw new HttpError(400, '날짜 형식(YYYY-MM-DD)'); return v; };
 
-const STATIC = { '/': 'index.html', '/index.html': 'index.html', '/login': 'login.html', '/setup': 'setup.html', '/app': 'app.html', '/manifest.webmanifest': 'manifest.webmanifest', '/icon.svg': 'icon.svg' };
+const STATIC = { '/': 'index.html', '/index.html': 'index.html', '/login': 'login.html', '/setup': 'setup.html', '/app': 'app.html', '/manifest.webmanifest': 'manifest.webmanifest', '/icon.svg': 'icon.svg', '/sw.js': 'sw.js' };
 // 외부 CDN 없이 서버가 직접 제공(차량 브라우저·사내망에서도 동작)
 const VENDOR = {
   'leaflet.js': require.resolve('leaflet/dist/leaflet.js'),
@@ -545,7 +561,9 @@ function familyDeny(role, method, p) {
     if (method === 'GET' && p.startsWith('/snaps/') && db.kv.get('parkSpot')?.photo === decodeURIComponent(path.basename(p))) return null;
     return 'deny';
   }
+  if (p.startsWith('/api/push/') || p === '/sw.js') return null;   // 내 브라우저 알림 구독은 누구나
   if (role === 'video') {
+    if (p.startsWith('/webrtc/')) return null;   // 라이브 보기(WebRTC 신호)는 POST라도 허용
     if (p.startsWith('/api/admin') || p === '/api/cmd' || p === '/api/feature' || p === '/api/camcfg') return 'deny';
     if (method !== 'GET' && method !== 'HEAD') return 'deny';
     return null;
@@ -562,6 +580,9 @@ function accessLog(user, p) {
 }
 
 // ---------- 라우터 ----------
+const { NEXT } = require('./src/routes/next');
+const routeCtx = () => ({ PKG, accessLog, alerts, auth, body, cfg, clipGroups, control, dayParam, db, decode, env, evidence, extras, fs, handoffToken, hostOf, http, journal, json, kstDay, log, logs, media, mediamtx, now, num, ops, parseClip, path, pending, pipeline, pkgDetail, readJson, sendCmd, sendConfig, serveFile, settings, snaps, snapshot, sse, state, tunnel, uploading, wpush });
+let routes = [];
 const STATE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const server = http.createServer(async (req, res) => {
   let p = '?';
@@ -608,7 +629,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(303, { location: r.locked ? '/login?e=locked' : '/login?e=1' }); return res.end();
     }
     if (p === '/logout') { res.writeHead(303, { 'set-cookie': auth.logoutCookie, location: '/login' }); return res.end(); }
-    if (p === '/login' || p === '/app' || p === '/manifest.webmanifest' || p === '/icon.svg') return serveFile(req, res, path.join(__dirname, 'public', STATIC[p]));
+    if (p === '/login' || p === '/app' || p === '/manifest.webmanifest' || p === '/icon.svg' || p === '/sw.js') return serveFile(req, res, path.join(__dirname, 'public', STATIC[p]));
     if (p.startsWith('/vendor/')) {
       const f = p.slice(8);
       if (VENDOR[f]) return serveFile(req, res, VENDOR[f], 'public, max-age=604800');
@@ -668,6 +689,17 @@ const server = http.createServer(async (req, res) => {
     if (p === '/car') return serveFile(req, res, path.join(__dirname, 'public', 'car.html'));
     if (STATIC[p]) return serveFile(req, res, path.join(__dirname, 'public', STATIC[p]));
 
+    if (p === '/api/push/key') return json(res, 200, { key: wpush.publicKey() });
+    if (p === '/api/push/subscribe' && req.method === 'POST') {
+      const o = await readJson(req, 4096);
+      try { return json(res, 200, { ok: true, n: wpush.subscribe(o.sub, sess.user, o.level) }); } catch (e) { return json(res, 400, { error: e.message }); }
+    }
+    if (p === '/api/push/unsubscribe' && req.method === 'POST') { const o = await readJson(req, 4096); return json(res, 200, { ok: wpush.unsubscribe(String(o.endpoint || '')) > 0 }); }
+    if (p === '/api/push/test' && req.method === 'POST') {
+      const o = await readJson(req, 4096);
+      const r = await wpush.send({ ts: Math.floor(Date.now() / 1000), type: 'test', level: 'critical', title: '대시픽 테스트 알림', detail: '이 브라우저로 알림이 옵니다' }).catch((e) => [{ ok: false, detail: e.message }]);
+      return json(res, 200, { results: r, mine: !!o.endpoint });
+    }
     if (p === '/api/state') return json(res, 200, snapshot());
     if (p === '/api/stream') {
       if (sse.size >= SSE_MAX_CLIENTS || stopping) return json(res, 503, { error: '실시간 연결이 너무 많습니다' });
@@ -757,213 +789,8 @@ const server = http.createServer(async (req, res) => {
       const clips = db.prepare("SELECT kind, COUNT(*) n, COALESCE(SUM(size),0) bytes FROM clips WHERE on_server = 1 GROUP BY kind").all();
       return json(res, 200, { today, week, clips, disk: media.diskInfo(), phone: state.phone });
     }
-    // ---------- 관리 API ----------
-    if (p === '/api/admin/users') {
-      if (req.method === 'GET') return json(res, 200, { users: auth.users(), access: (db.kv.get('accessLog') || []).slice(0, 100) });
-      if (req.method === 'POST') { const o = await readJson(req, 1024); try { const i = auth.invite(o.role); return json(res, 200, { ...i, url: `${cfg().publicUrl}/invite/${i.token}` }); } catch (e) { return json(res, 400, { error: e.message }); } }
-      if (req.method === 'PUT') { const o = await readJson(req, 1024); return json(res, 200, { ok: auth.setUser(String(o.user || ''), o) }); }
-      if (req.method === 'DELETE') return json(res, 200, { ok: auth.removeUser(String(u.searchParams.get('user') || '')) });
-      return json(res, 405, {});
-    }
-    if (p === '/api/admin/settings') {
-      if (req.method === 'GET') return json(res, 200, { settings: cfg(), user: auth.user() });
-      if (req.method === 'PUT') {
-        const patch = await readJson(req, 65536);
-        try { return json(res, 200, { settings: settings.update(patch) }); }
-        catch (e) { return json(res, 400, { error: e.message }); }
-      }
-      return json(res, 405, {});
-    }
-    if (p === '/api/admin/token' && req.method === 'POST') {   // 폰 토큰 재발급 → 기존 폰 연결 끊김, QR 다시 찍기
-      settings.rotateAgentToken();
-      if (state.agent) state.agent.close(4001, 'token rotated');
-      return json(res, 200, { ok: true });
-    }
-    if (p === '/api/admin/password' && req.method === 'POST') {
-      const o = await readJson(req, 4096);
-      const r = auth.changePassword(req, o.old || '', o.new || '');
-      if (r.error) return json(res, 400, r);
-      res.writeHead(200, { 'set-cookie': r.cookie, 'content-type': 'application/json' }); return res.end('{"ok":true}');
-    }
-    if (p === '/api/admin/system') {
-      let appInfo = null; try { appInfo = JSON.parse(fs.readFileSync(path.join(env.DATA_DIR, 'app', 'version.json'), 'utf8')); } catch {}
-      return json(res, 200, {
-        version: PKG.version, uptime: Math.round(process.uptime()), node: process.version,
-        host: control.status(), pending: control.pending(), disk: media.diskInfo(), app: appInfo,
-        phone: { online: !!state.agent, status: state.phone, hello: state.hello }, tunnel: { active: tunnel.active(), ...tunnel.stats },
-      });
-    }
-    if (p === '/api/admin/control' && req.method === 'POST') {
-      const o = await readJson(req, 8192);
-      const args = {};
-      if (o.action === 'tunnel_token') {
-        if (!/^[A-Za-z0-9._=-]{40,}$/.test(String(o.token || '').trim())) return json(res, 400, { error: '터널 토큰 형식이 아닙니다' });
-        args.token = String(o.token).trim();
-      }
-      if (o.action === 'tunnel_login' || o.action === 'tunnel_token') args.hostname = hostOf(cfg().publicUrl);
-      try { return json(res, 200, { id: control.request(o.action, args) }); } catch (e) { return json(res, 400, { error: e.message }); }
-    }
-    if (p === '/api/admin/phone') {
-      return json(res, 200, { online: !!state.agent, logs: state.phoneLogs.slice(-500), diag: db.kv.get('phoneDiag'), crashes: db.kv.get('phoneCrashes') || [] });
-    }
-    if (p === '/api/admin/phone/diag' && req.method === 'POST') {   // 폰에 진단 실행 요청(결과는 'diag' 메시지로 따로 도착)
-      return json(res, 200, await sendCmd('', {}, 'diag', 90000));
-    }
-    if (p === '/api/admin/phone/crashes' && req.method === 'DELETE') { db.kv.set('phoneCrashes', []); return json(res, 200, { ok: true }); }
-    if (p === '/api/admin/test-alert' && req.method === 'POST') {
-      const s = cfg();
-      if (!s.ntfyUrl && !s.webhookUrl) return json(res, 400, { error: 'ntfy 또는 웹훅 주소를 먼저 저장하세요' });
-      return json(res, 200, { results: await alerts.test() });
-    }
-
-    if (p === '/api/clips/fetch' && req.method === 'POST') {   // 폰에만 있는 클립을 서버로 올리라고 요청
-      const o = await readJson(req, 65536);
-      const names = (Array.isArray(o.names) ? o.names : []).filter((n) => parseClip(n)).slice(0, 50);
-      if (!names.length) return json(res, 400, { ok: false, error: '클립 이름 없음' });
-      return json(res, 200, await sendCmd('', {}, 'upload', 15000, { names }));
-    }
-    // ---------- 기능(대시캠 API 조합) ----------
-    if (p === '/api/feature' && req.method === 'POST') {   // 폰에 기능 실행 요청: snapshot | live | clock | adas | parking | quiet
-      const o = await readJson(req, 4096);
-      const ops = { snapshot: 60000, live: 20000, clock: 20000, adas: 30000, parking: 30000, quiet: 15000,
-        preserve: 20000, record: 20000, edog: 20000, restore: 60000, cfgbackup: 40000, sostest: 15000, homebackup: 15000 };
-      if (!(o.op in ops)) return json(res, 400, { error: '알 수 없는 기능' });
-      const extra = {};
-      if (o.op === 'edog') {
-        if (!['edog_on', 'edog_photo_enable', 'edog_ratelimit_enable', 'edog_roadconditions_enable'].includes(o.key)) return json(res, 400, { error: '단속 안내 항목 오류' });
-        extra.key = o.key; extra.on = !!o.on;
-      }
-      if (o.op === 'restore') {
-        const items = Array.isArray(o.items) ? o.items.slice(0, 30) : [];
-        if (!items.length || !items.every((x) => x && /^[A-Za-z_]{1,40}$/.test(x.key) && /^[\w.-]{0,16}$/.test(String(x.value)))) return json(res, 400, { error: '복원 항목 형식 오류' });
-        extra.items = items.map((x) => ({ key: x.key, value: String(x.value) }));
-      }
-      if (o.op === 'live') extra.rear = !!o.rear;
-      if (o.op === 'quiet') extra.on = !!o.on;
-      if (o.op === 'adas') { if (!['highway', 'city', 'restore'].includes(o.profile)) return json(res, 400, { error: '프로필: highway | city | restore' }); extra.profile = o.profile; }
-      const r = await sendCmd('', {}, o.op, ops[o.op], extra);
-      log('기능 실행', o.op, r.ok ? '성공' : r.error || '실패');
-      return json(res, 200, r);
-    }
-    // ---------- 3차: 주차·주행 기록 ----------
-    if (p === '/api/park/note' && req.method === 'POST') { const o = await readJson(req, 1024); return json(res, 200, journal.setSpotNote(o.note)); }
-    if (p === '/api/park/timer') {
-      if (req.method === 'POST') { const o = await readJson(req, 1024); try { return json(res, 200, journal.setTimer(o.minutes)); } catch (e) { return json(res, 400, { error: e.message }); } }
-      if (req.method === 'DELETE') { journal.cancelTimer('직접 취소'); return json(res, 200, { ok: true }); }
-      return json(res, 200, journal.timer());
-    }
-    if (p === '/api/parks') return json(res, 200, { current: journal.current(), spot: journal.spot(), timer: journal.timer(), sessions: journal.sessions(30) });
-    if (p === '/api/stats/monthly') return json(res, 200, journal.monthly(12));
-    if (p === '/api/places') return json(res, 200, journal.places(dayParam(u.searchParams.get('day'))));
-    if (p === '/api/trips/export') {
-      let csv; try { csv = journal.exportCsv(String(u.searchParams.get('month') || '')); } catch (e) { return json(res, 400, { error: e.message }); }
-      res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="trips-${u.searchParams.get('month')}.csv"`, 'cache-control': 'no-store' });
-      return res.end(csv);
-    }
-    if (/^\/api\/trips\/\d+$/.test(p) && req.method === 'PUT') {
-      const o = await readJson(req, 2048);
-      try { return json(res, 200, { ok: journal.setTag(+p.split('/').pop(), o.tag, o.note) }); } catch (e) { return json(res, 400, { error: e.message }); }
-    }
-    // ---------- 4차 ----------
-    if (p === '/api/highlights') return json(res, 200, extras.highlights());
-    if (p.startsWith('/highlights/')) { const f = extras.highlightFile(decode(path.basename(p))); return f ? serveFile(req, res, f, 'private, max-age=86400') : json(res, 404, {}); }
-    if (p === '/api/timelapses') {
-      if (req.method === 'DELETE') return json(res, 200, { ok: extras.removeTimelapse(String(u.searchParams.get('file') || '')) });
-      return json(res, 200, extras.timelapses());
-    }
-    if (p.startsWith('/timelapse/')) { const f = extras.tlFile(decode(path.basename(p))); return f ? serveFile(req, res, f, 'private, max-age=86400') : json(res, 404, {}); }
-    if (p === '/api/timelapse/make' && req.method === 'POST') {   // 폰에 그날 타임랩스 만들기 요청
-      const o = await readJson(req, 1024);
-      const day = dayParam(o.day) || kstDay(now());
-      return json(res, 200, await sendCmd('', {}, 'timelapse', 15000, { day }));
-    }
-    if (p === '/api/reports/weekly') {
-      if (req.method === 'POST') return json(res, 200, extras.weekly(true));
-      return json(res, 200, extras.reports());
-    }
-    if (p === '/api/geofences/profile' && req.method === 'PUT') {   // 6 장소별 대시캠 프로필
-      const o = await readJson(req, 4096);
-      const id = num(o.id); const pr = o.profile;
-      const KEYS = { parkSens: /^\d{1,3}$/, volume: /^\d{1,2}$/, mute: /^[01]$/, edog: /^[01]$/, motion: /^[01]$/, motionRoi: /^(all|bottom|center|left|right)$/, parkSpot: /^[01]$/ };
-      if (pr !== null && (typeof pr !== 'object' || Array.isArray(pr) || Object.entries(pr).some(([k, v]) => !KEYS[k] || (v !== '' && v != null && !KEYS[k].test(String(v)))))) return json(res, 400, { error: '프로필 항목 오류' });
-      const clean = pr && Object.fromEntries(Object.entries(pr).filter(([, v]) => v !== '' && v != null).map(([k, v]) => [k, String(v)]));
-      const r = db.prepare('UPDATE geofences SET profile = ? WHERE id = ?').run(clean && Object.keys(clean).length ? JSON.stringify(clean) : null, id);
-      sendConfig();
-      return json(res, 200, { ok: r.changes > 0 });
-    }
-    if (p === '/api/packages') return json(res, 200, evidence.packages());
-    if (p.startsWith('/api/packages/')) {
-      const [id, action] = p.slice(14).split('/');
-      const pk = evidence.getPkg(id);
-      if (!pk) return json(res, 404, { error: '패키지 없음' });
-      if (action === 'share' && req.method === 'POST') {
-        const o = await readJson(req, 1024);
-        const r = evidence.share(id, o.days, { blur: !!o.blur });
-        if (o.blur) {   // 폰에 사람 찾기 요청 → 'boxes'로 오면 가림본을 만든다
-          const names = clipGroups('ts >= ? AND ts <= ?', [pk.from - 60, pk.to]).flatMap((c) => [c.front, c.rear]).filter((x) => x && x.server).map((x) => x.name).slice(0, 12);
-          const res2 = await sendCmd('', {}, 'blurscan', 15000, { names });
-          r.blurScan = res2.ok ? `폰에서 ${names.length}개 분석 중` : `폰 연결 필요(${res2.error || '실패'}) — 연결되면 다시 공유를 만드세요`;
-        }
-        return json(res, 200, r);
-      }
-      if (action === 'share' && req.method === 'DELETE') return json(res, 200, evidence.unshare(id));
-      if (!action && req.method === 'DELETE') return json(res, 200, { ok: evidence.removePkg(id) });
-      if (!action) return json(res, 200, pkgDetail(pk, false));
-      return json(res, 404, {});
-    }
-    if (p === '/api/camcfg') {
-      const h = evidence.camCfg();
-      const i = num(u.searchParams.get('i'));
-      if (i !== null) return h[i] ? json(res, 200, h[i]) : json(res, 404, {});
-      return json(res, 200, h.map((e, k) => ({ i: k, ts: e.ts, reason: e.reason, n: Object.keys(e.flat).length, diff: e.diff })));
-    }
-    if (p === '/api/snaps') {
-      if (req.method === 'DELETE') return json(res, 200, { ok: snaps.remove(String(u.searchParams.get('file') || '')) });
-      return json(res, 200, snaps.query({ persons: u.searchParams.get('persons') === '1', limit: num(u.searchParams.get('limit')) || 60 }));
-    }
-    if (p.startsWith('/snaps/')) {
-      const f = snaps.fileOf(decode(path.basename(p)));
-      return f ? serveFile(req, res, f, 'private, max-age=86400') : json(res, 404, {});
-    }
-    if (p === '/api/trips/report') {   // 10 주행 리포트: 주행 + 그 시간대의 충격·주차 클립·사람 감지·알림
-      const t = db.prepare('SELECT * FROM trips WHERE id = ?').get(num(u.searchParams.get('id')));
-      if (!t) return json(res, 404, { error: '주행 없음' });
-      const a = t.start_ts - 60, b = t.end_ts + 300;
-      const clipsIn = clipGroups("kind != 'NO' AND ts >= ? AND ts <= ?", [a, b]);
-      const al = db.prepare("SELECT * FROM alerts WHERE ts >= ? AND ts <= ? AND type NOT IN ('drive','park','phone','battery','data') ORDER BY ts").all(a, b);
-      const persons = snaps.between(a, b).filter((s) => s.persons > 0);
-      const mv = t.moving_s || 0;
-      return json(res, 200, {
-        score: evidence.driveScore(t.start_ts, t.end_ts), gaps: evidence.gapsIn(t.start_ts, t.end_ts),
-        trip: t, durationS: t.end_ts - t.start_ts, movingS: mv,
-        avgKmh: mv > 0 ? +(t.dist_m / mv * 3.6).toFixed(1) : null,
-        clips: clipsIn, alerts: al, persons,
-        summary: { impacts: clipsIn.filter((c) => c.kind === 'EV').length, parking: clipsIn.filter((c) => c.kind === 'PA').length,
-          persons: persons.length, warnings: al.filter((x) => x.level !== 'info').length },
-      });
-    }
-    if (p === '/api/cmd' && req.method === 'POST') {
-      const o = await readJson(req, 8192);
-      if (typeof o.cgi !== 'string' || !/^[A-Za-z]{1,40}\.cgi$/.test(o.cgi)) return json(res, 400, { error: 'cgi 형식 오류' });
-      const params = o.params == null ? {} : o.params;
-      if (typeof params !== 'object' || Array.isArray(params) || Object.values(params).some((v) => v !== null && typeof v === 'object'))
-        return json(res, 400, { error: 'params는 키-값 객체여야 합니다' });
-      return json(res, 200, await sendCmd(o.cgi, params));
-    }
-    if (p.startsWith('/hls/')) {   // MediaMTX HLS 중계(cam·cam2 경로만)
-      if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, {});
-      if (!/^\/hls\/cam2?\/[\w.-]+$/.test(p)) return json(res, 404, {});
-      const up = http.request(env.MEDIAMTX_HLS + p.slice(4) + u.search, { method: req.method, timeout: 15000, headers: req.headers.range ? { range: req.headers.range } : {} }, (r) => {
-        const h = { 'content-type': r.headers['content-type'] || 'application/octet-stream', 'cache-control': 'no-cache' };
-        for (const k of ['content-length', 'content-range', 'accept-ranges']) if (r.headers[k]) h[k] = r.headers[k];
-        res.writeHead(r.statusCode, h);
-        pipeline(r, res, () => {});
-      });
-      up.on('timeout', () => up.destroy(new Error('timeout')));
-      up.on('error', () => json(res, 502, { error: '라이브 서버(mediamtx) 연결 실패' }));
-      res.on('close', () => up.destroy());
-      return up.end();
-    }
+    // 분리된 라우트(src/routes/*): 관리자 → 기능 → 라이브
+    for (const r of routes) if (await r(req, res, p, u, sess) !== NEXT) return;
     json(res, 404, { error: 'not found' });
   } catch (e) {
     if (e instanceof HttpError) return json(res, e.status, { error: e.message });
@@ -977,6 +804,11 @@ server.keepAliveTimeout = 65000;        // cloudflared 연결 재사용보다 �
 server.on('clientError', (e, sock) => { if (sock.writable) sock.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n'); else sock.destroy(); });
 
 // ---------- 폰 WebSocket ----------
+/** 이전(유예) 토큰으로 붙어 있는 폰에 새 토큰을 넘긴다 → 폰이 저장하고 tokenAck */
+function handoffToken(ws) {
+  if (!ws || ws.tokenKind !== 'prev' || ws.readyState !== 1) return false;
+  try { ws.send(JSON.stringify({ t: 'token', token: settings.agentToken() })); return true; } catch { return false; }
+}
 const BIG_TYPES = new Set(['batch', 'inventory', 'logs', 'diag', 'crash']);
 const wss = new WebSocketServer({ noServer: true, maxPayload: 16 << 20 });
 const reply = (sock, code, text) => { try { sock.end(`HTTP/1.1 ${code} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`); } catch {} };
@@ -984,8 +816,10 @@ server.on('upgrade', (req, sock, head) => {
   sock.on('error', () => {});
   let p = ''; try { p = new URL(req.url, 'http://x').pathname; } catch {}
   if (p !== '/agent' || stopping) return reply(sock, 404, 'Not Found');
-  if (!auth.agent(req)) { log('폰 인증 실패', auth.ip(req)); return reply(sock, 401, 'Unauthorized'); }
+  const which = auth.agent(req);
+  if (!which) { log('폰 인증 실패', auth.ip(req)); return reply(sock, 401, 'Unauthorized'); }
   wss.handleUpgrade(req, sock, head, (ws) => {
+    ws.tokenKind = which;
     // 같은 토큰으로 새 연결이 오면 이전 연결은 정리(폰 재연결·앱 재시작). 이전 연결의 터널·대기 명령도 함께 정리.
     const old = state.agent;
     state.agent = ws; state.lastSeen = Date.now();
@@ -1000,6 +834,7 @@ server.on('upgrade', (req, sock, head) => {
     log('폰 연결', auth.ip(req));
     broadcast({ t: 'online', online: true });
     sendConfig();
+    handoffToken(ws);
     ws.on('error', (e) => log('폰 연결 오류', e.code || e.message));
     ws.on('message', (d, isBin) => {
       if (state.agent !== ws) return;   // 교체된 이전 연결의 늦은 메시지는 무시
@@ -1049,6 +884,7 @@ const timers = [
   setInterval(safe('정리', () => media.retention()), 3600e3),
   setInterval(safe('주차 타이머', () => journal.tick()), 30e3),
   setInterval(safe('주간 리포트', () => extras.tick()), 600e3),
+  setInterval(safe('백업·디스크', () => ops.tick()), 600e3),
   setInterval(safe('DB 정비', () => db.maintain()), 24 * 3600e3),
   setTimeout(safe('정리', () => { media.retention(); db.maintain(); }), 10000),
   resetTimer,
@@ -1083,6 +919,7 @@ process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
 
 server.on('error', (e) => { logErr('listen', e); process.exit(1); });
+routes = ['admin', 'features', 'live'].map((n) => require('./src/routes/' + n).create(routeCtx()));
 server.listen(+env.PORT, () => {
   log(`대시픽 서버 v${PKG.version} :${env.PORT} (${cfg().publicUrl})`);
   if (auth.needsSetup()) log(`첫 실행: 웹에서 관리자 계정을 만드세요. 설정 코드 ${auth.setupCode()}`);

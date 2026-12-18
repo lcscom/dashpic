@@ -94,4 +94,12 @@ class ProtoTest {
         assertEquals("NO20261218-165118-054171R.MP4", m["NO20261218-165116-054151F.MP4"])
         assertEquals(null, m["EV20261218-165020-000010F.MP4"])   // 종류가 다르면 짝 안 함
     }
+
+    @Test fun tokenHandoffValidation() {
+        assertTrue(Proto.validToken("0123456789abcdef0123456789abcdef0123456789abcdef"))
+        assertFalse(Proto.validToken(""))
+        assertFalse(Proto.validToken("short"))
+        assertFalse(Proto.validToken("0123456789ABCDEF0123456789abcdef0123456789abcdef"))   // 대문자·다른 문자는 거절
+        assertFalse(Proto.validToken("../../0123456789abcdef0123456789abcdef0123456789"))
+    }
 }

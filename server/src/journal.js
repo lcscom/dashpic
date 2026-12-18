@@ -153,7 +153,23 @@ function create({ db, alerts, broadcast, log }) {
     return { day: day ? stops.filter((s) => kstDay(s.from) === day) : [], top: clusters.sort((a, b) => b.visits - a.visits || b.stayS - a.stayS).slice(0, 10) };
   }
 
-  return { hooks, TAGS, setSpotPhoto, setSpotNote, spot, parkStart, parkEnd, sessions, current, setTimer, cancelTimer, timer, tick,
+  // ---------------- 장소로 영상 찾기 ----------------
+  /** (lat, lon) 반경 r m 안을 지나간 시간들(GPS 연속 구간) — 최근 days일, 최신 순 최대 50번 */
+  function near(lat, lon, r = 150, days = 60) {
+    const dLat = r / 111320, dLon = r / (111320 * Math.cos(lat * Math.PI / 180));
+    const pts = db.prepare('SELECT ts, lat, lon, kmh FROM gps WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? AND ts >= ? AND fix = 1 ORDER BY ts')
+      .all(lat - dLat, lat + dLat, lon - dLon, lon + dLon, now() - days * 86400)
+      .filter((p) => haversine(p, { lat, lon }) <= r);
+    const passes = [];
+    for (const p of pts) {
+      const last = passes.at(-1);
+      if (last && p.ts - last.to <= 120) { last.to = p.ts; last.n++; if (p.kmh != null) last.maxKmh = Math.max(last.maxKmh, p.kmh); }
+      else passes.push({ from: p.ts, to: p.ts, n: 1, maxKmh: p.kmh ?? 0 });
+    }
+    return passes.reverse().slice(0, 50).map((x) => ({ ...x, maxKmh: Math.round(x.maxKmh), stayS: x.to - x.from }));
+  }
+
+  return { near, hooks, TAGS, setSpotPhoto, setSpotNote, spot, parkStart, parkEnd, sessions, current, setTimer, cancelTimer, timer, tick,
     decorate, setTag, monthly, exportCsv, places, placeAt };
 }
 

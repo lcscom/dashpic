@@ -11,7 +11,7 @@ const KST = 9 * 3600;
 const TL_RE = /^TL\d{8}-\d{6}\.mp4$/;
 const HL_RE = /^HL\d{10}\.mp4$/;
 
-function create({ db, env, cfg, alerts, media, snaps, evidence, journal, broadcast, log }) {
+function create({ db, env, cfg, alerts, media, snaps, evidence, journal, broadcast, log, ops }) {
   const kv = (k, d) => db.kv.get(k) ?? d;
   const hlDir = path.join(env.DATA_DIR, 'highlights');
   const tlDir = path.join(env.DATA_DIR, 'timelapse');
@@ -29,20 +29,18 @@ function create({ db, env, cfg, alerts, media, snaps, evidence, journal, broadca
       p.on('close', (code) => { clearTimeout(t); if (code !== 0) log('ffmpeg 오류', code, err.slice(0, 300)); ok(code === 0); });
     });
   }
-  // 무거운 작업은 하나씩
-  let chain = Promise.resolve();
-  const job = (f) => (chain = chain.then(f, f).catch((e) => log('작업 오류', e.message)));
 
   // ---------------- 5 가림본 ----------------
   /**
    * 폰이 보낸 사람 상자(초, x, y, w, h — 0~1 비율)로 720p 가림본을 만든다. 상자가 없으면 그냥 720p.
    * 소리는 뺀다(차 안 대화 보호). 원본이 없으면 경량본에서.
    */
-  function renderBlur(name, boxes) {
-    return job(async () => {
+  const renderBlur = (name, boxes) => ops.add('blur', { name, boxes }, 'blur:' + name);
+  async function doBlur({ name, boxes }) {
+    {
       const src = [media.fileOf(name), media.liteOf(name)].find((f) => f && fs.existsSync(f));
       const out = media.blurOf(name);
-      if (!src || !out) return;
+      if (!src || !out) throw new Error('원본·경량본 없음 ' + name);
       const bs = (Array.isArray(boxes) ? boxes : []).filter((b) => Array.isArray(b) && b.length === 5 && b.every(Number.isFinite)).slice(0, 40);
       const W = 1280, H = 720;
       const parts = [`[0:v]scale=${W}:${H},setsar=1,split=${bs.length + 1}[base]${bs.map((_, i) => `[c${i}]`).join('')}`];
@@ -55,16 +53,20 @@ function create({ db, env, cfg, alerts, media, snaps, evidence, journal, broadca
         last = `v${i}`;
       });
       const okay = await ff(['-i', src, '-filter_complex', parts.join(';'), '-map', `[${last}]`, '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '26', '-movflags', '+faststart', out + '.tmp.mp4']);
-      if (okay) { fs.renameSync(out + '.tmp.mp4', out); log('가림본 완료', name, `상자 ${bs.length}`); broadcast({ t: 'blur', name }); }
-      else fs.rmSync(out + '.tmp.mp4', { force: true });
-    });
+      if (okay) { fs.renameSync(out + '.tmp.mp4', out); log('가림본 완료', name, `상자 ${bs.length}`); broadcast({ t: 'blur', name }); return true; }
+      fs.rmSync(out + '.tmp.mp4', { force: true });
+      throw new Error('ffmpeg 가림 처리 실패 ' + name);
+    }
   }
 
   // ---------------- 8 주차 하이라이트 ----------------
   /** 주차 세션의 사건(충격·사람·차량·모션) 장면을 모아 720p 하나로: 클립이 있으면 사건 앞뒤 3초, 없으면 감지 사진 2초 */
   function highlight(sess) {
-    if (!sess || sess.total < 2) return;
-    return job(async () => {
+    if (!sess || sess.total < 2) return null;
+    return ops.add('highlight', { sess }, 'hl:' + sess.from);
+  }
+  async function doHighlight({ sess }) {
+    {
       const evs = db.prepare("SELECT ts, type, title FROM alerts WHERE ts >= ? AND ts <= ? AND type IN ('parkimpact','person','vehicle','motion','parking','impact') ORDER BY ts").all(sess.from, sess.to).slice(0, 10);
       const shots = snaps.between(sess.from, sess.to).filter((s) => s.persons || s.vehicles || s.motion);
       const tmp = fs.mkdtempSync(path.join(env.DATA_DIR, 'hl-'));
@@ -83,7 +85,7 @@ function create({ db, env, cfg, alerts, media, snaps, evidence, journal, broadca
           }
           if (ok) segs.push(out);
         }
-        if (segs.length < 1) { log('하이라이트: 쓸 장면 없음'); return; }
+        if (segs.length < 1) { log('하이라이트: 쓸 장면 없음'); return true; }
         const list = path.join(tmp, 'list.txt');
         fs.writeFileSync(list, segs.map((f) => `file '${f.replace(/'/g, "'\\''")}'`).join('\n'));
         const name = `HL${sess.from}.mp4`, out = path.join(hlDir, name);
@@ -93,10 +95,14 @@ function create({ db, env, cfg, alerts, media, snaps, evidence, journal, broadca
           db.kv.set('highlights', hl);
           alerts.raise({ type: 'highlight', level: 'info', title: `주차 하이라이트 ${segs.length}장면`, detail: `${new Date((sess.from + KST) * 1000).toISOString().slice(11, 16)}~${new Date((sess.to + KST) * 1000).toISOString().slice(11, 16)} · 눌러서 보기`, dedupe: 60 });
           broadcast({ t: 'highlight', file: name });
+          return true;
         }
+        throw new Error('ffmpeg 합치기 실패');
       } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
-    });
+    }
   }
+  ops.register('blur', doBlur, '공유 가림본');
+  ops.register('highlight', doHighlight, '주차 하이라이트');
   const highlights = () => kv('highlights', []);
   const highlightFile = (n) => (HL_RE.test(n) ? path.join(hlDir, n) : null);
 

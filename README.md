@@ -43,22 +43,30 @@ curl -fsSL https://raw.githubusercontent.com/lcscom/dashpic/main/deploy/install.
 |---|---|
 | 시스템·자동 업데이트 | 서버 버전·코드 커밋·마지막 확인/업데이트, 자동 업데이트 켜기/끄기·브랜치, 지금 업데이트, 재시작, 에이전트 로그 |
 | Cloudflare 연결 | 공개 주소, 로그인으로 연결(링크 한 번) / 토큰으로 연결 / 해제, 연결 상태 |
-| 폰 연결·앱 배포 | 폰 설정 QR, 토큰 재발급, 폰 상태, 서버의 최신 APK·설치 QR |
+| 폰 연결·앱 배포 | 폰 설정 QR, 토큰 교체(연결된 폰에 자동 전달, QR 다시 안 찍음)·즉시 폐기, 폰 상태, 서버의 최신 APK·설치 QR |
 | 폰 동작 | 업로드 범위·하루 한도·후방 업로드·폰 저장 상한·폰 GPS·대시캠 상태 주기 → **저장 즉시 폰에 적용** |
-| 알림 | ntfy·웹훅, 대시캠 전원 알림, 폰 끊김·배터리 기준, 테스트 알림 |
-| 보존·라이브 | 클립·위치 보존 기간, 용량 상한, 라이브 경로(저장 즉시 MediaMTX에 적용) |
+| 알림 | ntfy·웹훅·**브라우저 웹 푸시**(이 브라우저로 받기, 수준 선택), 대시캠 전원 알림, 폰 끊김·배터리 기준, 테스트 알림 |
+| 서버 상태·백업 | 디스크 사용률·폴더별 용량, 무거운 작업(모자이크·하이라이트) 대기열과 재시도, DB 백업(매일 자동·지금 백업·받기·보관 개수), 서버 로그, 디스크 경보 |
+| 보존·라이브 | 클립·위치 보존 기간, 용량 상한, 라이브 방식(WebRTC/저지연 HLS)·WebRTC 주소, 라이브 경로(저장 즉시 MediaMTX에 적용) |
 | 지오펜스·계정 | 지오펜스, 관리자 비밀번호 변경 |
 
 ### 자동 업데이트 구조
 
 ```
-GitHub lcscom/dashpic ──(3분마다 확인)──▶ VM 호스트 에이전트(deploy/agent.py, systemd timer)
+main 푸시 ─▶ GitHub Actions 서버 통합 테스트(server.yml) ─통과─▶ server-stable 브랜치
+GitHub lcscom/dashpic(server-stable) ──(3분마다 확인)──▶ VM 호스트 에이전트(deploy/agent.py, systemd timer)
    │ server/·deploy/ 변경 → 받아서 docker compose 재빌드          android/만 변경 → 재빌드 없음
    └ GitHub Actions가 APK 빌드·Release ─▶ 에이전트가 받아 /app 에 배치 ─▶ 폰 앱이 새 버전 안내
 관리 UI 요청(터널 연결·지금 업데이트·재시작) ─파일─▶ 에이전트가 즉시 실행(systemd path)
 ```
 
-VM 점검·비상용 명령(`dashpic`): `status`, `logs [hub|mediamtx|agent|cloudflared]`, `sudo dashpic update`, `sudo dashpic setup-code`, `sudo dashpic reset-admin`(비밀번호 분실), `sudo dashpic qr`, `sudo dashpic backup`.
+자동 업데이트 기본 브랜치는 `server-stable`(테스트를 통과한 커밋만)입니다. 아직 그 브랜치가 없으면 main을 받습니다. 관리 UI에서 main으로 바꾸면 테스트 없이 바로 받습니다.
+
+**라이브 지연**: 기본은 저지연 HLS(LL-HLS, Cloudflare 터널로 약 1~3초)입니다. 같은 망에서 1초 안쪽을 원하면 관리 → 라이브 경로에서 `WebRTC 주소`에 VM 내부 IP를 넣으세요(호스트 8189 UDP·TCP 사용). 밖에서도 WebRTC를 쓰려면 공유기에서 8189를 VM으로 포워딩하고 공인 IP·도메인을 추가합니다. Cloudflare 터널은 WebRTC 영상을 넘기지 못하므로, 안 되면 웹이 자동으로 HLS로 바꿉니다.
+
+**DB 백업**: 매일 정한 시각(기본 04시)에 `/opt/dashpic/backup`에 SQLite 사본(무결성 확인 후)을 만들고 14개를 보관합니다. NAS를 그 폴더에 마운트하면 다른 디스크에 남습니다. 복원: `sudo dashpic restore /opt/dashpic/backup/<파일>`(무결성 확인 → hub 멈춤 → 교체 → 시작, 이전 DB는 따로 보관).
+
+VM 점검·비상용 명령(`dashpic`): `status`, `logs [hub|mediamtx|agent|cloudflared]`, `sudo dashpic update`, `sudo dashpic setup-code`, `sudo dashpic reset-admin`(비밀번호 분실), `sudo dashpic qr`, `sudo dashpic backup`, `sudo dashpic restore <파일>`.
 
 ## 2. 안드로이드 앱
 
@@ -117,12 +125,17 @@ A810은 Novatek NT98529 기반이고, 공개 자료만으로는 아래 항목이
 | `GET/POST/DELETE /api/geofences` · `POST /api/cmd` · `POST /api/clips/fetch` | 세션 | 지오펜스·원격 명령·폰에만 있는 클립 가져오기 |
 | `GET /api/admin/phone` · `POST /api/admin/phone/diag` · `DELETE /api/admin/phone/crashes` | 세션 | 폰 로그·원격 진단·앱 오류 보고 |
 | `GET/PUT /api/admin/settings` · `POST /api/admin/token` `/api/admin/password` `/api/admin/control` `/api/admin/test-alert` · `GET /api/admin/system` · `GET /api/setup-qr[?kind=app]` | 세션 | 관리 |
-| `GET /hls/{cam,cam2}/index.m3u8` | 세션 | 라이브 |
+| `GET /api/admin/status` · `GET/POST /api/admin/backups` · `GET /api/admin/backups/<파일>` · `POST /api/admin/jobs/retry` · `GET /api/admin/push` | 세션(관리자) | 서버 상태·백업·작업 대기열·웹 푸시 구독 목록 |
+| `GET /api/near?lat&lon&r&days` | 세션 | 그 장소를 지난 시간과 당시 클립 |
+| `GET /api/push/key` · `POST /api/push/subscribe` `/api/push/unsubscribe` `/api/push/test` · `GET /sw.js` | 세션(sw.js는 없음) | 브라우저 웹 푸시 |
+| `GET /hls/{cam,cam2}/index.m3u8` · `POST/PATCH/DELETE /webrtc/{cam,cam2}/whep` | 세션 | 라이브(저지연 HLS · WebRTC 신호) |
 
 ## 5. 개발·테스트
 
 ```bash
 cd server && npm ci
+bash test/run-all.sh    # 전체 서버 통합 테스트(e2e·e2e2~e2e9·보존) — CI(server.yml)와 같은 것
+# 하나씩:
 PORT=8099 AGENT_TOKEN=agenttok VIEW_PASS=viewpass DATA_DIR=/tmp/dp NTFY_URL=http://127.0.0.1:8098/t PHONE_OFFLINE_ALERT_S=2 node --no-warnings server.js &
 node test/e2e.js .      # 터널·업로드·원격 명령
 node test/e2e2.js .     # 로그인·주행 분할·지오펜스·알림·썸네일·주차·오프라인 버퍼·보존

@@ -1,0 +1,42 @@
+# 서버 통합 테스트. 통과한 커밋만 server-stable 브랜치로 올린다 → VM 에이전트는 server-stable만 받는다.
+name: server
+on:
+  push:
+    branches: [main]
+    paths: ['server/**', 'deploy/**', '.github/workflows/server.yml']
+  pull_request:
+    paths: ['server/**']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: server-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - name: ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+      - name: Install
+        working-directory: server
+        run: npm ci --no-audit --no-fund
+      - name: Syntax
+        working-directory: server
+        run: |
+          node --check server.js
+          for f in src/*.js src/routes/*.js; do [ -f "$f" ] && node --check "$f"; done
+          python3 -c "import ast,sys; ast.parse(open('../deploy/agent.py').read())"
+      - name: Integration tests
+        working-directory: server
+        run: bash test/run-all.sh
+      - name: Promote to server-stable
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: git push -f origin HEAD:refs/heads/server-stable

@@ -27,6 +27,16 @@ function create({ env, log }) {
       return false;
     }
   }
-  return { apply, stop: () => clearTimeout(pendingTimer) };
+  /** WebRTC 후보 주소(호스트 내부망·공인 IP/이름) — 컨테이너 IP로는 밖에서 닿지 않으므로 */
+  let hostTimer = null;
+  async function setWebrtcHosts(hosts) {
+    clearTimeout(hostTimer);
+    try {
+      const r = await fetch(`${api}/v3/config/global/patch`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ webrtcAdditionalHosts: hosts }), signal: AbortSignal.timeout(5000) });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      if (hosts.length) log('WebRTC 주소 적용', hosts.join(', '));
+    } catch { hostTimer = setTimeout(() => setWebrtcHosts(hosts), 15000); }
+  }
+  return { apply, setWebrtcHosts, stop: () => { clearTimeout(pendingTimer); clearTimeout(hostTimer); } };
 }
 module.exports = { create };

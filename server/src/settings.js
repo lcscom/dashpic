@@ -57,10 +57,17 @@ const DEFAULTS = {
     },
   },
   scoreSpeedKmh: 110,   // 6 운전 점수의 과속 기준
-  sosNtfyUrl: '', sosNtfyToken: '', sosWebhookUrl: '',   // 4차 4 사고 후 비상 연락(받는 사람이 직접 구독하는 ntfy 주제)
+  sosNtfyUrl: '', sosNtfyToken: '', sosWebhookUrl: '',
+  // 서버 운영
+  backupDir: '/backup',   // compose가 호스트 /opt/dashpic/backup을 붙인다(NAS를 거기에 마운트하면 다른 디스크로). 쓸 수 없으면 데이터 폴더
+  backupKeep: 14,         // 보관 개수(0 = 백업 끔)
+  backupHour: 4,          // 매일 이 시각(KST)
+  diskAlertPct: 90,       // 디스크 사용률 경보
+  liveMode: 'auto',       // 라이브: auto(WebRTC 시도 → 안 되면 저지연 HLS) | hls | webrtc
+  webrtcHosts: '',        // WebRTC 후보 주소(쉼표): 서버의 내부망 IP, 포트 포워딩 시 공인 IP   // 4차 4 사고 후 비상 연락(받는 사람이 직접 구독하는 ntfy 주제)
   // 업데이트
   autoUpdate: true,
-  updateBranch: 'main',
+  updateBranch: 'server-stable',   // CI(서버 통합 테스트)를 통과한 커밋만 올라오는 브랜치. 없으면 에이전트가 main으로
 };
 
 const ENV_MAP = {
@@ -136,9 +143,13 @@ function validate(s) {
       })(),
     },
     scoreSpeedKmh: int(s.scoreSpeedKmh, 60, 200, '운전 점수 과속 기준(km/h)'),
+    backupDir: (() => { const v = String(s.backupDir ?? '').trim(); if (v && !/^\/[\w./-]{1,200}$/.test(v)) throw new Error('백업 폴더: 절대 경로'); return v; })(),
+    liveMode: ['auto', 'hls', 'webrtc'].includes(s.liveMode) ? s.liveMode : 'auto',
+    webrtcHosts: (() => { const v = String(s.webrtcHosts ?? '').trim(); if (v && !/^[\w.:-]{1,80}(\s*,\s*[\w.:-]{1,80}){0,5}$/.test(v)) throw new Error('WebRTC 주소: IP·호스트 이름을 쉼표로'); return v; })(),
+    backupKeep: int(s.backupKeep, 0, 365, '백업 보관 개수'), backupHour: int(s.backupHour, 0, 23, '백업 시각'), diskAlertPct: int(s.diskAlertPct, 50, 99, '디스크 경보(%)'),
     sosNtfyUrl: url(s.sosNtfyUrl, '비상 연락 ntfy 주소'), sosNtfyToken: String(s.sosNtfyToken || '').trim(), sosWebhookUrl: url(s.sosWebhookUrl, '비상 연락 웹훅'),
     autoUpdate: !!s.autoUpdate,
-    updateBranch: /^[\w./-]{1,60}$/.test(s.updateBranch || '') ? s.updateBranch : 'main',
+    updateBranch: /^[\w./-]{1,60}$/.test(s.updateBranch || '') ? s.updateBranch : 'server-stable',
   };
 }
 
@@ -168,7 +179,15 @@ function create(db, env) {
     },
     onChange(f) { listeners.push(f); },
     agentToken: () => db.kv.get('agentToken'),
-    rotateAgentToken() { const t = crypto.randomBytes(24).toString('hex'); db.kv.set('agentToken', t); return t; },
+    /** 폰 토큰 재발급. graceS>0 이면 이전 토큰을 그 시간 동안(또는 폰이 새 토큰을 받았다고 알릴 때까지) 같이 받는다 */
+    rotateAgentToken(graceS = 0) {
+      const old = db.kv.get('agentToken'), t = crypto.randomBytes(24).toString('hex');
+      db.kv.set('agentToken', t);
+      db.kv.set('agentTokenPrev', graceS > 0 && old ? { t: old, until: Math.floor(Date.now() / 1000) + graceS } : null);
+      return t;
+    },
+    agentTokenPrev() { const p = db.kv.get('agentTokenPrev'); return p?.t && p.until > Date.now() / 1000 ? p : null; },
+    dropPrevAgentToken() { db.kv.set('agentTokenPrev', null); },
     sessionSecret: () => db.kv.get('sessionSecret'),
     rotateSessionSecret() { db.kv.set('sessionSecret', crypto.randomBytes(32).toString('hex')); },
   };

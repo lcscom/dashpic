@@ -283,6 +283,14 @@ class Tunnel(
             val o = runCatching { JSONObject(text) }.getOrNull() ?: return
             when (o.optString("t")) {
                 "config" -> runCatching { applyConfig(o) }
+                "token" -> {   // 서버가 토큰을 교체: 저장하고 알린다 → 서버가 이전 토큰을 폐기하고 끊으면 새 토큰으로 다시 붙음(QR 다시 안 찍어도 됨)
+                    val nt = o.optString("token")
+                    if (Proto.validToken(nt)) {
+                        prefs.agentToken = nt
+                        Bus.log("서버가 폰 토큰을 교체함 — 새 토큰 저장")
+                        webSocket.send(JSONObject().put("t", "tokenAck").put("token", nt).toString())
+                    }
+                }
                 "cmd" -> scope.launch {
                     val res = runCatching { onCmd(o) }.getOrElse { JSONObject().put("ok", false).put("error", it.message ?: it.javaClass.simpleName) }
                     webSocket.send(res.put("t", "cmdres").put("id", o.optString("id")).toString())

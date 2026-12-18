@@ -95,7 +95,13 @@ function create({ db, settings, env, log }) {
   return {
     needsSetup: () => !db.kv.get('admin'),
     setupCode: ensureSetupCode,
-    agent: (req) => { const t = settings.agentToken(); return !!t && eq(req.headers.authorization || '', `Bearer ${t}`); },
+    /** 폰 인증: 'cur'(현재 토큰) | 'prev'(재발급 유예 중인 이전 토큰) | false */
+    agent: (req) => {
+      const h = String(req.headers.authorization || ''), t = settings.agentToken(), pv = settings.agentTokenPrev();
+      if (t && eq(h, `Bearer ${t}`)) return 'cur';
+      if (pv && eq(h, `Bearer ${pv.t}`)) return 'prev';
+      return false;
+    },
     ip,
     isHttps,
     locked: (req) => !!throttle(req).locked,

@@ -14,6 +14,8 @@ object Proto {
     const val SALT = "73VpsAfdety8FDd0"
     val CLIP_RE = Regex("\\b(NO|PA|EV)(\\d{8}-\\d{6})-(\\d{6})F\\.MP4")
     val FILE_RE = Regex("^(NO|PA|EV)(\\d{8})-(\\d{6})-(\\d{6})([FR])\\.MP4$")
+    /** 서버가 넘겨주는 폰 토큰(16진 48자 — 서버 rotateAgentToken) */
+    fun validToken(t: String) = t.length in 32..128 && t.all { it in '0'..'9' || it in 'a'..'f' }
     val CAM_SSID_RE = Regex("^70mai", RegexOption.IGNORE_CASE)
 
     fun md5(s: String): String = MessageDigest.getInstance("MD5").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
