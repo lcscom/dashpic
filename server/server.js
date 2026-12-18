@@ -54,6 +54,7 @@ const mediamtx = require('./src/mediamtx').create({ env, log });
 const snaps = require('./src/snaps').create({ db, env, log });
 const evidence = require('./src/evidence').create({ db, cfg, alerts, log });
 media.setProtect(evidence.protectedRanges);
+const journal = require('./src/journal').create({ db, alerts, broadcast, log });
 
 const hostOf = (u) => { try { return new URL(u).host; } catch { return ''; } };
 const syncHost = (s) => control.writeConfig({ autoUpdate: s.autoUpdate, branch: s.updateBranch, hostname: hostOf(s.publicUrl) });
@@ -82,6 +83,7 @@ function snapshot() {
   return {
     online: !!state.agent, lastSeen: state.lastSeen, hello: state.hello, phone: state.phone,
     camOnline: state.camOnline, gps: state.gps, telemetry: state.telemetry, feat: state.feat,
+    parkSpot: journal.spot(), parkTimer: journal.timer(), parkCur: journal.current(),
     car: db.kv.get('car'), tripId: tracker.currentTripId(),
     tunnel: { active: tunnel.active(), ...tunnel.stats },
   };
@@ -153,9 +155,11 @@ function onAgent(o, replay = false) {
       if (was === state.camOnline || replay || (was === null && !o.online)) break;
       if (!o.online) {
         const car = tracker.markParked('cam-off');
+        journal.parkStart(now(), 'cam-off');
         alerts.raise({ type: 'park', level: 'info', title: '대시캠 꺼짐 · 주차 위치 저장', lat: car?.lat, lon: car?.lon, silent: !cfg().alertCamPower });
       } else {
         tracker.markDriving();
+        journal.parkEnd(now());
         alerts.raise({ type: 'drive', level: 'info', title: '대시캠 연결됨', silent: !cfg().alertCamPower });
       }
       break;
@@ -225,7 +229,12 @@ function onAgent(o, replay = false) {
       if (replay) return;
       const s = snaps.save(o);
       if (!s) return;
-      if (s.persons > 0 || s.vehicles > 0) {
+      const car0 = db.kv.get('car');
+      if (s.source === '주차 위치') { journal.setSpotPhoto(s.file, s.ts); broadcast({ t: 'snap', snap: s }); return; }
+      if (s.source === '주차 충격') alerts.raise({ type: 'parkimpact', level: 'critical', title: '주차 중 충격 · 순간 사진', detail: s.note + (s.persons ? ` · 사람 ${s.persons}` : '') + (s.vehicles ? ` · 차량 ${s.vehicles}` : ''), lat: car0?.lat, lon: car0?.lon, key: 'parkimpact:' + s.file, dedupe: 60 });
+      else if (s.loiter) alerts.raise({ type: 'person', level: 'critical', title: `배회 감지 · ${s.loiter}초째 같은 자리`, detail: `${s.source} · ${s.note}`, lat: car0?.lat, lon: car0?.lon, key: 'loiter', dedupe: 300 });
+      else if (s.source === '모션' && !s.persons && !s.vehicles) alerts.raise({ type: 'motion', level: 'info', title: `모션 감지 · 화면 ${s.motion}% 변화`, detail: s.note, lat: car0?.lat, lon: car0?.lon, key: 'motion', dedupe: 120, silent: true });
+      if ((s.persons > 0 || s.vehicles > 0) && s.source !== '주차 충격' && !s.loiter) {
         const car = db.kv.get('car');
         const what = [s.persons ? `사람 ${s.persons}명` : '', s.vehicles ? `차량·이륜차 ${s.vehicles}대` : ''].filter(Boolean).join(' · ');
         alerts.raise({ type: s.persons ? 'person' : 'vehicle', level: s.repeat || s.source === '주차 감시' ? 'critical' : 'warn',
@@ -240,6 +249,13 @@ function onAgent(o, replay = false) {
       const lv = ['info', 'warn', 'critical'].includes(o.level) ? o.level : 'info';
       alerts.raise({ type: 'feat-' + str(o.kind, 20), level: lv, title: str(o.title, 120), detail: str(o.detail, 600) || null,
         silent: o.silent !== false, dedupe: lv === 'info' ? 5 : 1800 });
+      return;
+    }
+    case 'motion': {   // 확인된 모션(사람·차량 또는 2연속) → 앞뒤 영상 묶음
+      if (replay) return;
+      const ts = num(o.ts) || now();
+      const pk = evidence.makePackage({ kind: 'motion', ts, title: '모션 ' + new Date((ts + 9 * 3600) * 1000).toISOString().slice(5, 16).replace('T', ' '), source: '모션 감지', before: 60, after: 60 });
+      broadcast({ t: 'package', pkg: pk });
       return;
     }
     case 'recindex': { if (!replay) evidence.ingestRecIndex(o); return; }   // 대시캠 주행 녹화 시작 시각 목록 → 녹화 공백
@@ -258,6 +274,7 @@ function onAgent(o, replay = false) {
     }
     case 'featstate': {  // 기능 현재 상태(바뀔 때만 옴)
       const { t, ...rest } = o;
+      if (!replay) { if (o.parked && !state.feat?.parked) journal.parkStart(now(), 'phone'); else if (!o.parked && state.feat?.parked) journal.parkEnd(now()); }
       state.feat = { ...rest, at: now() };
       broadcast({ t: 'featstate', feat: state.feat });
       return;
@@ -598,7 +615,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/trips') {
       const [a, b] = dayRange(dayParam(u.searchParams.get('day')) || kstDay(now()));
-      return json(res, 200, db.prepare('SELECT * FROM trips WHERE start_ts >= ? AND start_ts < ? ORDER BY start_ts DESC').all(a, b));
+      return json(res, 200, journal.decorate(db.prepare('SELECT * FROM trips WHERE start_ts >= ? AND start_ts < ? ORDER BY start_ts DESC').all(a, b)));
     }
     if (p === '/api/track') {
       let from = num(u.searchParams.get('from')), to = num(u.searchParams.get('to'));
@@ -747,6 +764,25 @@ const server = http.createServer(async (req, res) => {
       log('기능 실행', o.op, r.ok ? '성공' : r.error || '실패');
       return json(res, 200, r);
     }
+    // ---------- 3차: 주차·주행 기록 ----------
+    if (p === '/api/park/note' && req.method === 'POST') { const o = await readJson(req, 1024); return json(res, 200, journal.setSpotNote(o.note)); }
+    if (p === '/api/park/timer') {
+      if (req.method === 'POST') { const o = await readJson(req, 1024); try { return json(res, 200, journal.setTimer(o.minutes)); } catch (e) { return json(res, 400, { error: e.message }); } }
+      if (req.method === 'DELETE') { journal.cancelTimer('직접 취소'); return json(res, 200, { ok: true }); }
+      return json(res, 200, journal.timer());
+    }
+    if (p === '/api/parks') return json(res, 200, { current: journal.current(), spot: journal.spot(), timer: journal.timer(), sessions: journal.sessions(30) });
+    if (p === '/api/stats/monthly') return json(res, 200, journal.monthly(12));
+    if (p === '/api/places') return json(res, 200, journal.places(dayParam(u.searchParams.get('day'))));
+    if (p === '/api/trips/export') {
+      let csv; try { csv = journal.exportCsv(String(u.searchParams.get('month') || '')); } catch (e) { return json(res, 400, { error: e.message }); }
+      res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="trips-${u.searchParams.get('month')}.csv"`, 'cache-control': 'no-store' });
+      return res.end(csv);
+    }
+    if (/^\/api\/trips\/\d+$/.test(p) && req.method === 'PUT') {
+      const o = await readJson(req, 2048);
+      try { return json(res, 200, { ok: journal.setTag(+p.split('/').pop(), o.tag, o.note) }); } catch (e) { return json(res, 400, { error: e.message }); }
+    }
     if (p === '/api/packages') return json(res, 200, evidence.packages());
     if (p.startsWith('/api/packages/')) {
       const [id, action] = p.slice(14).split('/');
@@ -894,6 +930,7 @@ const safe = (name, f) => () => { try { f(); } catch (e) { log(`${name} 오류`,
 const timers = [
   setInterval(safe('주행 점검', () => tracker.tick()), 30000),
   setInterval(safe('정리', () => media.retention()), 3600e3),
+  setInterval(safe('주차 타이머', () => journal.tick()), 30e3),
   setInterval(safe('DB 정비', () => db.maintain()), 24 * 3600e3),
   setTimeout(safe('정리', () => { media.retention(); db.maintain(); }), 10000),
   resetTimer,

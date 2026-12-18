@@ -230,6 +230,11 @@ body.saving main { padding-bottom:120px; }
 .snap span { position:absolute; left:6px; bottom:6px; font-size:11px; padding:2px 6px; border-radius:6px; background:rgba(0,0,0,.65); color:#fff; }
 .snap.p span { background:#f2b54a; color:#111; font-weight:600; }
 .rep { margin-top:12px; display:grid; gap:8px; } .rep .kv { display:flex; justify-content:space-between; gap:12px; font-size:14px; }
+.parkph { width:100%; border-radius:10px; display:block; margin-top:10px; aspect-ratio:16/9; object-fit:cover; background:rgba(127,127,127,.12); }
+.mbars { display:grid; gap:6px; } .mbar { display:grid; grid-template-columns:64px 1fr 84px; gap:8px; align-items:center; font-size:13px; }
+.mbar i { display:block; height:14px; border-radius:4px; background:#3d8bff; min-width:2px; } .mbar span:last-child { text-align:right; }
+.tagc { font-size:11px; padding:1px 7px; border-radius:999px; background:rgba(61,139,255,.16); color:#3d8bff; margin-left:6px; }
+.replay { display:grid; gap:8px; margin-top:8px; } .replay input[type=range] { width:100%; }
 .rep h3 { margin:8px 0 2px; font-size:13px; color:var(--muted, #8792a2); }
 
 /* ---------- 주행 기록 ---------- */
@@ -596,10 +601,22 @@ body.saving main { padding-bottom:120px; }
         <section class="card o-car">
           <div class="card-h"><h2><i data-ic="car"></i>내 차</h2><span class="mut num" id="carAge"></span></div>
           <div class="kv" id="car"></div>
+          <a id="parkPhotoA" target="_blank" rel="noopener" hidden><img class="parkph" id="parkPhoto" alt="주차 위치 사진"></a>
+          <div class="row" style="margin-top:10px">
+            <input id="parkNote" placeholder="주차 메모 (예: B2 · 기둥 C-14)" aria-label="주차 메모" style="flex:1; min-width:140px" maxlength="80">
+            <button class="btn" id="parkNoteSave">저장</button>
+          </div>
+          <div class="row" style="margin-top:10px" role="group" aria-label="주차 타이머">
+            <span class="mut" id="parkTimerTxt">주차 타이머</span>
+            <button class="btn sm" data-ptimer="30">30분</button><button class="btn sm" data-ptimer="60">1시간</button>
+            <button class="btn sm" data-ptimer="120">2시간</button><button class="btn sm" data-ptimer="240">4시간</button>
+            <button class="btn sm" id="parkTimerOff" hidden>취소</button>
+          </div>
           <div class="row" style="margin-top:14px">
             <a class="btn" id="carKakao" target="_blank" rel="noopener"><i data-ic="nav"></i>카카오맵 길찾기</a>
             <a class="btn" id="carGoogle" target="_blank" rel="noopener"><i data-ic="nav"></i>구글 지도</a>
           </div>
+          <details style="margin-top:10px"><summary>최근 주차 기록</summary><div class="rep" id="parkList"></div></details>
         </section>
         <section class="card o-phone">
           <div class="card-h"><h2><i data-ic="phone"></i>폰 상태</h2><span class="mut" id="phoneApp"></span></div>
@@ -613,6 +630,11 @@ body.saving main { padding-bottom:120px; }
   <!-- 주행 기록 -->
   <section class="tab" id="tab-trips" aria-label="주행 기록">
     <div class="stats" id="stats"></div>
+    <section class="card" style="margin-bottom:12px">
+      <div class="card-h"><h2><i data-ic="route"></i>월간 주행</h2>
+        <span class="row"><input type="month" id="expMonth" aria-label="내보낼 달"><button class="btn sm" id="expBtn">운행기록부 CSV</button></span></div>
+      <div class="mbars" id="monthly"></div>
+    </section>
     <div class="daybar"><div class="fchips" id="daySel" role="group" aria-label="날짜 선택"></div></div>
     <div class="trip-grid">
       <section class="card">
@@ -625,6 +647,7 @@ body.saving main { padding-bottom:120px; }
         <div class="card-h"><h2 id="tripsTitle">주행</h2><button class="btn sm" id="dayAll"><i data-ic="route"></i>하루 전체 경로</button></div>
         <div class="tlist" id="trips"></div>
         <div class="rep" id="tripReport" hidden></div>
+        <details style="margin-top:10px"><summary>방문 장소</summary><div class="rep" id="places"></div></details>
       </section>
     </div>
   </section>
@@ -1162,7 +1185,8 @@ function connect() {
     st.sse = 'ok';
     switch (o.t) {
       case 'state':
-        Object.assign(st, { online:o.online, camOnline:o.camOnline, car:o.car, phoneStatus:o.phone, feat:o.feat });
+        Object.assign(st, { online:o.online, camOnline:o.camOnline, car:o.car, phoneStatus:o.phone, feat:o.feat, parkSpot:o.parkSpot, parkTimer:o.parkTimer });
+        renderPark();
         renderFeat();
         if (o.gps?.cam) st.cam = o.gps.cam; if (o.gps?.phone) st.phone = o.gps.phone;
         if (o.telemetry) { st.tele = o.telemetry.data; $('tele').textContent = JSON.stringify(o.telemetry.data, null, 1); }
@@ -1195,6 +1219,9 @@ function connect() {
       case 'featstate': st.feat = o.feat; renderFeat(); break;
       case 'snap': snapCache.unshift(o.snap); renderSnaps(); break;
       case 'package': loadPkgs(); break;
+      case 'parkspot': st.parkSpot = o.spot; renderPark(); break;
+      case 'parktimer': st.parkTimer = o.timer; renderPark(); break;
+      case 'parksession': loadParks(); break;
       case 'camcfg': if (tab === 'settings') loadCfgHist(); break;
       case 'phonediag': pdData.diag = o.diag; if (tab === 'settings') { renderPhoneDiag(); toast({ level:'info', title:'폰 진단 결과 도착', detail:`문제 ${(o.diag.items || []).filter((x) => x.ok === false).length}건` }); } break;
     }
@@ -1359,6 +1386,44 @@ $('cfgHist').onclick = async (e) => {
   };
 };
 loadSnaps(); renderFeat(); loadPkgs();
+// ---------- 주차(P1·P2·P5) ----------
+function renderPark() {
+  const sp = st.parkSpot, t = st.parkTimer;
+  const a = $('parkPhotoA');
+  if (sp && sp.photo) { a.hidden = false; a.href = '/snaps/' + encodeURIComponent(sp.photo); $('parkPhoto').src = '/snaps/' + encodeURIComponent(sp.photo); $('parkPhoto').title = '주차 사진 ' + KST(sp.ts, true); }
+  else a.hidden = true;
+  if (document.activeElement !== $('parkNote')) $('parkNote').value = sp?.note || '';
+  $('parkTimerTxt').textContent = t ? `알림 ${hhmm(t.due)} (${Math.max(0, Math.round((t.due - Date.now() / 1000) / 60))}분 남음)` : '주차 타이머';
+  $('parkTimerOff').hidden = !t;
+}
+$('parkNoteSave').onclick = async () => { await api('/api/park/note', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ note:$('parkNote').value }) }); toast({ level:'info', title:'주차 메모 저장됨' }); };
+document.querySelectorAll('[data-ptimer]').forEach((b) => b.onclick = async () => { const r = await api('/api/park/timer', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ minutes:+b.dataset.ptimer }) }); if (r.error) toast({ level:'warn', title:'타이머 실패', detail:r.error }); else { st.parkTimer = r; renderPark(); } });
+$('parkTimerOff').onclick = async () => { await api('/api/park/timer', { method:'DELETE' }); st.parkTimer = null; renderPark(); };
+async function loadParks() {
+  const r = await api('/api/parks'); if (!r || !Array.isArray(r.sessions)) return;
+  st.parkSpot = r.spot; st.parkTimer = r.timer; renderPark();
+  const dur = (s) => s >= 3600 ? `${Math.floor(s / 3600)}시간 ${Math.round(s % 3600 / 60)}분` : `${Math.round(s / 60)}분`;
+  $('parkList').innerHTML = (r.current ? `<div class="kv"><span>지금 주차 중</span><b>${esc(KST(r.current.from, true))}부터</b></div>` : '')
+    + (r.sessions.map((x) => `<div class="kv"><span>${esc(KST(x.from, true))} · ${dur(x.to - x.from)}</span><b>${x.total ? [x.impact && `충격 ${x.impact}`, x.person && `사람 ${x.person}`, x.vehicle && `차량 ${x.vehicle}`, x.motion && `모션 ${x.motion}`].filter(Boolean).join(' · ') || `${x.total}건` : '사건 없음'}</b></div>`).join('') || '<div class="mut">아직 기록이 없습니다</div>');
+}
+setInterval(() => { if (st.parkTimer) renderPark(); }, 30000);
+loadParks();
+
+// ---------- 월간 통계(D2)·운행기록부(D3)·방문 장소(D5) ----------
+$('expMonth').value = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 7);
+$('expBtn').onclick = () => { const m = $('expMonth').value; if (/^\d{4}-\d{2}$/.test(m)) location.href = '/api/trips/export?month=' + m; };
+async function loadMonthly() {
+  const rows = await api('/api/stats/monthly'); if (!Array.isArray(rows)) return;
+  const max = Math.max(1, ...rows.map((r) => r.distM));
+  $('monthly').innerHTML = rows.map((r) => `<div class="mbar" title="${esc(Object.entries(r.byTag).map(([k, v]) => `${k} ${km(v)}`).join(' · '))}"><span>${esc(r.month.replace('-', '.'))}</span><i style="width:${(r.distM / max * 100).toFixed(1)}%"></i><span>${esc(km(r.distM))} · ${r.n}회</span></div>`).join('')
+    || '<div class="mut" style="font-size:13px">아직 주행 기록이 없습니다</div>';
+}
+async function loadPlaces(day) {
+  const r = await api('/api/places?day=' + encodeURIComponent(day)); if (!r || !Array.isArray(r.day)) return;
+  const dur = (s) => s >= 3600 ? `${Math.floor(s / 3600)}시간 ${Math.round(s % 3600 / 60)}분` : `${Math.round(s / 60)}분`;
+  $('places').innerHTML = (r.day.length ? '<h3>이 날 머문 곳</h3>' + r.day.map((x) => `<div class="kv"><span>${esc(hhmm(x.from))}${x.to ? '~' + esc(hhmm(x.to)) : '~'} · ${esc(x.name || `${(+x.lat).toFixed(4)}, ${(+x.lon).toFixed(4)}`)}</span><b>${dur(x.stayS)}</b></div>`).join('') : '<div class="mut">이 날 5분 넘게 머문 곳이 없습니다</div>')
+    + (r.top.length ? '<h3>최근 60일 자주 간 곳</h3>' + r.top.map((x) => `<div class="kv"><span>${esc(x.name || `${(+x.lat).toFixed(4)}, ${(+x.lon).toFixed(4)}`)}</span><b>${x.visits}회 · ${dur(x.stayS)}</b></div>`).join('') : '');
+}
 // 라이브 카메라를 바꾸면 대시캠이 그 카메라를 보내도록(A810은 RTSP 한 줄로 한 카메라만 보냄)
 document.querySelectorAll('#liveSrc button').forEach((b) => b.addEventListener('click', () => runFeat('live', { rear:b.dataset.src === 'cam2' })));
 
@@ -1385,6 +1450,7 @@ async function loadTrips() {
   if (!curDay || !list.some((d) => d.day === curDay)) curDay = list[0].day;
   $('daySel').innerHTML = list.map((d) => `<button class="dchip" data-day="${esc(d.day)}" aria-pressed="${d.day === curDay}"><b>${esc(dayLabel(d.day))}</b><span>${+d.n || 0}회 · ${km(+d.dist || 0)}</span></button>`).join('');
   await loadDay(curDay);
+  loadMonthly();
 }
 $('daySel').onclick = (e) => { const b = e.target.closest('[data-day]'); if (!b) return; curDay = b.dataset.day; document.querySelectorAll('#daySel .dchip').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); loadDay(curDay); };
 $('dayAll').onclick = () => { document.querySelectorAll('#trips .trip').forEach((x) => x.setAttribute('aria-pressed', 'false')); drawTrack(`/api/track?day=${curDay}`); };
@@ -1392,10 +1458,12 @@ async function loadDay(day) {
   const trips = await api('/api/trips?day=' + encodeURIComponent(day));
   $('tripsTitle').innerHTML = `${ic('route')}${esc(dayLabel(day))} 주행 <span class="mut num">${trips.length}회</span>`;
   $('trips').innerHTML = trips.map((t) => `<button class="trip" data-id="${+t.id}" aria-pressed="false">
-      <span class="trip-t"><b>${hhmm(t.start_ts)}</b><span class="arr">→</span><b>${hhmm(t.end_ts)}</b>${t.events ? `<span class="badge k-EV">${ic('tri')}이벤트 ${+t.events}</span>` : ''}</span>
+      <span class="trip-t"><b>${hhmm(t.start_ts)}</b><span class="arr">→</span><b>${hhmm(t.end_ts)}</b>${t.tag_eff ? `<span class="tagc">${esc(t.tag_eff)}${t.tag ? '' : '(자동)'}</span>` : ''}${t.events ? `<span class="badge k-EV">${ic('tri')}이벤트 ${+t.events}</span>` : ''}</span>
       <span class="trip-s"><span><em>${km(+t.dist_m || 0)}</em>거리</span><span><em>${dur(t.end_ts - t.start_ts)}</em>시간</span><span><em>${Math.round(+t.max_kmh || 0)} km/h</em>최고 속도</span></span></button>`).join('')
     || `<div class="empty">${ic('route')}<b>이 날 주행 기록이 없습니다</b><span>대시캠 GPS가 잡히고 8 km/h를 넘으면 주행이 기록됩니다.</span></div>`;
   drawTrack(`/api/track?day=${encodeURIComponent(day)}`);
+  $('tripReport').hidden = true; stopReplay();
+  loadPlaces(day);
 }
 $('trips').onclick = (e) => {
   const el = e.target.closest('.trip'); if (!el) return;
@@ -1408,7 +1476,13 @@ async function loadReport(id) {
   if (!r.trip) { box.innerHTML = `<div class="mut">${esc(r.error || '리포트를 불러오지 못했습니다')}</div>`; return; }
   const t = r.trip, S = r.summary;
   const kv = (k, v) => `<div class="kv"><span class="mut">${k}</span><b>${v}</b></div>`;
+  const TAGS = ['', '출근', '퇴근', '업무', '개인'];
+  const dt = (await api('/api/trips?day=' + kstDay(t.start_ts))).find((x) => x.id === t.id) || t;
   box.innerHTML = `<h3>주행 리포트 · ${esc(hhmm(t.start_ts))} → ${esc(hhmm(t.end_ts))}</h3>`
+    + `<div class="row"><select id="tripTag" aria-label="주행 목적">${TAGS.map((x) => `<option value="${x}" ${x === (dt.tag || '') ? 'selected' : ''}>${x || (dt.tag_auto ? `자동: ${dt.tag_auto}` : '목적 없음')}</option>`).join('')}</select>
+       <input id="tripNote" placeholder="메모(운행기록부에 들어감)" maxlength="120" value="${esc(dt.note || '')}" style="flex:1; min-width:120px"><button class="btn sm" id="tripTagSave">저장</button></div>`
+    + `<div class="mut">${esc(dt.from_place || '출발지')} → ${esc(dt.to_place || '도착지')}</div>`
+    + `<div class="replay"><div class="row"><button class="btn sm" id="rpPlay">▶ 경로 리플레이</button><select id="rpSpeed" aria-label="재생 속도"><option value="1">1×</option><option value="10" selected>10×</option><option value="30">30×</option></select><span class="mut num" id="rpTxt"></span><button class="btn sm" id="rpClip" hidden>이 시각 영상</button></div><input type="range" id="rpBar" min="0" max="1000" value="0" aria-label="재생 위치"></div>`
     + kv('거리', esc(km(+t.dist_m || 0))) + kv('시간 / 움직인 시간', `${esc(dur(r.durationS))} / ${esc(dur(r.movingS))}`)
     + kv('평균 · 최고 속도', `${r.avgKmh ?? '-'} · ${Math.round(+t.max_kmh || 0)} km/h`)
     + kv('운전 점수', r.score.score == null ? '폰 GPS 기록 부족' : `<span style="color:${r.score.score >= 80 ? '#3ddc97' : r.score.score >= 60 ? '#f2b54a' : '#f43f5e'}">${r.score.score}점</span>`)
@@ -1421,6 +1495,8 @@ async function loadReport(id) {
   // 운전 습관 이벤트를 지도에
   const EVC = { accel:['#fb923c', '급가속'], brake:['#f43f5e', '급감속'], turn:['#a78bfa', '급회전'], speed:['#facc15', '과속'] };
   for (const ev of r.score.events || []) L.circleMarker([ev.lat, ev.lon], { radius:6, color:'#fff', weight:2, fillColor:EVC[ev.type][0], fillOpacity:1 }).bindTooltip(`${EVC[ev.type][1]} ${KST(ev.ts)} (${ev.v})`).addTo(tripMarks);
+  $('tripTagSave').onclick = async () => { const r2 = await api('/api/trips/' + t.id, { method:'PUT', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ tag:$('tripTag').value, note:$('tripNote').value }) }); toast({ level:r2.ok ? 'info' : 'warn', title:r2.ok ? '주행 목적 저장됨' : '저장 실패', detail:r2.error }); if (r2.ok) { loadDay(curDay); loadMonthly(); } };
+  setupReplay(t);
   box.querySelectorAll('[data-rclip]').forEach((b) => b.onclick = () => { const c = r.clips.find((x) => (x.front || x.rear).name === b.dataset.rclip); if (c) openClip(c); });
 }
 async function drawTrack(url) {
@@ -1443,6 +1519,34 @@ async function drawTrack(url) {
     L.circleMarker([near[1], near[2]], { radius:9, color:'#fff', weight:2.5, fillColor:c.kind === 'EV' ? '#f43f5e' : '#f6b94a', fillOpacity:1 })
       .bindTooltip(`${KIND[c.kind]} ${KST(c.ts)} — 눌러서 재생`).on('click', () => openClip(c)).addTo(tripMarks);
   }
+}
+
+// ---------- 경로 리플레이(D4) ----------
+var rp = null;   // var: loadDay가 먼저 불려도 안전
+function stopReplay() { if (rp) { clearInterval(rp.timer); rp.mk?.remove(); rp = null; } }
+async function setupReplay(t) {
+  stopReplay();
+  const pts = (await api('/api/track?trip=' + t.id)).filter((p) => p[1] != null);
+  if (pts.length < 2) { $('rpPlay').disabled = true; $('rpTxt').textContent = '기록 부족'; return; }
+  const t0 = pts[0][0], t1 = pts.at(-1)[0];
+  const clips = (await api('/api/clips?day=' + kstDay(t0))).filter((c) => c.kind === 'NO' && (c.front?.server || c.rear?.server));
+  rp = { pts, t0, t1, cur:t0, playing:false, timer:null, mk:L.circleMarker([pts[0][1], pts[0][2]], { radius:9, color:'#fff', weight:3, fillColor:'#3d8bff', fillOpacity:1 }).addTo(tripMarks) };
+  const at = (ts) => { let i = 1; while (i < pts.length - 1 && pts[i][0] < ts) i++; const a = pts[i - 1], b = pts[i], f = b[0] > a[0] ? Math.min(1, Math.max(0, (ts - a[0]) / (b[0] - a[0]))) : 0; return [a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f, a[3] == null ? b[3] : a[3] + ((b[3] ?? a[3]) - a[3]) * f]; };
+  const clipAt = (ts) => clips.find((c) => ts >= c.ts && ts < c.ts + 62);
+  const draw = () => {
+    const [la, lo, v] = at(rp.cur); rp.mk.setLatLng([la, lo]);
+    $('rpBar').value = Math.round((rp.cur - t0) / Math.max(1, t1 - t0) * 1000);
+    $('rpTxt').textContent = `${KST(rp.cur)} · ${v == null ? '-' : Math.round(v)} km/h`;
+    const c = clipAt(rp.cur); $('rpClip').hidden = !c; rp.clip = c;
+  };
+  $('rpPlay').onclick = () => {
+    rp.playing = !rp.playing; $('rpPlay').textContent = rp.playing ? '⏸ 일시정지' : '▶ 경로 리플레이';
+    clearInterval(rp.timer);
+    if (rp.playing) rp.timer = setInterval(() => { rp.cur += +$('rpSpeed').value * 0.2; if (rp.cur >= t1) { rp.cur = t1; $('rpPlay').click(); } draw(); }, 200);
+  };
+  $('rpBar').oninput = () => { rp.cur = t0 + (t1 - t0) * $('rpBar').value / 1000; draw(); };
+  $('rpClip').onclick = () => { if (rp.clip) openClip(rp.clip); };
+  draw();
 }
 
 // ---------- 클립 ----------
@@ -1707,6 +1811,15 @@ const SECTIONS = {
     ['phone.features.camGps', '대시캠 GPS 기록으로 궤적 보완', 'bool'],
     ['phone.features.cfgWatch', '대시캠 설정 변경 감지 알림', 'bool'],
     ['scoreSpeedKmh', '운전 점수 과속 기준 (km/h)', 'number', null, '이 속도를 30초 넘게 넘으면 과속 1회', { min:60, max:200 }],
+    ['phone.features.parkSpot', '주차하면 위치 사진 찍기', 'bool', null, '내 차 카드에 사진·메모'],
+    ['phone.features.parkCheck', '주차 감시가 꺼져 있으면 알림', 'bool', null, '주차 직후 대시캠 주차 충격 감지 설정을 읽어 확인(바꾸지 않음)'],
+    ['phone.features.parkImpactSnap', '주차 중 충격 순간 사진', 'bool'],
+    ['phone.features.motion', '모션 감지(주차 중 화면 변화)', 'bool', null, '바뀐 곳이 있을 때만 사람·차량 인식. 상시 전원선 필요'],
+    ['phone.features.motionSec', '모션 확인 주기 (초)', 'number', null, '모션 직후에는 15초', { min:15, max:600 }],
+    ['phone.features.motionPct', '모션 기준 (감시 영역에서 바뀐 칸 %)', 'number', null, null, { min:1, max:50 }],
+    ['phone.features.motionRoi', '감시 영역', 'select', [['bottom', '아래 절반(차 주변)'], ['all', '화면 전체'], ['center', '가운데'], ['left', '왼쪽 절반'], ['right', '오른쪽 절반']]],
+    ['phone.features.loiterSec', '배회 기준 (초)', 'number', null, '같은 자리에 사람이 이 시간 넘게 연속으로 잡히면 중요 알림', { min:20, max:600 }],
+    ['phone.features.motionClips', '모션 앞뒤 영상 확보', 'bool', null, '확인된 모션 앞뒤 1분 녹화를 받아 증거 패키지로'],
   ],
   secAlert: [
     ['ntfyUrl', 'ntfy 주소', 'text', null, null, { url:true }], ['ntfyToken', 'ntfy 토큰(선택)', 'text'], ['webhookUrl', '웹훅 주소(선택, JSON POST)', 'text', null, null, { url:true }],

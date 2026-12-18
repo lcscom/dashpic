@@ -90,6 +90,17 @@ class Prefs(ctx: Context) {
     var fLowVolt by str("fLowVolt", "")
     var fCamGps by bool("fCamGps", true)
     var fCfgWatch by bool("fCfgWatch", true)
+    // ---------- 3차: 주차·모션 ----------
+    var fParkSpot by bool("fParkSpot", true)
+    var fParkCheck by bool("fParkCheck", true)
+    var fParkImpactSnap by bool("fParkImpactSnap", true)
+    var fMotion by bool("fMotion", false)
+    var fMotionSec by long("fMotionSec", 60L)
+    var fMotionPct by long("fMotionPct", 3L)
+    /** all | bottom | center | left | right */
+    var fMotionRoi by str("fMotionRoi", "bottom")
+    var fLoiterSec by long("fLoiterSec", 60L)
+    var fMotionClips by bool("fMotionClips", true)
     /** 증거로 받아 서버에 올릴 클립 이름(쉼표) — 정책·한도와 상관없이 올린다 */
     var fEvidence by str("fEvidence", "")
 
@@ -178,6 +189,8 @@ data class FeatState(
     val edog: Map<String, String> = emptyMap(),
     val edogVer: String? = null,
     val cfgBackup: String? = null,
+    val motion: String? = null,
+    val parkCheck: String? = null,
     val preserve: String? = null,
 )
 

@@ -27,6 +27,7 @@ function create({ db, env, log }) {
       persons: Math.max(0, Math.min(99, Math.floor(+o.persons || 0))), score: Math.max(0, Math.min(100, Math.floor(+o.score || 0))),
       clip: typeof o.clip === 'string' ? o.clip.slice(0, 64) : null,
       vehicles: Math.max(0, Math.min(99, Math.floor(+o.vehicles || 0))), repeat: !!o.repeat,
+      motion: Math.max(0, Math.min(100, Math.round(+o.motion || 0))), loiter: Math.max(0, Math.min(86400, Math.floor(+o.loiter || 0))),
     };
     const l = [s, ...list()];
     for (const old of l.splice(MAX)) fs.rmSync(path.join(dir, old.file), { force: true });

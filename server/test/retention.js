@@ -13,3 +13,14 @@ media.retention();
 const left = db.prepare('SELECT name FROM clips').all().map((r) => r.name);
 assert.deepStrictEqual(left, ['NOa']);
 console.log('OK 보존 정리: 패키지 구간 클립만 남음');
+
+// 주차 타이머 만료 → 알림 1번, 타이머 비움
+const raised = [];
+const journal = require('../src/journal').create({ db, alerts: { raise: (a) => raised.push(a) }, broadcast: () => {}, log: () => {} });
+journal.setTimer(30);
+db.kv.set('parkTimer', { ...db.kv.get('parkTimer'), due: now() - 1 });
+journal.tick(); journal.tick();
+assert.strictEqual(raised.filter((a) => a.type === 'parktimer').length, 1);
+assert.strictEqual(journal.timer(), null);
+assert.throws(() => journal.setTimer(2));
+console.log('OK 주차 타이머 만료 알림 1번');

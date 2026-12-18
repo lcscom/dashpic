@@ -39,6 +39,15 @@ const DEFAULTS = {
       lowVolt: '',                          // 8 이 전압(V) 아래로 10분 → 경고, 30분 더 → 주차 녹화 끝냄(비우면 끔)
       camGps: true,                         // 9 대시캠 GPS 기록으로 궤적 보완
       cfgWatch: true,                       // 4 대시캠 설정 변경 감지 알림
+      // 3차: 주차·모션
+      parkSpot: true,                       // P1 주차하면 위치 사진
+      parkCheck: true,                      // P3 주차 감시 무장 확인
+      parkImpactSnap: true,                 // P4 주차 충격 순간 사진
+      motion: false,                        // M1 화면 변화 감지(주차 중)
+      motionSec: 60, motionPct: 3,          // 주기(초), 기준(바뀐 칸 %)
+      motionRoi: 'bottom',                  // M2 감시 영역: all | bottom | center | left | right
+      loiterSec: 60,                        // M4 배회 기준(초)
+      motionClips: true,                    // M5 모션 앞뒤 영상 확보
     },
   },
   scoreSpeedKmh: 110,   // 6 운전 점수의 과속 기준
@@ -109,6 +118,10 @@ function validate(s) {
           parkMaxHours: int(f.parkMaxHours, 0, 168, '주차 녹화 최대(시간)'),
           lowVolt: (() => { const v = String(f.lowVolt ?? '').trim(); if (v && !(/^\d{1,2}(\.\d)?$/.test(v) && +v >= 10 && +v <= 15)) throw new Error('저전압 기준: 10~15V(또는 비움)'); return v; })(),
           camGps: !!f.camGps, cfgWatch: !!f.cfgWatch,
+          parkSpot: !!f.parkSpot, parkCheck: !!f.parkCheck, parkImpactSnap: !!f.parkImpactSnap,
+          motion: !!f.motion, motionSec: int(f.motionSec, 15, 600, '모션 주기(초)'), motionPct: int(f.motionPct, 1, 50, '모션 기준(%)'),
+          motionRoi: ['all', 'bottom', 'center', 'left', 'right'].includes(f.motionRoi) ? f.motionRoi : 'bottom',
+          loiterSec: int(f.loiterSec, 20, 600, '배회 기준(초)'), motionClips: !!f.motionClips,
         };
       })(),
     },

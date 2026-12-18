@@ -126,4 +126,28 @@ class FeatLogicTest {
         assertEquals(listOf("/mnt/sd/GPSData/20261218.txt", "//mnt/sd/gps/a.log"),
             FeatLogic.gpsFiles("{\"Result\":[{\"path\":\"\\/mnt\\/sd\\/GPSData\\/20261218.txt\"},{\"p\":\"//mnt/sd/gps/a.log\"}]}"))
     }
+
+    // ---------- 3차 ----------
+    @Test fun motion() {
+        val w = 64; val h = 36
+        val a = IntArray(w * h) { 100 }
+        val bright = IntArray(w * h) { 160 }                 // 화면 전체가 밝아짐(조명) → 변화 아님
+        assertEquals(0.0, FeatLogic.motionRatio(a, bright, w, h, "all"), 1e-9)
+        val obj = a.copyOf(); for (y in 24 until 36) for (x in 10 until 26) obj[y * w + x] = 220   // 아래쪽에 물체
+        val rb = FeatLogic.motionRatio(a, obj, w, h, "bottom")
+        assertTrue(rb > 0.15)
+        assertEquals(0.0, FeatLogic.motionRatio(a, obj, w, h, "right"), 1e-9)      // 오른쪽 절반은 그대로
+        assertTrue(FeatLogic.motionRatio(a, obj, w, h, "all") < rb)
+        assertEquals(0.0, FeatLogic.motionRatio(a, IntArray(3), w, h, "all"), 1e-9)
+        assertTrue(FeatLogic.boxInRoi("bottom", .5f, .8f)); assertFalse(FeatLogic.boxInRoi("bottom", .5f, .2f))
+    }
+
+    @Test fun loiter() {
+        val t = FeatLogic.LoiterTracker(120)
+        assertEquals(0L, t.feed(1000, .5f, .6f))
+        assertEquals(60L, t.feed(1060, .52f, .6f))
+        assertEquals(0L, t.feed(1070, .9f, .1f))            // 다른 자리 = 다른 사람
+        assertEquals(90L, t.feed(1090, .5f, .62f))
+        assertEquals(0L, t.feed(1400, .5f, .6f))            // 오래 끊기면 새로
+    }
 }

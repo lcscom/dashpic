@@ -226,6 +226,15 @@ class Tunnel(
         s("lowVolt") { prefs.fLowVolt = it.filter { c -> c.isDigit() || c == '.' }.take(5) }
         b("camGps") { prefs.fCamGps = it }
         b("cfgWatch") { prefs.fCfgWatch = it }
+        b("parkSpot") { prefs.fParkSpot = it }
+        b("parkCheck") { prefs.fParkCheck = it }
+        b("parkImpactSnap") { prefs.fParkImpactSnap = it }
+        b("motion") { prefs.fMotion = it }
+        l("motionSec", 15, 600) { prefs.fMotionSec = it }
+        l("motionPct", 1, 50) { prefs.fMotionPct = it }
+        s("motionRoi") { prefs.fMotionRoi = if (it in setOf("all", "bottom", "center", "left", "right")) it else "bottom" }
+        l("loiterSec", 20, 600) { prefs.fLoiterSec = it }
+        b("motionClips") { prefs.fMotionClips = it }
     }
 
     private fun closeStreams(pred: (Stream) -> Boolean) {

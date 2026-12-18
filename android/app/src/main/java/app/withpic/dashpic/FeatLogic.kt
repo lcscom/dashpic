@@ -269,4 +269,50 @@ object FeatLogic {
     /** getgpsfilelist 응답에서 GPS 기록 파일 경로들 */
     fun gpsFiles(body: String?): List<String> =
         Regex("\"((?:\\\\?/)[^\"]{1,200}\\.(?:txt|TXT|gps|GPS|nmea|NMEA|log|LOG))\"").findAll(body ?: "").map { it.groupValues[1].replace("\\/", "/") }.distinct().toList()
+
+    // ================= 3차: 모션 =================
+    /** 감시 영역(M2): all | bottom(아래 절반) | center(가운데 1/2) | left | right */
+    fun inRoi(roi: String, x: Int, y: Int, w: Int, h: Int): Boolean = when (roi) {
+        "bottom" -> y >= h / 2
+        "center" -> x >= w / 4 && x < w * 3 / 4 && y >= h / 4 && y < h * 3 / 4
+        "left" -> x < w / 2
+        "right" -> x >= w / 2
+        else -> true
+    }
+    fun roiName(roi: String) = when (roi) { "bottom" -> "아래 절반"; "center" -> "가운데"; "left" -> "왼쪽"; "right" -> "오른쪽"; else -> "전체" }
+
+    /**
+     * M1·M3 화면 변화 비율(0~1). 작은 흑백 그림(w×h 밝기 0~255) 두 장을 칸마다 비교한다.
+     * 조명 보정: 영역 안 평균 밝기 차이를 먼저 빼서 구름·가로등·전조등처럼 화면 전체가 밝아지거나 어두워진 것은 무시.
+     */
+    fun motionRatio(prev: IntArray, cur: IntArray, w: Int, h: Int, roi: String, thr: Int = 25): Double {
+        if (prev.size != w * h || cur.size != w * h) return 0.0
+        var n = 0; var sum = 0L
+        for (y in 0 until h) for (x in 0 until w) if (inRoi(roi, x, y, w, h)) { val i = y * w + x; sum += cur[i] - prev[i]; n++ }
+        if (n == 0) return 0.0
+        val shift = (sum / n).toInt()
+        var changed = 0
+        for (y in 0 until h) for (x in 0 until w) if (inRoi(roi, x, y, w, h)) { val i = y * w + x; if (kotlin.math.abs(cur[i] - prev[i] - shift) > thr) changed++ }
+        return changed.toDouble() / n
+    }
+
+    /** 감지 상자 중심이 감시 영역 안인가(비율 좌표) */
+    fun boxInRoi(roi: String, cx: Float, cy: Float): Boolean = inRoi(roi, (cx * 1000).toInt(), (cy * 1000).toInt(), 1000, 1000)
+
+    /**
+     * M4 배회: 같은 자리(화면 비율 0.15 안)에 사람이 끊기지 않고(직전 확인과 maxGapSec 안) 잡힌 시간.
+     * feed는 이번에 잡힌 사람마다 부르고, 이어진 시간(초)을 돌려준다.
+     */
+    class LoiterTracker(private val maxGapSec: Long = 120) {
+        private data class C(var first: Long, var last: Long, var cx: Float, var cy: Float)
+        private val cs = ArrayList<C>()
+        fun feed(ts: Long, cx: Float, cy: Float): Long {
+            cs.removeAll { ts - it.last > maxGapSec }
+            val c = cs.firstOrNull { kotlin.math.hypot(it.cx - cx, it.cy - cy) <= 0.15f }
+                ?: C(ts, ts, cx, cy).also { cs += it }
+            c.last = ts; c.cx = (c.cx + cx) / 2; c.cy = (c.cy + cy) / 2
+            return ts - c.first
+        }
+        fun clear() = cs.clear()
+    }
 }

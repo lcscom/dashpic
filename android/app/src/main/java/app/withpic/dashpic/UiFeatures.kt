@@ -231,6 +231,37 @@ internal fun FeaturesScreen(st: UiState, prefs: Prefs, pad: PaddingValues) {
             }
         }
 
+        // 3차 주차 중 P1·P3·P4
+        item {
+            Panel("주차 중", trailing = { if (f.parked) Tag("주차 중", c.accent) }) {
+                FSwitch(prefs, "주차하면 위치 사진 찍기", { prefs.fParkSpot }, "웹 '내 차' 카드에 사진·메모(층·기둥)·길찾기") { prefs.fParkSpot = it }
+                FSwitch(prefs, "주차 감시가 꺼져 있으면 알림", { prefs.fParkCheck }, "주차 직후 대시캠 설정을 읽기만 합니다") { prefs.fParkCheck = it }
+                FSwitch(prefs, "주차 중 충격 순간 사진", { prefs.fParkImpactSnap }, "충격 녹화가 생기면 바로 사진을 찍어 사람·차량 감지와 함께 알림") { prefs.fParkImpactSnap = it }
+                Kv("주차 감시 상태", f.parkCheck ?: "주차하면 확인")
+                Hint("주차 타이머·주차 중 사건 요약은 서버가 처리합니다(웹 '내 차' 카드).")
+            }
+        }
+
+        // 3차 모션 감지 M1~M5
+        item {
+            Panel("모션 감지", trailing = { if (prefs.fMotion) Tag("켜짐", c.ok) }) {
+                FSwitch(prefs, "주차 중 화면 변화 감지", { prefs.fMotion }, "바뀐 곳이 있을 때만 사람·차량 인식(배터리 절약). 상시 전원선이 있어야 동작") { prefs.fMotion = it }
+                Kv("최근 확인", f.motion ?: "주차 중에 확인")
+                var roi by remember { mutableStateOf(prefs.fMotionRoi) }
+                var sec by remember { mutableStateOf(prefs.fMotionSec) }
+                Text("감시 영역", color = c.txt, fontSize = 15.sp)
+                if (prefs.managed) Kv("영역", FeatLogic.roiName(roi), locked = true)
+                else Buttons { listOf("bottom", "all", "center", "left", "right").forEach { r -> FilterChip(roi == r, { roi = r; prefs.fMotionRoi = r }, { Text(FeatLogic.roiName(r)) }) } }
+                Text("확인 주기", color = c.txt, fontSize = 15.sp)
+                if (prefs.managed) Kv("주기", "${sec}초", locked = true)
+                else Buttons { listOf(30L to "30초", 60L to "1분", 120L to "2분", 300L to "5분").forEach { (v, l) -> FilterChip(sec == v, { sec = v; prefs.fMotionSec = v }, { Text(l) }) } }
+                FNum(prefs, "모션 기준(바뀐 칸)", { prefs.fMotionPct }, "%") { prefs.fMotionPct = it.coerceIn(1, 50) }
+                FNum(prefs, "배회 기준", { prefs.fLoiterSec }, "초") { prefs.fLoiterSec = it.coerceIn(20, 600) }
+                FSwitch(prefs, "모션 앞뒤 영상 확보", { prefs.fMotionClips }, "확인된 모션 앞뒤 1분 녹화를 받아 증거 패키지로") { prefs.fMotionClips = it }
+                Hint("조명 변화(구름·가로등·전조등)는 화면 전체 밝기를 맞춘 뒤 비교해 무시합니다. 두 번 연속 변화이거나 사람·차량이 잡혀야 알립니다. 2분 안의 녹화 썸네일을 먼저 쓰고, 없을 때만 대시캠 사진을 찍습니다.")
+            }
+        }
+
         // 2차 8 배터리 보호
         item {
             Panel("차 배터리 보호", trailing = { if (f.voltWarn) Tag("전압 낮음", c.warn) }) {

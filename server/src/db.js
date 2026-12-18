@@ -54,6 +54,8 @@ function open(dataDir) {
     );
     CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
   `);
+  // 이후에 더한 열(이미 있으면 오류 → 무시)
+  for (const q of ['ALTER TABLE trips ADD COLUMN tag TEXT', 'ALTER TABLE trips ADD COLUMN note TEXT']) { try { db.exec(q); } catch {} }
   const kvGet = db.prepare('SELECT v FROM kv WHERE k = ?');
   const kvSet = db.prepare('INSERT INTO kv(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v');
   db.kv = {
