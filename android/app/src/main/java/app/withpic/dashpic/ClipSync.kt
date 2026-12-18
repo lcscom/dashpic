@@ -473,16 +473,23 @@ class ClipSync(
     /** 대시캠 앨범: 종류 코드(1 충격, 4 주행, 2 주차)의 전체 녹화 목록, 최신 순. (목록, 실패 시 대시캠 응답) */
     fun album(code: String): Pair<List<Proto.CamFile>, String?> {
         if (prefs.camToken.isEmpty()) return emptyList<Proto.CamFile>() to "페어링 후 볼 수 있습니다"
+        // A810 전용 뷰어(Kino)처럼 -type에는 이름(Event/Normal/Parking)을 넣고, 안 되면 숫자 코드로 다시 시도.
+        // 카메라가 -type을 무시하고 전부 줄 수도 있어 응답의 type 필드로 거른다(parseFileList).
+        val name = Proto.FILE_TYPE_CODES.entries.firstOrNull { it.value == code }?.key
         val out = ArrayList<Proto.CamFile>()
         var err: String? = null
-        var start = 0
-        for (page in 0 until 30) {
-            val body = api.call("getfilelist.cgi", listOf("start" to "$start", "end" to "${start + 99}", "type" to code))
-            val fl = Proto.parseFileList(body, code)
-            if (fl.rc != Proto.RC_OK) { if (out.isEmpty()) err = "대시캠 응답: ${body?.take(200) ?: "없음"}"; break }
-            out += fl.files
-            if (fl.rawCount < 100) break
-            start += 100
+        for (t in listOfNotNull(name, code)) {
+            out.clear(); err = null
+            var start = 0
+            for (page in 0 until 30) {
+                val body = api.call("getfilelist.cgi", listOf("start" to "$start", "end" to "${start + 99}", "type" to t))
+                val fl = Proto.parseFileList(body, code)
+                if (fl.rc != Proto.RC_OK) { err = "대시캠 응답(-type=$t): ${body?.take(200) ?: "없음"}"; break }
+                out += fl.files
+                if (fl.rawCount < 100) break
+                start += 100
+            }
+            if (out.isNotEmpty()) { err = null; break }
         }
         Bus.log("대시캠 앨범(종류 $code): ${out.size}개" + (err?.let { " · $it" } ?: ""))
         return out.filter { nameRe.matches(it.name) }.distinctBy { it.url }.sortedByDescending { it.name.substring(2) } to err

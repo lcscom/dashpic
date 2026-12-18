@@ -431,9 +431,17 @@ private fun LivePlayer(prefs: Prefs, path: String, retryKey: Int, onRetry: () ->
     var status by remember(net, path, retryKey) { mutableStateOf("연결 중…") }
     var failed by remember(net, path, retryKey) { mutableStateOf(false) }
     // A810은 PLAY 요청 주소를 자기 Content-Base와 그대로 비교하는 것으로 보인다(실기기: :554 포함 주소로 PLAY 404) → 주소 형태를 바꿔 가며 시도
-    val cands = remember(path) { listOf("rtsp://${prefs.camHost}$path", "rtsp://${prefs.camHost}$path/", "rtsp://${prefs.camHost}:554$path/", "rtsp://${prefs.camHost}:554$path") }
+    // 먼저 DESCRIBE로 대시캠이 알려 주는 Content-Base를 받아 그 주소 그대로 재생한다(ExoPlayer는 PLAY를 재생 주소로 보낸다)
+    var candState by remember(net, path, retryKey) { mutableStateOf<List<String>?>(null) }
+    LaunchedEffect(net, path, retryKey) {
+        val cb = withContext(Dispatchers.IO) { Diag.contentBase(net, prefs.camHost, path) }
+        Bus.log("미리보기 Content-Base $path: ${cb ?: "없음"}")
+        candState = listOfNotNull(cb, cb?.trimEnd('/'), "rtsp://${prefs.camHost}$path", "rtsp://${prefs.camHost}$path/",
+            "rtsp://${prefs.camHost}:554$path/", "rtsp://${prefs.camHost}:554$path").distinct()
+    }
+    val cands = candState ?: run { LiveEmpty("대시캠 영상에 연결 중…"); return }
     var attempt by remember(net, path, retryKey) { mutableStateOf(0) }
-    val player = remember(net, path, retryKey, attempt) {
+    val player = remember(net, path, retryKey, attempt, cands) {
         ExoPlayer.Builder(ctx)
             .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(300, 2000, 250, 300).build())
             .build().apply {

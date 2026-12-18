@@ -131,6 +131,17 @@ object Diag {
 
     @Volatile private var skippedBytes = 0L
 
+    /** DESCRIBE 응답의 Content-Base(대시캠이 재생 요청에 기대하는 주소). 없으면 null */
+    fun contentBase(net: Network, host: String, path: String): String? = runCatching {
+        net.socketFactory.createSocket().use { s ->
+            s.soTimeout = 3000
+            s.connect(InetSocketAddress(host, 554), 2000)
+            s.getOutputStream().write("DESCRIBE rtsp://$host$path RTSP/1.0\r\nCSeq: 1\r\nAccept: application/sdp\r\nUser-Agent: DashPic\r\n\r\n".toByteArray())
+            val (head, _) = readResp(BufferedInputStream(s.getInputStream()))
+            Regex("(?i)content-base:\\s*(\\S+)").find(head)?.groupValues?.get(1)
+        }
+    }.getOrNull()
+
     private fun statusOf(head: String) = head.lineSequence().firstOrNull()?.trim()?.removePrefix("RTSP/1.0 ")?.takeIf { it.isNotEmpty() } ?: "응답 없음"
 
     /**
