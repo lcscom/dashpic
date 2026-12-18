@@ -209,6 +209,13 @@ object Proto {
         val url: String get() = path.trimEnd('/') + "/" + name
     }
 
+    /** 공식 앱 앨범의 썸네일: 같은 폴더 옆 ".s_<폴더>"의 <파일명>.THM (JPEG) — 예: //mnt/sd/Normal/Front → //mnt/sd/Normal/.s_Front/NO…F.THM */
+    fun thumbUrl(f: CamFile): String {
+        val p = f.path.trimEnd('/')
+        val i = p.lastIndexOf('/')
+        return p.substring(0, i + 1) + ".s_" + p.substring(i + 1) + "/" + f.name.substringBeforeLast('.') + ".THM"
+    }
+
     /** 이름 → 응답의 숫자 type 코드(A810 공식 앱) */
     val FILE_TYPE_CODES = mapOf("Normal" to "4", "Event" to "1", "Parking" to "2", "Lapse" to "8")
 

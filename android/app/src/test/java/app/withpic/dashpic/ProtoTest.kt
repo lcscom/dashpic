@@ -80,4 +80,9 @@ class ProtoTest {
         val order = items.sortedBy { Proto.pruneOrder(it.first, it.second) }.map { it.first.substring(18, 24) }
         assertEquals(listOf("000004", "000002", "000003", "000001"), order)
     }
+
+    @Test fun thumbnailUrlLikeOfficialAlbum() {
+        val f = Proto.CamFile("NO20260304-210826-000196F.MP4", "//mnt/sd/Normal/Front", 1L, "4", "", false)
+        assertEquals("//mnt/sd/Normal/.s_Front/NO20260304-210826-000196F.THM", Proto.thumbUrl(f))
+    }
 }

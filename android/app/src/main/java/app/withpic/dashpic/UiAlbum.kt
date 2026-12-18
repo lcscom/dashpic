@@ -48,6 +48,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -87,7 +89,7 @@ private fun pairUp(list: List<Proto.CamFile>): List<CamPair> =
 @Composable
 internal fun CamAlbum(st: UiState, prefs: Prefs, pad: PaddingValues) {
     val c = dc
-    var kind by rememberSaveable { mutableStateOf("1") }
+    var kind by rememberSaveable { mutableStateOf("4") }
     var reload by remember { mutableIntStateOf(0) }
     var playing by remember { mutableStateOf<CamPair?>(null) }
     val ready = st.camLinked && st.paired
@@ -102,7 +104,7 @@ internal fun CamAlbum(st: UiState, prefs: Prefs, pad: PaddingValues) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            listOf("1" to "충격", "4" to "주행", "2" to "주차").forEach { (k, l) ->
+            listOf("4" to "주행", "1" to "충격", "2" to "주차", "8" to "타임랩스").forEach { (k, l) ->
                 FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(l) }, modifier = Modifier.heightIn(min = 48.dp))
             }
             IconButton(onClick = { reload++ }, modifier = Modifier.size(48.dp)) { Icon(Icons.Filled.Refresh, "새로고침", tint = c.muted) }
@@ -124,7 +126,7 @@ internal fun CamAlbum(st: UiState, prefs: Prefs, pad: PaddingValues) {
                             Text(dayLabel(date) + "  ${list.size}건", color = c.muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.fillMaxWidth().background(c.bg).padding(top = 10.dp, bottom = 6.dp, start = 4.dp))
                         }
-                        items(list, key = { it.key }) { p -> AlbumRow(p, onPlay = { playing = p }) }
+                        items(list, key = { it.key }) { p -> AlbumRow(p, prefs.camHost, onPlay = { playing = p }) }
                     }
                 }
             }
@@ -147,20 +149,23 @@ private fun AlbumEmpty(msg: String, loading: Boolean = false) {
 }
 
 @Composable
-private fun AlbumRow(p: CamPair, onPlay: () -> Unit) {
+private fun AlbumRow(p: CamPair, host: String, onPlay: () -> Unit) {
     val c = dc
     var asked by remember(p.key) { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().background(c.card, CardShape).border(1.dp, c.line, CardShape).clickable(onClick = onPlay)
-            .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+            .padding(start = 10.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        CamThumb(p.front ?: p.rear, host)
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(p.time, color = c.txt, style = NumStyle.copy(fontSize = 18.sp))
                 Spacer(Modifier.width(8.dp))
-                Tag(when (p.kind) { "EV" -> "충격"; "PA" -> "주차"; else -> "주행" }, kindColor(p.kind))
             }
+            Spacer(Modifier.height(4.dp))
+            Tag(kindName(p.kind), kindColor(p.kind))
             Spacer(Modifier.height(4.dp))
             Text(listOfNotNull(p.front?.let { "전방" }, p.rear?.let { "후방" }).joinToString(" · ") + " · ${gb(p.size)}",
                 color = c.muted, fontSize = 12.sp)
@@ -218,7 +223,7 @@ private fun CamStreamPlayer(p: CamPair, prefs: Prefs, onClose: () -> Unit) {
                     Text("${p.date.substring(0, 4)}-${p.date.substring(4, 6)}-${p.date.substring(6, 8)} ${p.time}", color = Color.White, style = NumStyle.copy(fontSize = 17.sp))
                     Text("대시캠에서 바로 재생 · ${gb(cur.size ?: 0L)}", color = Color(0xFFB0B8C4), fontSize = 12.sp)
                 }
-                Tag(when (p.kind) { "EV" -> "충격"; "PA" -> "주차"; else -> "주행" }, kindColor(p.kind))
+                Tag(kindName(p.kind), kindColor(p.kind))
                 Spacer(Modifier.width(8.dp))
             }
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -238,5 +243,35 @@ private fun CamStreamPlayer(p: CamPair, prefs: Prefs, onClose: () -> Unit) {
             }
             Text(cur.name, color = Color(0xFF8A94A3), fontSize = 11.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp))
         }
+    }
+}
+
+private fun kindName(k: String) = when (k) { "EV" -> "충격"; "PA" -> "주차"; "NO" -> "주행"; else -> "타임랩스" }
+
+/** 썸네일은 대시캠 Wi-Fi로 받아 메모리에 보관(목록을 다시 열어도 다시 받지 않게) */
+private object ThumbCache { val lru = android.util.LruCache<String, androidx.compose.ui.graphics.ImageBitmap>(300) }
+
+@Composable
+private fun CamThumb(f: Proto.CamFile?, host: String) {
+    val c = dc
+    val url = f?.let { Proto.thumbUrl(it) }
+    val bmp by produceState(url?.let { ThumbCache.lru.get(it) }, url) {
+        if (url == null || value != null) return@produceState
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                val http = RelayService.instance?.links?.camHttp ?: return@runCatching null
+                http.newCall(okhttp3.Request.Builder().url("http://$host$url").build()).execute().use { r ->
+                    if (!r.isSuccessful) null
+                    else r.body?.bytes()?.let { b -> android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size) }
+                        ?.asImageBitmap()
+                }
+            }.getOrNull()
+        }?.also { ThumbCache.lru.put(url, it) }
+    }
+    Box(Modifier.width(112.dp).aspectRatio(16f / 9f).clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp)).background(c.card2),
+        contentAlignment = Alignment.Center) {
+        val b = bmp
+        if (b != null) androidx.compose.foundation.Image(b, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        else Icon(IcFilm, null, tint = c.muted, modifier = Modifier.size(22.dp))
     }
 }
