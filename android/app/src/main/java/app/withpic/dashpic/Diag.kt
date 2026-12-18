@@ -58,6 +58,7 @@ object Diag {
         // A810(DR2810)은 페어링 후에도 GPS 로그 파일이 보이지 않는다(2026-12-18 실기기) — 위치는 폰 GPS로 기록하므로 문제가 아니다
         out += DiagItem(if (gps != null) true else if (paired) null else false, "카메라 GPS 로그",
             gps?.let { "${it.first} (${it.second / 1024} KB)" } ?: if (paired) "이 대시캠에는 없음 — 위치는 폰 GPS로 기록(정상)" else "찾지 못함 — 페어링 후 다시 확인")
+        if (paired) out += albumChecks(prefs, links, api)
 
         // RTSP: 공식 앱처럼 먼저 라이브를 켜고(setremoteliveenable -enable=1), SDP의 비디오 트랙으로 판정
         if (paired) {
@@ -129,6 +130,60 @@ object Diag {
         return head.toString() to String(body, Charsets.ISO_8859_1)
     }
 
+    /**
+     * 앨범(공식 앱과 같은 녹화 목록) → 썸네일 → 실제 파일 받기까지 한 번에 점검.
+     * 앨범·자동 받기·업로드가 모두 이 세 단계에 기대므로, 어디서 막히는지 바로 보이게 한다.
+     */
+    private fun albumChecks(prefs: Prefs, links: Links, api: CamApi): List<DiagItem> {
+        val out = mutableListOf<DiagItem>()
+        var sample: Proto.CamFile? = null
+        val lines = mutableListOf<String>()
+        var anyOk = false
+        for ((name, code) in listOf("Normal" to "4", "Event" to "1")) {
+            var line = "$name: "
+            for (t in listOf(name, code)) {
+                val body = api.call("getfilelist.cgi", listOf("start" to "0", "end" to "9", "type" to t))
+                val fl = Proto.parseFileList(body, code)
+                if (fl.rc == Proto.RC_OK) {
+                    anyOk = true
+                    val other = fl.rawCount - fl.files.size
+                    line += "-type=$t → ${fl.files.size}개" + (if (other > 0) " (다른 종류 ${other}개 섞임)" else "") +
+                        (fl.files.firstOrNull()?.let { " · 예: ${it.path}/${it.name} ${(it.size ?: 0) / 1_000_000}MB" } ?: "")
+                    if (sample == null) sample = fl.files.firstOrNull()
+                    if (fl.files.isNotEmpty()) break
+                } else line += "-type=$t 거부(${Proto.rcText(fl.rc)}) ${body?.take(60) ?: ""} / "
+            }
+            lines += line
+        }
+        out += DiagItem(anyOk && sample != null, "앨범 목록(getfilelist)", lines.joinToString("\n"))
+        val f = sample ?: return out
+        val http = links.camHttp ?: return out
+        val host = prefs.camHost
+        // 썸네일(.s_폴더의 THM)
+        val thumb = Proto.thumbUrl(f)
+        out += runCatching {
+            http.newCall(okhttp3.Request.Builder().url("http://$host$thumb").build()).execute().use { r ->
+                val b = r.body?.bytes() ?: ByteArray(0)
+                val jpeg = b.size > 2 && b[0] == 0xFF.toByte() && b[1] == 0xD8.toByte()
+                DiagItem(r.code == 200 && jpeg, "앨범 썸네일", "HTTP ${r.code} · ${b.size / 1024}KB · ${if (jpeg) "JPEG" else "JPEG 아님"} · $thumb")
+            }
+        }.getOrElse { DiagItem(false, "앨범 썸네일", "오류 ${it.message?.take(80)} · $thumb") }
+        // 실제 파일 받기: 앞 2MB를 Range로 받아 속도 측정(이어받기 지원 여부 포함)
+        out += runCatching {
+            val t0 = System.nanoTime()
+            http.newCall(okhttp3.Request.Builder().url("http://$host${f.url}").header("Range", "bytes=0-2097151").build()).execute().use { r ->
+                var n = 0L
+                r.body?.byteStream()?.use { ins -> val buf = ByteArray(65536); while (true) { val k = ins.read(buf); if (k < 0 || n >= 2_097_152) break; n += k } }
+                val sec = (System.nanoTime() - t0) / 1e9
+                val mbps = if (sec > 0) n / 1e6 / sec else 0.0
+                DiagItem(r.code == 206 && n > 0, "클립 받기(대시캠 → 폰)",
+                    "HTTP ${r.code}${if (r.code == 206) " 이어받기 지원" else if (r.code == 200) " 이어받기 미지원" else ""} · ${n / 1024}KB를 %.1f초 · %.1f MB/s · 1분 클립(약 %.0fMB) 약 %.0f초".format(
+                        sec, mbps, (f.size ?: 0) / 1e6, if (mbps > 0) (f.size ?: 0) / 1e6 / mbps else 0.0))
+            }
+        }.getOrElse { DiagItem(false, "클립 받기(대시캠 → 폰)", "오류 ${it.message?.take(80)}") }
+        return out
+    }
+
     @Volatile private var skippedBytes = 0L
 
     /** DESCRIBE 응답의 Content-Base(대시캠이 재생 요청에 기대하는 주소). 없으면 null */
@@ -174,14 +229,14 @@ object Diag {
                 val gotTransport = Regex("(?i)transport:\\s*([^\\r\\n]+)").find(sHead)?.groupValues?.get(1)?.trim() ?: "-"
                 skippedBytes = 0
                 val contentBase = Regex("(?i)content-base:\\s*(\\S+)").find(dHead)?.groupValues?.get(1) ?: "없음"
-                out.write("PLAY $url RTSP/1.0\r\nCSeq: 3\r\nSession: $session\r\nRange: npt=0.000-\r\nUser-Agent: DashPic\r\n\r\n".toByteArray())
-                val p1 = statusOf(readResp(inp).first)
-                var pStatus = p1
-                var playNote = "PLAY(요청 주소) $p1"
-                if (!p1.startsWith("200") && base != url) {
-                    out.write("PLAY $base RTSP/1.0\r\nCSeq: 4\r\nSession: $session\r\nRange: npt=0.000-\r\nUser-Agent: DashPic\r\n\r\n".toByteArray())
+                val playUrl = Regex("(?i)content-base:\\s*(\\S+)").find(dHead)?.groupValues?.get(1) ?: url
+                out.write("PLAY $playUrl RTSP/1.0\r\nCSeq: 3\r\nSession: $session\r\nRange: npt=0.000-\r\nUser-Agent: DashPic\r\n\r\n".toByteArray())
+                var pStatus = statusOf(readResp(inp).first)
+                var playNote = "PLAY(Content-Base) $pStatus"
+                if (!pStatus.startsWith("200") && playUrl != url) {
+                    out.write("PLAY $url RTSP/1.0\r\nCSeq: 4\r\nSession: $session\r\nRange: npt=0.000-\r\nUser-Agent: DashPic\r\n\r\n".toByteArray())
                     pStatus = statusOf(readResp(inp).first)
-                    playNote += " · PLAY(Content-Base) $pStatus"
+                    playNote += " · PLAY(요청 주소) $pStatus"
                 }
                 playNote += " · Content-Base $contentBase"
                 if (!pStatus.startsWith("200")) return@runCatching false to "SETUP 200 · $playNote"
