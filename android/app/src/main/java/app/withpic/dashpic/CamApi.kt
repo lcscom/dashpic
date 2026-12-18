@@ -38,7 +38,7 @@ class CamApi(private val prefs: Prefs, private val http: () -> OkHttpClient?) {
             "getsystime.cgi", "getspeedunit.cgi", "getedogattr.cgi", "gettpmsinfo.cgi",
         )
         /** 무거워서 드물게 읽는 API */
-        val SLOW = listOf("getAllMenu.cgi", "getdvrlog.cgi")
+        val SLOW = listOf("getAllMenu.cgi", "getdvrlog.cgi", "getEdogVersion.cgi")
 
         /** 서버(원격)에서 실행을 허용하는 명령. 설정 변경·포맷·리셋·삭제는 막는다. Wi-Fi 비밀번호가 담긴 getwifi도 제외. */
         val REMOTE_ALLOW = (TELEMETRY + SLOW + listOf(

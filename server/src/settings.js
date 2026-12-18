@@ -32,8 +32,16 @@ const DEFAULTS = {
       tpmsLow: 180, tpmsHigh: 300, tpmsTemp: 75,           // 8 TPMS 경보
       personClips: true, personSnapSec: 0, personScore: 50, // 11 사람 감지
       personAlert: true,                    // 사람 감지 시 외부 푸시
+      // 2차
+      recHealth: true,                      // 1 녹화 멈춤 감시
+      approachVehicles: true,               // 5 주차 중 가까이 온 차량·이륜차도 알림
+      parkMaxHours: 24,                     // 8 주차 녹화 최대 시간(0 = 끔)
+      lowVolt: '',                          // 8 이 전압(V) 아래로 10분 → 경고, 30분 더 → 주차 녹화 끝냄(비우면 끔)
+      camGps: true,                         // 9 대시캠 GPS 기록으로 궤적 보완
+      cfgWatch: true,                       // 4 대시캠 설정 변경 감지 알림
     },
   },
+  scoreSpeedKmh: 110,   // 6 운전 점수의 과속 기준
   // 업데이트
   autoUpdate: true,
   updateBranch: 'main',
@@ -97,9 +105,14 @@ function validate(s) {
           tpmsLow: int(f.tpmsLow, 0, 1000, 'TPMS 낮음(kPa)'), tpmsHigh: int(f.tpmsHigh, 0, 1000, 'TPMS 높음(kPa)'), tpmsTemp: int(f.tpmsTemp, 0, 200, 'TPMS 온도(℃)'),
           personClips: !!f.personClips, personSnapSec: int(f.personSnapSec, 0, 3600, '주차 감시 주기(초)'), personScore: int(f.personScore, 20, 95, '사람 확신도(%)'),
           personAlert: !!f.personAlert,
+          recHealth: !!f.recHealth, approachVehicles: !!f.approachVehicles,
+          parkMaxHours: int(f.parkMaxHours, 0, 168, '주차 녹화 최대(시간)'),
+          lowVolt: (() => { const v = String(f.lowVolt ?? '').trim(); if (v && !(/^\d{1,2}(\.\d)?$/.test(v) && +v >= 10 && +v <= 15)) throw new Error('저전압 기준: 10~15V(또는 비움)'); return v; })(),
+          camGps: !!f.camGps, cfgWatch: !!f.cfgWatch,
         };
       })(),
     },
+    scoreSpeedKmh: int(s.scoreSpeedKmh, 60, 200, '운전 점수 과속 기준(km/h)'),
     autoUpdate: !!s.autoUpdate,
     updateBranch: /^[\w./-]{1,60}$/.test(s.updateBranch || '') ? s.updateBranch : 'main',
   };

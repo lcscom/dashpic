@@ -4,7 +4,11 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import org.json.JSONArray
 import org.json.JSONObject
@@ -45,6 +49,22 @@ class Features(
     /** 원격·화면에서 직접 켠/끈 조용한 모드(다시 움직일 때까지 자동 판단보다 우선) */
     @Volatile var manualQuiet: Boolean? = null
     private var lastEventCount = -1
+    // 2차
+    private val bg = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val evidence: MutableSet<String> = java.util.Collections.synchronizedSet(LinkedHashSet(prefs.fEvidence.split(',').filter { it.isNotBlank() }))
+    private var lastRecCheck = 0L
+    private var lastRecIndex = 0L
+    private var movingSince = 0L
+    private var recAlertFor = 0L
+    private var lastCfgBackup = 0L
+    @Volatile private var touchedAt = 0L
+    private var cfgLink: android.net.Network? = null
+    private var parkStopped = false
+    private var lowSince = 0L
+    private var lowWarned = false
+    private var lastCamGps = 0L
+    private val seenPeople = ArrayList<FeatLogic.Seen>()
+    @Volatile private var lastHitAt = 0L
 
     private fun set(f: (FeatState) -> FeatState) = Bus.set { it.copy(feat = f(it.feat)) }
     private val camOk get() = links.camHttp != null && prefs.camToken.isNotEmpty()
@@ -160,13 +180,209 @@ class Features(
         val sd = FeatLogic.sdUsage(tel["getsdstate"])
         set { it.copy(tpms = tires, tpmsWarn = warn, sd = sd?.let { (u, t) -> "${u * 100 / t}% 사용 (${u}/${t})" } ?: tel["getsdstate"]?.take(120)) }
 
-        // 11 주차 중 주기 스냅샷으로 사람 감지
-        val every = prefs.fPersonSnapSec * 1000
-        if (parked && every > 0 && now - lastAutoSnap >= every) {
+        // 7 단속 안내 상태
+        set { it.copy(edog = FeatLogic.switches("edog_", tel["getedogattr"]),
+            edogVer = tel["getEdogVersion"]?.let { v -> Regex("[0-9][0-9A-Za-z._-]{2,30}").find(v)?.value ?: v.take(30) }) }
+
+        recHealth(now, kmh)
+        battery(now, parked, stoppedMs)
+        if (!parked) { parkStopped = false; lowSince = 0; lowWarned = false; synchronized(seenPeople) { seenPeople.clear() } }
+
+        // 4 설정 백업: 대시캠이 새로 연결될 때·하루 한 번·대시픽이 설정을 바꾼 30초 뒤
+        if (links.cam != cfgLink) { cfgLink = links.cam; cfgBackup("connect") }
+        else if (now - lastCfgBackup > 24 * 3600_000L) cfgBackup("daily")
+        else if (touchedAt > 0 && now - touchedAt > 30_000) { touchedAt = 0; cfgBackup("after-change") }
+
+        // 9 대시캠 GPS 기록으로 궤적 보완(10분마다)
+        if (prefs.fCamGps && now - lastCamGps > 10 * 60_000L) { lastCamGps = now; camGpsSync() }
+
+        // 11·5 주차 중 주기 스냅샷: 사람·가까운 차량. 감지 직후 5분은 20초마다
+        val every = if (now - lastHitAt < 5 * 60_000L) 20_000L else prefs.fPersonSnapSec * 1000
+        if (parked && prefs.fPersonSnapSec > 0 && now - lastAutoSnap >= every) {
             lastAutoSnap = now
             snapshot("주차 감시", personAlertOnly = true)
         }
     }
+
+    /** 대시캠 설정을 바꾼 뒤 부른다 → 30초 뒤 '대시픽이 바꾼 것'으로 백업(변경 감지 알림에서 제외) */
+    private fun touched() { touchedAt = System.currentTimeMillis() }
+
+    // ======================= 1 녹화 건강 =======================
+    private fun recHealth(now: Long, kmh: Double?) {
+        if ((kmh ?: 0.0) >= 10) { if (movingSince == 0L) movingSince = now } else movingSince = 0
+        if (!prefs.fRecHealth || now - lastRecCheck < 60_000) return
+        lastRecCheck = now
+        val fr = runCatching { clips().ends("4") }.getOrDefault(emptyList())
+        val rr = runCatching { clips().ends("8") }.getOrDefault(emptyList())
+        val fs = fr.mapNotNull { FeatLogic.clipEpoch(it.name) }.sorted()
+        val rs = rr.mapNotNull { FeatLogic.clipEpoch(it.name) }.sorted()
+        val nowSec = now / 1000
+        val moving = if (movingSince == 0L) 0 else (now - movingSince) / 1000
+        val newestF = fs.lastOrNull(); val newestR = rs.lastOrNull()
+        val stallF = FeatLogic.recStalled(moving, newestF, nowSec)
+        val stallR = !stallF && newestF != null && newestR != null && newestF - newestR > 180 && moving >= 180
+        val hm = { t: Long -> java.time.LocalTime.ofSecondOfDay(((t + java.util.TimeZone.getDefault().getOffset(t * 1000) / 1000) % 86400 + 86400) % 86400).toString().take(8) }
+        val msg = when {
+            fs.isEmpty() -> "녹화 목록 없음"
+            stallF -> "전방 녹화 멈춤 의심 · 마지막 ${hm(newestF!!)}"
+            stallR -> "후방 녹화 멈춤 의심 · 마지막 ${hm(newestR!!)}"
+            else -> "녹화 정상 · 최신 ${hm(newestF!!)}"
+        }
+        set { it.copy(rec = msg, recWarn = stallF || stallR) }
+        val key = if (stallF) newestF!! else if (stallR) -newestR!! else 0
+        if ((stallF || stallR) && key != recAlertFor) {
+            recAlertFor = key
+            event("rec", msg, "주행 중인데 대시캠에 새 녹화 파일이 생기지 않습니다. SD 카드·전원을 확인하세요. 폰·웹에서 '녹화 다시 시작'을 누를 수 있습니다.", level = "warn", silent = false)
+        }
+        if (now - lastRecIndex > 10 * 60_000L && (fs.isNotEmpty() || rs.isNotEmpty())) {
+            lastRecIndex = now
+            send(JSONObject().put("t", "recindex").put("F", JSONArray(fs)).put("R", JSONArray(rs)))
+        }
+    }
+
+    fun restartRecording(): String {
+        val r = api.call("record.cgi", listOf("cmd" to "start"))
+        val msg = if (ok(r)) "녹화 시작 요청 완료" else "녹화 시작 실패: ${Proto.rcText(Proto.resultCode(r))} ${r?.take(80) ?: ""}"
+        event("rec", "녹화 다시 시작", msg)
+        lastRecCheck = 0
+        return msg
+    }
+
+    // ======================= 8 배터리 보호 =======================
+    private fun battery(now: Long, parked: Boolean, stoppedMs: Long?) {
+        val v = FeatLogic.voltage(Bus.state.value.telemetryFull["getusbsupplystate"])
+        val th = prefs.fLowVolt.toDoubleOrNull()
+        val low = v != null && th != null && v < th
+        set { it.copy(volt = v?.let { x -> "%.1fV".format(x) }, voltWarn = low) }
+        if (!parked || parkStopped) return
+        val hours = prefs.fParkMaxHours
+        if (hours > 0 && (stoppedMs ?: 0) >= hours * 3600_000L) {
+            stopParking("주차 ${hours}시간이 지나 주차 녹화를 끝냈습니다(차 배터리 보호)")
+            return
+        }
+        if (low) {
+            if (lowSince == 0L) lowSince = now
+            if (!lowWarned && now - lowSince >= 10 * 60_000L) { lowWarned = true; event("battery", "차 배터리 전압 낮음 ${"%.1f".format(v)}V", "30분 더 낮으면 주차 녹화를 끝냅니다", level = "warn", silent = false) }
+            if (now - lowSince >= 40 * 60_000L) stopParking("배터리 전압이 40분째 ${th}V 아래라 주차 녹화를 끝냈습니다")
+        } else lowSince = 0
+    }
+
+    private fun stopParking(why: String) {
+        val r = api.call("stopparkingrec.cgi")
+        parkStopped = true
+        event("battery", if (ok(r)) "주차 녹화 종료" else "주차 녹화 종료 실패", if (ok(r)) why else "${Proto.rcText(Proto.resultCode(r))} — $why", level = "warn", silent = false)
+    }
+
+    // ======================= 4 설정 백업·복원 =======================
+    fun cfgBackup(reason: String): String {
+        lastCfgBackup = System.currentTimeMillis()
+        val data = JSONObject()
+        for (cgi in listOf("getAllMenu.cgi", "getadasattr.cgi", "getparkingattr.cgi", "getedogattr.cgi", "getspeedunit.cgi", "getgpswartermarkctrl.cgi")) {
+            val b = api.call(cgi) ?: continue
+            if (ok(b)) data.put(cgi, b.take(20_000))
+        }
+        if (data.length() == 0) return "대시캠 설정을 읽지 못함"
+        send(JSONObject().put("t", "camcfg").put("reason", reason).put("data", data))
+        val msg = "${data.length()}종 백업(${if (reason == "manual") "수동" else reason})"
+        set { it.copy(cfgBackup = msg) }
+        return msg
+    }
+
+    /** 서버에서 고른 항목만 되돌린다(정차 중에만). 모르는 키·형식 오류는 건너뜀 */
+    fun restore(items: JSONArray): String {
+        val (kmh, _, _) = motion()
+        if ((kmh ?: 0.0) >= 3) return "주행 중에는 복원하지 않습니다"
+        val out = ArrayList<String>()
+        for (i in 0 until items.length()) {
+            val o = items.optJSONObject(i) ?: continue
+            val k = o.optString("key"); val v = o.optString("value")
+            val cgi = FeatLogic.restoreCgi(k)
+            if (cgi == null || !Regex("^[\\w.-]{0,16}$").matches(v)) { out += "$k 건너뜀"; continue }
+            val r = api.call(cgi, listOf(k to v))
+            out += "$k=$v ${if (ok(r)) "OK" else Proto.rcText(Proto.resultCode(r))}"
+        }
+        touched()
+        val msg = out.joinToString(", ")
+        event("camcfg", "대시캠 설정 복원", msg)
+        return msg
+    }
+
+    // ======================= 7 단속 안내 =======================
+    fun setEdog(key: String, on: Boolean): String {
+        if (key !in setOf("edog_on", "edog_photo_enable", "edog_ratelimit_enable", "edog_roadconditions_enable")) return "알 수 없는 항목"
+        val r = api.call("setedogattr.cgi", listOf(key to if (on) "1" else "0"))
+        touched()
+        if (ok(r)) set { it.copy(edog = it.edog + (key to if (on) "1" else "0")) }
+        return if (ok(r)) "$key ${if (on) "켬" else "끔"}" else "실패: ${Proto.rcText(Proto.resultCode(r))}"
+    }
+
+    // ======================= 9 대시캠 GPS 보완 =======================
+    private fun camGpsSync() {
+        val body = api.call("getgpsfilelist.cgi")
+        var files = FeatLogic.gpsFiles(body)
+        if (files.isEmpty()) {
+            files = Proto.parseFileList(body).files.map { it.url }
+        }
+        if (files.isEmpty()) { set { it.copy(camGps = "GPS 기록 파일 없음") }; Bus.log("대시캠 GPS 목록: ${body?.take(200) ?: "응답 없음"}"); return }
+        var pts = 0
+        val batch = JSONArray()
+        for (path in files.sorted().takeLast(2)) {
+            val bytes = api.range(if (path.startsWith("/")) path else "/$path", 0, 4L shl 20) ?: continue
+            for (line in String(bytes, Charsets.ISO_8859_1).lineSequence()) {
+                val p = FeatLogic.parseRmc(line)
+                val g = if (p != null) null else Proto.parseGpsLine(line)
+                val o = when {
+                    p != null -> JSONObject().put("t", "gps").put("src", "cam").put("ts", p.ts).put("fix", true).put("lat", p.lat).put("lon", p.lon)
+                        .put("kmh", p.kmh ?: JSONObject.NULL).put("clip", JSONObject.NULL).put("raw", JSONObject.NULL)
+                    g != null && g.fix -> JSONObject().put("t", "gps").put("src", "cam").put("ts", g.ts).put("fix", true).put("lat", g.lat).put("lon", g.lon)
+                        .put("kmh", g.speedKmh ?: JSONObject.NULL).put("clip", g.clip ?: JSONObject.NULL).put("raw", JSONObject.NULL)
+                    else -> null
+                } ?: continue
+                batch.put(o); pts++
+                if (batch.length() >= 300) { send(JSONObject().put("t", "batch").put("items", JSONArray(batch.toString()))); while (batch.length() > 0) batch.remove(0) }
+                if (pts >= 5000) break
+            }
+        }
+        if (batch.length() > 0) send(JSONObject().put("t", "batch").put("items", batch))
+        val msg = if (pts > 0) "${pts}점 보완(파일 ${files.size}개)" else "기록 형식을 읽지 못함(파일 ${files.size}개)"
+        if (pts == 0) Bus.log("대시캠 GPS 파일 형식 미확인: ${files.take(2)}")
+        set { it.copy(camGps = msg) }
+    }
+
+    // ======================= 2·10 증거 =======================
+    private fun saveEvidence() { prefs.fEvidence = synchronized(evidence) { evidence.toList().takeLast(300).joinToString(",") } }
+
+    /** 시각 [a,b](epoch 초)와 겹치는 주행 클립(전·후방)을 바로 받고, 받으면 정책·한도와 상관없이 서버로 */
+    private fun fetchRange(a: Long, b: Long): Int {
+        var n = 0
+        for (code in listOf("4", "8")) {
+            for (f in runCatching { clips().ends(code) }.getOrDefault(emptyList())) {
+                val t = FeatLogic.clipEpoch(f.name) ?: continue
+                if (t + 60 < a || t > b) continue
+                if (!evidence.add(f.name)) continue
+                n++
+                val local = clips().localFile(f.name)
+                if (local.exists() && (f.size == null || local.length() == f.size)) clips().requestUpload(listOf(f.name)) else clips().fetchNow(f)
+            }
+        }
+        saveEvidence()
+        return n
+    }
+
+    /** 10 지금 보존: 앞 2분·뒤 1분 주행 영상. 녹화 중인 파일은 끝난 뒤(75초 후) 한 번 더 */
+    fun preserve(source: String): String {
+        if (!camOk) return "대시캠 미연결 — 서버에 보존 시각만 기록"
+            .also { send(JSONObject().put("t", "preserve").put("ts", System.currentTimeMillis() / 1000).put("source", source)) }
+        val t = System.currentTimeMillis() / 1000
+        send(JSONObject().put("t", "preserve").put("ts", t).put("source", source))
+        val n = fetchRange(t - 120, t)
+        bg.launch { delay(75_000); val m = fetchRange(t - 120, t + 60); if (m > 0) Bus.log("지금 보존: 이어서 ${m}개 받기") }
+        val msg = "지금 보존: ${n}개 받는 중(1분 뒤 이어서)"
+        set { it.copy(preserve = msg) }
+        Bus.set { it.copy(toast = "앞뒤 영상을 보존합니다") }
+        return msg
+    }
+
 
     private fun reportState() {
         val f = Bus.state.value.feat
@@ -174,6 +390,8 @@ class Features(
             .put("quiet", f.quiet).put("clock", f.clock ?: JSONObject.NULL).put("parkGuard", f.parkGuard ?: JSONObject.NULL)
             .put("tpms", JSONArray(f.tpms.map { JSONObject().put("pos", it.pos).put("press", it.press ?: JSONObject.NULL).put("temp", it.temp ?: JSONObject.NULL) }))
             .put("tpmsWarn", f.tpmsWarn ?: JSONObject.NULL).put("sd", f.sd ?: JSONObject.NULL).put("detector", f.detector)
+            .put("rec", f.rec ?: JSONObject.NULL).put("recWarn", f.recWarn).put("volt", f.volt ?: JSONObject.NULL).put("voltWarn", f.voltWarn)
+            .put("camGps", f.camGps ?: JSONObject.NULL).put("edog", JSONObject(f.edog as Map<*, *>)).put("edogVer", f.edogVer ?: JSONObject.NULL)
         val key = o.toString()
         if (key != lastFeatSent) { lastFeatSent = key; send(o) }
     }
@@ -198,6 +416,7 @@ class Features(
 
     // ======================= 4 주차 감시 =======================
     fun applyParking(): String {
+        touched()
         val notes = ArrayList<String>()
         val wire = api.call("getparkingwire.cgi")
         notes += "상시전원선 ${Proto.jsonField(wire ?: "", "parkingwire").ifEmpty { wire?.take(40) ?: "?" }}"
@@ -216,6 +435,7 @@ class Features(
 
     private fun setAdas(ch: Map<String, String>): String {
         if (ch.isEmpty()) return "바꿀 항목 없음"
+        touched()
         val res = ch.map { (k, v) ->
             val r = api.call("setadasattr.cgi", listOf(k to v))
             "$k=$v ${if (ok(r)) "OK" else Proto.rcText(Proto.resultCode(r))}"
@@ -317,11 +537,35 @@ class Features(
         return sendImage(bmp, source, note, personOnly).also { bmp.recycle() }
     }
 
-    /** 감지 → (사람 있으면 상자 그림) → 폰에 저장 → 서버로 */
+    /** 감지(사람 + 주차 감시면 가까운 차량) → 있으면 상자 그림 → 폰에 저장 → 서버로 */
     private fun sendImage(bmp: Bitmap, source: String, note: String, personOnly: Boolean, clip: String? = null): SnapInfo? {
-        val hits = detector.detect(bmp, prefs.fPersonScore / 100f)
+        val parkWatch = source == "주차 감시"
+        val base = prefs.fPersonScore / 100f
+        val min = if (parkWatch) FeatLogic.nightScore(base, LocalDateTime.now().hour) else base
+        val hits = detector.detect(bmp, min).filter { h ->
+            h.isPerson || (prefs.fApproachVehicles && (parkWatch || source == "폰" || source == "원격") &&
+                FeatLogic.nearVehicle(h.box.left, h.box.top, h.box.right, h.box.bottom, bmp.width, bmp.height))
+        }
         set { it.copy(detector = detector.status) }
         if (personOnly && hits.isEmpty()) return null
+        return sendHits(bmp, hits, source, note, clip)
+    }
+
+    private fun sendHits(bmp: Bitmap, hits: List<PersonDetector.Hit>, source: String, note: String, clip: String? = null): SnapInfo? {
+        val people = hits.filter { it.isPerson }
+        val vehicles = hits.size - people.size
+        // 5 반복 접근: 같은 자리(화면 비율)에 10분 안 3번째
+        val nowSec = System.currentTimeMillis() / 1000
+        var repeat = false
+        synchronized(seenPeople) {
+            for (h in people) {
+                val cx = h.box.centerX() / bmp.width; val cy = h.box.centerY() / bmp.height
+                if (FeatLogic.isRepeat(seenPeople, nowSec, cx, cy)) repeat = true
+                seenPeople += FeatLogic.Seen(nowSec, cx, cy)
+            }
+            seenPeople.removeAll { nowSec - it.ts > 600 }
+        }
+        if (hits.isNotEmpty()) lastHitAt = System.currentTimeMillis()
         val img = if (hits.isNotEmpty()) detector.annotate(bmp, hits) else bmp
         val scaled = if (img.width > 1280) Bitmap.createScaledBitmap(img, 1280, img.height * 1280 / img.width, true) else img
         val bos = ByteArrayOutputStream()
@@ -334,13 +578,13 @@ class Features(
         runCatching { File(snapDir, name).writeBytes(jpg) }
         pruneSnaps()
         val best = hits.maxOfOrNull { it.score } ?: 0f
-        val info = SnapInfo(File(snapDir, name).absolutePath, ts / 1000, source, hits.size, (best * 100).toInt(), note)
+        val info = SnapInfo(File(snapDir, name).absolutePath, ts / 1000, source, people.size, (best * 100).toInt(), note, vehicles, repeat)
         set { f -> f.copy(snap = if (source == "사람 감지(클립)") f.snap ?: info else info,
             persons = if (hits.isNotEmpty()) (listOf(info) + f.persons).take(30) else f.persons) }
         send(JSONObject().put("t", "snap").put("ts", ts / 1000).put("source", source).put("note", note)
-            .put("persons", hits.size).put("score", (best * 100).toInt()).put("clip", clip ?: JSONObject.NULL)
+            .put("persons", people.size).put("vehicles", vehicles).put("repeat", repeat).put("score", (best * 100).toInt()).put("clip", clip ?: JSONObject.NULL)
             .put("jpg", Base64.encodeToString(jpg, Base64.NO_WRAP)))
-        if (hits.isNotEmpty()) Bus.log("사람 감지 ${hits.size}명(최고 ${(best * 100).toInt()}%) — $source $note")
+        if (hits.isNotEmpty()) Bus.log("감지: 사람 ${people.size} · 차량 $vehicles${if (repeat) " · 반복 접근" else ""}(최고 ${(best * 100).toInt()}%) — $source $note")
         return info
     }
 
@@ -354,12 +598,23 @@ class Features(
 
     /** 1·11 충격·주차 클립을 받은 직후: 영상에서 사람 찾기 → 있으면 장면을 서버로(알림) */
     fun onClipDownloaded(f: File) {
-        if (!prefs.fPersonClips) return
+        if (f.name in evidence) clips().requestUpload(listOf(f.name))
         val k = f.name.take(2)
-        if (k != "EV" && k != "PA") return
-        val r = detector.scanVideo(f, prefs.fPersonScore / 100f) ?: return
-        val (frame, _) = r
-        sendImage(frame, "사람 감지(클립)", "${if (k == "EV") "충격" else "주차"} 클립 ${f.name}", personOnly = true, clip = f.name)
+        // 2 충격(전방)을 받으면 같은 시각 앞뒤 주행 클립도 바로 받아 증거로 묶는다(루프 녹화로 지워지기 전에)
+        if (k == "EV" && f.name.endsWith("F.MP4") && camOk) {
+            FeatLogic.clipEpoch(f.name)?.let { t ->
+                val n = fetchRange(t - 90, t + 60)
+                if (n > 0) Bus.log("충격 앞뒤 주행 클립 ${n}개 받기(증거 패키지)")
+                bg.launch { delay(75_000); fetchRange(t - 90, t + 60) }
+            }
+        }
+        if (!prefs.fPersonClips || (k != "EV" && k != "PA")) return
+        val vehicles = k == "PA" && prefs.fApproachVehicles
+        val r = detector.scanVideo(f, prefs.fPersonScore / 100f) { h, w, hh ->
+            h.isPerson || (vehicles && FeatLogic.nearVehicle(h.box.left, h.box.top, h.box.right, h.box.bottom, w, hh))
+        } ?: return
+        val (frame, hits) = r
+        sendHits(frame, hits, "사람 감지(클립)", "${if (k == "EV") "충격" else "주차"} 클립 ${f.name}", clip = f.name)
         frame.recycle()
     }
 
@@ -412,6 +667,11 @@ class Features(
             if (ok(r)) { prefs.fQuietApplied = on; manualQuiet = on; set { it.copy(quiet = on) } }
             JSONObject().put("ok", ok(r)).put("result", Proto.rcText(Proto.resultCode(r)))
         }
+        "preserve" -> JSONObject().put("ok", true).put("result", preserve("원격"))
+        "record" -> if (!camOk) err() else JSONObject().put("ok", true).put("result", restartRecording())
+        "edog" -> if (!camOk) err() else JSONObject().put("ok", true).put("result", setEdog(o.optString("key"), o.optBoolean("on")))
+        "restore" -> if (!camOk) err() else JSONObject().put("ok", true).put("result", restore(o.optJSONArray("items") ?: JSONArray()))
+        "cfgbackup" -> if (!camOk) err() else JSONObject().put("ok", true).put("result", cfgBackup("manual"))
         else -> null
     }
 

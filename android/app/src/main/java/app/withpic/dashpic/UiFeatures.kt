@@ -134,7 +134,10 @@ internal fun FeaturesScreen(st: UiState, prefs: Prefs, pad: PaddingValues) {
                     if (f.parked) Tag("주차 중", c.accent)
                 }
                 if (prefs.managed) Hint("스위치·기준값은 웹 관리 UI(관리 → 기능)에서 바꿉니다. 아래 버튼은 여기서 바로 실행됩니다.")
-                Hint("대시캠 설정을 바꾸는 버튼(ADAS·주차·소리·시계·SD)은 차를 세운 뒤 누르세요.")
+                Button({ exec("지금 보존") { it.preserve("폰") } }, Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = c.bad)) { Text("지금 보존 (앞 2분·뒤 1분)", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
+                f.preserve?.let { Hint(it) }
+                Hint("대시캠 설정을 바꾸는 버튼(ADAS·주차·소리·시계·SD)은 차를 세운 뒤 누르세요. 운전 중에는 알림의 '지금 보존'을 쓰세요.")
                 f.busy?.let { Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)); Text("$it…", color = c.muted, fontSize = 13.sp) } }
                 result?.let { Mono(it) }
             }
@@ -155,6 +158,7 @@ internal fun FeaturesScreen(st: UiState, prefs: Prefs, pad: PaddingValues) {
                 }
                 Hint("감지 모델: ${f.detector}")
                 FSwitch(prefs, "충격·주차 클립에서 사람 찾기", { prefs.fPersonClips }, "받은 클립의 장면 4개를 폰에서 분석해 사람이 있으면 서버로 알림") { prefs.fPersonClips = it }
+                FSwitch(prefs, "가까이 온 차량·이륜차도 감지", { prefs.fApproachVehicles }, "주차 중 화면 아래쪽에 크게 잡힌 차량만(지나가는 차 제외). 같은 자리에 10분 안 3번 잡힌 사람은 '반복 접근'") { prefs.fApproachVehicles = it }
                 Text("주차 중 자동 감시(스냅샷 주기)", color = c.txt, fontSize = 15.sp)
                 if (prefs.managed) Kv("주기", if (snapSec == 0L) "끔" else "${snapSec}초", locked = true)
                 else Buttons { listOf(0L to "끔", 60L to "1분", 300L to "5분", 900L to "15분").forEach { (v, l) -> FilterChip(snapSec == v, { snapSec = v; prefs.fPersonSnapSec = v }, { Text(l) }) } }
@@ -170,7 +174,8 @@ internal fun FeaturesScreen(st: UiState, prefs: Prefs, pad: PaddingValues) {
                             SnapImage(p.file, Modifier.width(120.dp).aspectRatio(16f / 9f))
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
-                                Text("사람 ${p.persons}명 · ${p.score}%", color = c.warn, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                Text((if (p.repeat) "반복 접근 · " else "") + listOfNotNull(if (p.persons > 0) "사람 ${p.persons}" else null, if (p.vehicles > 0) "차량 ${p.vehicles}" else null).joinToString(" · ") + " · ${p.score}%",
+                                    color = if (p.repeat) c.bad else c.warn, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                                 Text("${timeOf(p.ts)} · ${p.source}", color = c.muted, fontSize = 12.sp)
                                 Text(p.note, color = c.muted, fontSize = 12.sp, maxLines = 1)
                             }
@@ -201,6 +206,15 @@ internal fun FeaturesScreen(st: UiState, prefs: Prefs, pad: PaddingValues) {
             }
         }
 
+        // 2차 1 녹화 건강
+        item {
+            Panel("녹화 건강 감시", trailing = { if (f.recWarn) Tag("확인 필요", c.bad) }) {
+                Kv("상태", f.rec ?: "확인 전")
+                FSwitch(prefs, "녹화 멈춤 알림", { prefs.fRecHealth }, "주행 중인데 새 녹화 파일이 3분 넘게 안 생기면 알림. 녹화 공백은 웹 주행 리포트에 표시") { prefs.fRecHealth = it }
+                Act("녹화 다시 시작", enabled = ready) { exec("녹화 다시 시작") { it.restartRecording() } }
+            }
+        }
+
         // 4 주차 감시
         item {
             Panel("④ 주차 감시 매니저", trailing = { f.parkGuard?.let { Tag("적용됨", c.ok) } }) {
@@ -214,6 +228,20 @@ internal fun FeaturesScreen(st: UiState, prefs: Prefs, pad: PaddingValues) {
                 f.parkGuard?.let { Mono(it) }
                 Act("지금 적용", enabled = ready) { exec("주차 감시 적용") { it.applyParking() } }
                 Hint("감도·전압 값의 범위는 A810에서 아직 확인하지 않았습니다. 홈의 대시캠 정보(getparkingattr)에 나오는 값을 기준으로 넣으세요.")
+            }
+        }
+
+        // 2차 8 배터리 보호
+        item {
+            Panel("차 배터리 보호", trailing = { if (f.voltWarn) Tag("전압 낮음", c.warn) }) {
+                Kv("대시캠 전원 전압", f.volt ?: "대시캠이 알려 주지 않음")
+                FNum(prefs, "주차 녹화 최대(0=끔)", { prefs.fParkMaxHours }, "시간") { prefs.fParkMaxHours = it.coerceIn(0, 168) }
+                if (prefs.managed) Kv("저전압 기준", prefs.fLowVolt.ifBlank { "끔" }, locked = true)
+                else {
+                    var lv by remember { mutableStateOf(prefs.fLowVolt) }
+                    Field("저전압 기준(V, 비우면 끔)", lv) { v -> lv = v.filter { ch -> ch.isDigit() || ch == '.' }.take(5); prefs.fLowVolt = lv }
+                }
+                Hint("기준 아래로 10분이면 경고, 30분 더 이어지면 주차 녹화를 끝냅니다(stopparkingrec).")
             }
         }
 
@@ -239,6 +267,27 @@ internal fun FeaturesScreen(st: UiState, prefs: Prefs, pad: PaddingValues) {
                 FSwitch(prefs, "연결될 때·6시간마다 자동", { prefs.fAutoTime }, "5초 넘게 어긋나면 폰 시각으로 맞춥니다(공식 앱과 같은 setsystime)") { prefs.fAutoTime = it }
                 Kv("상태", f.clock ?: "아직 확인 전")
                 Act("지금 맞추기", enabled = ready) { exec("시계") { it.syncClock(manual = true) } }
+            }
+        }
+
+        // 2차 7 단속 카메라 안내
+        item {
+            Panel("단속 카메라 안내", trailing = { f.edogVer?.let { Tag("DB $it", c.muted) } }) {
+                if (f.edog.isEmpty()) Hint("대시캠이 단속 안내 설정을 알려 주지 않았습니다(연결 후 잠시 기다리세요).")
+                listOf("edog_on" to "단속 안내", "edog_photo_enable" to "카메라 위치 안내", "edog_ratelimit_enable" to "제한 속도 안내", "edog_roadconditions_enable" to "도로 상황 안내").forEach { (k, l) ->
+                    f.edog[k]?.let { v -> Toggle(l, v == "1") { on -> exec(l) { fe -> fe.setEdog(k, on) } } }
+                }
+            }
+        }
+
+        // 2차 4 설정 백업 · 9 대시캠 GPS
+        item {
+            Panel("대시캠 설정 백업 · GPS 보완") {
+                Kv("설정 백업", f.cfgBackup ?: "연결되면 자동")
+                FSwitch(prefs, "설정 변경 감지 알림", { prefs.fCfgWatch }, "대시픽이 바꾸지 않은 변경(초기화·공식 앱 조작)을 알림. 복원은 웹 관리 → 대시캠 설정 이력") { prefs.fCfgWatch = it }
+                Act("지금 백업", enabled = ready) { exec("설정 백업") { it.cfgBackup("manual") } }
+                Kv("대시캠 GPS", f.camGps ?: "확인 전")
+                FSwitch(prefs, "대시캠 GPS 기록으로 궤적 보완", { prefs.fCamGps }, "폰 GPS가 없던 구간을 대시캠 기록으로 채웁니다(10분마다)") { prefs.fCamGps = it }
             }
         }
 
@@ -291,8 +340,8 @@ internal fun FeaturesScreen(st: UiState, prefs: Prefs, pad: PaddingValues) {
 
         // 10 주행 리포트
         item {
-            Panel("⑩ 주행 리포트") {
-                Hint("주행이 끝나면 서버가 경로·거리·최고 속도·충격·사람 감지·알림을 주행별로 묶어 보여 줍니다.")
+            Panel("⑩ 주행 리포트 · 운전 점수 · 증거 패키지") {
+                Hint("주행이 끝나면 서버가 경로·거리·운전 점수(급가속·급감속·급회전·과속)·녹화 공백·충격·감지를 주행별로 보여 줍니다. 충격과 '지금 보존'은 앞뒤 영상을 묶은 증거 패키지가 되고, 웹에서 기한 있는 공유 링크를 만들 수 있습니다.")
                 Act("웹에서 열기") { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(prefs.serverUrl.trimEnd('/') + "/#trips"))) } }
             }
         }

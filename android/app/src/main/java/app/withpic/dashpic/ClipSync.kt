@@ -657,6 +657,9 @@ class ClipSync(
     }
 
     /** 목록의 첫 페이지와 마지막 페이지(카운트를 알면) — 오래된 순/최신 순 어느 쪽이든 최신 항목이 포함되게 */
+    /** 종류 코드(4 주행 전방, 8 주행 후방 …)의 최근 녹화(첫·마지막 페이지) — 기능(녹화 감시·증거)용 */
+    @Synchronized fun ends(code: String): List<Proto.CamFile> = listEnds(code).filter { nameRe.matches(it.name) }
+
     private fun listEnds(type: String): List<Proto.CamFile> {
         val code = Proto.FILE_TYPE_CODES[type]
         for (t in listOfNotNull(type, code).distinct()) {

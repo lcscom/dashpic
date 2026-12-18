@@ -85,12 +85,18 @@ function create({ db, env, cfg, log, broadcast }) {
   const rm = (f) => { try { fs.rmSync(f, { force: true }); } catch (e) { log('삭제 실패', f, e.code || e.message); } };
 
   /** 보존 정책: 일반 주행 N일, 이벤트·주차 M일, 전체 용량 상한(일반 → 오래된 순으로 삭제) */
+  /** 증거 패키지 구간처럼 지우면 안 되는 시간 구간을 알려 주는 함수(서버가 연결) */
+  let protect = () => [];
+  const setProtect = (f) => { protect = f; };
   function retention() {
     const t = now(), s = cfg();
+    const ranges = protect();
+    const kept = (name) => { const r = db.prepare('SELECT ts FROM clips WHERE name = ?').get(name); return r && ranges.some(([a, b]) => r.ts >= a && r.ts <= b); };
     const keepNormal = s.retainDaysNormal * 86400;
     const keepEvent = s.retainDaysEvent * 86400;
     const cap = s.maxClipsGb * 1e9;
     const del = (row, why) => {
+      if (kept(row.name)) return;   // 증거 패키지에 묶인 클립은 보존 기간·용량 정리에서 뺀다
       for (const f of [fileOf(row.name), fileOf(row.name) + '.part', posterOf(row.name)]) if (f) rm(f);
       db.prepare('DELETE FROM clips WHERE name = ?').run(row.name);
       log('정리', row.name, why);
@@ -100,7 +106,7 @@ function create({ db, env, cfg, log, broadcast }) {
     if (cap > 0) {
       let used = dirSize(clipsDir);
       const order = db.prepare("SELECT name, size, kind FROM clips WHERE on_server = 1 ORDER BY (kind <> 'NO'), ts").all();
-      for (const r of order) { if (used <= cap) break; used -= r.size; del(r, '용량 상한'); }
+      for (const r of order) { if (used <= cap) break; if (kept(r.name)) continue; used -= r.size; del(r, '용량 상한'); }
     }
     // 위치·알림 기록 보존(한 번에 너무 많이 지워 DB를 오래 잠그지 않도록 나눠서)
     const cut = t - s.retainDaysGps * 86400;
@@ -130,7 +136,7 @@ function create({ db, env, cfg, log, broadcast }) {
     return { clipsBytes: diskCache.clipsBytes, freeBytes: freeBytes() };
   }
 
-  return { register, setPhone, syncInventory, fileOf, posterOf, makePoster, retention, diskInfo, freeBytes, clipsDir };
+  return { register, setPhone, syncInventory, fileOf, posterOf, makePoster, retention, setProtect, diskInfo, freeBytes, clipsDir };
 }
 
 module.exports = { create };

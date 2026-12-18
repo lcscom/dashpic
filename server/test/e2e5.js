@@ -73,7 +73,7 @@ const JPG = Buffer.from('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP/////////////////////
     const f = r.json[0].file;
     r = await req('GET', '/snaps/' + f); assert.strictEqual(r.code, 200); assert(r.raw.equals(JPG));
     r = await req('GET', '/snaps/..%2Fdashpic.db'); assert.strictEqual(r.code, 404);
-    r = await req('GET', '/api/alerts'); assert(r.json.some((a) => a.type === 'person' && a.level === 'critical' && a.title === '사람 감지 2명'));
+    r = await req('GET', '/api/alerts'); assert(r.json.some((a) => a.type === 'person' && a.level === 'critical' && a.title === '사람 2명 감지'));
     console.log('OK 스냅샷 저장(JPEG만)·사람만 보기·사람 감지 알림, 경로 조작 차단');
 
     ws.send(JSON.stringify({ t: 'feature', kind: 'tpms', title: '타이어 이상', detail: '1 공기압 낮음 150kPa', level: 'warn', silent: false }));

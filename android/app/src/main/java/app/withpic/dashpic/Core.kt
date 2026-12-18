@@ -83,6 +83,15 @@ class Prefs(ctx: Context) {
     var fPersonSnapSec by long("fPersonSnapSec", 0L)
     /** 사람으로 볼 최소 확신도(%) */
     var fPersonScore by long("fPersonScore", 50L)
+    // ---------- 2차 ----------
+    var fRecHealth by bool("fRecHealth", true)
+    var fApproachVehicles by bool("fApproachVehicles", true)
+    var fParkMaxHours by long("fParkMaxHours", 24L)
+    var fLowVolt by str("fLowVolt", "")
+    var fCamGps by bool("fCamGps", true)
+    var fCfgWatch by bool("fCfgWatch", true)
+    /** 증거로 받아 서버에 올릴 클립 이름(쉼표) — 정책·한도와 상관없이 올린다 */
+    var fEvidence by str("fEvidence", "")
 
     private fun str(k: String, d: String) = object : kotlin.properties.ReadWriteProperty<Any?, String> {
         override fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>) = sp.getString(k, d) ?: d
@@ -161,10 +170,20 @@ data class FeatState(
     val persons: List<SnapInfo> = emptyList(),
     val detector: String = "준비 전",
     val busy: String? = null,
+    val rec: String? = null,
+    val recWarn: Boolean = false,
+    val volt: String? = null,
+    val voltWarn: Boolean = false,
+    val camGps: String? = null,
+    val edog: Map<String, String> = emptyMap(),
+    val edogVer: String? = null,
+    val cfgBackup: String? = null,
+    val preserve: String? = null,
 )
 
 /** 스냅샷·사람 감지 결과(폰에 저장한 JPEG) */
-data class SnapInfo(val file: String, val ts: Long, val source: String, val persons: Int, val score: Int, val note: String)
+data class SnapInfo(val file: String, val ts: Long, val source: String, val persons: Int, val score: Int, val note: String,
+                    val vehicles: Int = 0, val repeat: Boolean = false)
 
 /** 다운로드 진행 상황. conns = 동시에 받는 연결 수 */
 data class DlProgress(val name: String, val done: Long, val total: Long, val bytesPerSec: Double, val conns: Int) {

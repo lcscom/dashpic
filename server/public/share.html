@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>대시픽 · 증거 영상</title>
+<link rel="stylesheet" href="/vendor/leaflet.css">
+<style>
+  :root { color-scheme: light dark; --bg:#f3f5f8; --card:#fff; --line:#dce1e8; --txt:#10151c; --mut:#5d6878; --acc:#1f6feb; --warn:#b4741a; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0a0d12; --card:#12171f; --line:#242c38; --txt:#e9eef5; --mut:#8792a2; --acc:#3d8bff; --warn:#f2b54a; } }
+  * { box-sizing:border-box; } body { margin:0; background:var(--bg); color:var(--txt); font:15px/1.5 -apple-system, "Pretendard", "Noto Sans KR", sans-serif; }
+  main { max-width:1100px; margin:0 auto; padding:20px 16px 48px; display:grid; gap:14px; }
+  h1 { font-size:22px; margin:0; } .mut { color:var(--mut); font-size:13px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:16px; }
+  .card h2 { font-size:14px; color:var(--mut); margin:0 0 10px; font-weight:600; }
+  #map { height:320px; border-radius:12px; }
+  .clips { display:grid; gap:14px; } .pair { display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:10px; }
+  .v { display:grid; gap:4px; } video { width:100%; border-radius:10px; background:#000; aspect-ratio:16/9; }
+  .tag { font-size:12px; padding:2px 8px; border-radius:999px; background:rgba(127,127,127,.15); margin-right:6px; }
+  .tag.ev { background:rgba(244,63,94,.16); color:#f43f5e; } .tag.pa { background:rgba(242,181,74,.18); color:var(--warn); }
+  .snaps { display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:10px; } .snaps img { width:100%; border-radius:10px; display:block; }
+  .err { padding:40px 16px; text-align:center; } a { color:var(--acc); }
+</style>
+</head>
+<body>
+<main id="app"><div class="card mut">불러오는 중…</div></main>
+<script src="/vendor/leaflet.js"></script>
+<script>
+(async () => {
+  const tok = location.pathname.split('/')[2] || '';
+  const app = document.getElementById('app');
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+  const kst = (ts, d) => new Date(ts * 1000).toLocaleString('ko-KR', { timeZone:'Asia/Seoul', hour12:false, ...(d ? { year:'numeric', month:'numeric', day:'numeric' } : {}), hour:'2-digit', minute:'2-digit', second:'2-digit' });
+  let r; try { r = await fetch('/api/share/' + encodeURIComponent(tok)); } catch { r = null; }
+  const j = r && r.ok ? await r.json() : null;
+  if (!j) { app.innerHTML = '<div class="card err"><h1>열 수 없는 링크</h1><p class="mut">링크가 만료되었거나 취소되었습니다.</p></div>'; return; }
+  const p = j.pkg;
+  const KIND = { EV:['충격', 'ev'], PA:['주차', 'pa'], NO:['주행', ''] };
+  const f = (n) => `/share/${encodeURIComponent(tok)}/c/${encodeURIComponent(n)}`;
+  const vid = (x, label) => x && x.server ? `<div class="v"><span class="mut">${label}</span><video controls preload="metadata" playsinline src="${f(x.name)}"${x.poster ? ` poster="/share/${encodeURIComponent(tok)}/poster/${encodeURIComponent(x.name)}"` : ''}></video><a class="mut" href="${f(x.name)}" download>${esc(x.name)} 내려받기</a></div>` : '';
+  const clips = j.clips.slice().sort((a, b) => a.ts - b.ts);
+  app.innerHTML = `
+    <div><h1>${esc(p.title)}</h1><div class="mut">기준 시각 ${esc(kst(p.center, true))} · 구간 ${esc(kst(p.from))} ~ ${esc(kst(p.to))}${p.expires ? ` · 링크 만료 ${esc(kst(p.expires, true))}` : ''}</div></div>
+    ${j.track.length ? '<section class="card"><h2>이동 경로</h2><div id="map"></div><div class="mut" id="spd"></div></section>' : ''}
+    <section class="card"><h2>영상 ${clips.length}개 구간</h2><div class="clips">${clips.map((c) => `<div><div style="margin-bottom:6px"><span class="tag ${KIND[c.kind][1]}">${KIND[c.kind][0]}</span><b>${esc(kst(c.ts))}</b></div><div class="pair">${vid(c.front, '전방')}${vid(c.rear, '후방')}</div></div>`).join('') || '<div class="mut">서버에 올라온 영상이 아직 없습니다. 잠시 뒤 새로고침하세요.</div>'}</div></section>
+    ${j.snaps.length ? `<section class="card"><h2>감지 장면</h2><div class="snaps">${j.snaps.map((s) => `<div><a href="/share/${encodeURIComponent(tok)}/s/${encodeURIComponent(s.file)}" target="_blank" rel="noopener"><img src="/share/${encodeURIComponent(tok)}/s/${encodeURIComponent(s.file)}" alt="${esc(s.note)}"></a><div class="mut">${esc(kst(s.ts))} · ${esc(s.note)}</div></div>`).join('')}</div></section>` : ''}
+    <div class="mut">대시픽(70mai A810)에서 자동 보관한 원본 녹화입니다. 시각은 한국 시간(KST)입니다.</div>`;
+  if (j.track.length && window.L) {
+    const m = L.map('map').setView([j.track[0][1], j.track[0][2]], 15);
+    const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+    L.tileLayer(`https://{s}.basemaps.cartocdn.com/${dark ? 'dark_all' : 'light_all'}/{z}/{x}/{y}{r}.png`, { maxZoom:19, subdomains:'abcd', attribution:'© OpenStreetMap © CARTO' }).addTo(m);
+    const ll = j.track.map((t) => [t[1], t[2]]);
+    L.polyline(ll, { color:'#3d8bff', weight:5 }).addTo(m);
+    const c = j.track.reduce((a, t) => Math.abs(t[0] - p.center) < Math.abs(a[0] - p.center) ? t : a, j.track[0]);
+    L.circleMarker([c[1], c[2]], { radius:9, color:'#fff', weight:2.5, fillColor:'#f43f5e', fillOpacity:1 }).bindTooltip('기준 시각 ' + kst(p.center)).addTo(m);
+    m.fitBounds(L.latLngBounds(ll), { padding:[24, 24] });
+    const vmax = Math.max(...j.track.map((t) => t[3] || 0));
+    document.getElementById('spd').textContent = `구간 최고 속도 ${Math.round(vmax)} km/h · 기준 시각 속도 ${c[3] == null ? '-' : Math.round(c[3]) + ' km/h'}`;
+  }
+})();
+</script>
+</body>
+</html>

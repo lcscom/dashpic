@@ -220,6 +220,12 @@ class Tunnel(
         b("personClips") { prefs.fPersonClips = it }
         l("personSnapSec", 0, 3600) { prefs.fPersonSnapSec = it }
         l("personScore", 20, 95) { prefs.fPersonScore = it }
+        b("recHealth") { prefs.fRecHealth = it }
+        b("approachVehicles") { prefs.fApproachVehicles = it }
+        l("parkMaxHours", 0, 168) { prefs.fParkMaxHours = it }
+        s("lowVolt") { prefs.fLowVolt = it.filter { c -> c.isDigit() || c == '.' }.take(5) }
+        b("camGps") { prefs.fCamGps = it }
+        b("cfgWatch") { prefs.fCfgWatch = it }
     }
 
     private fun closeStreams(pred: (Stream) -> Boolean) {

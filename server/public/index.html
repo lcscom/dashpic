@@ -549,7 +549,10 @@ body.saving main { padding-bottom:120px; }
           <div class="card-h"><h2><i data-ic="activity"></i>기능</h2><span class="mut">설정 변경은 정차 중에</span></div>
           <div class="fchips2" id="featState" aria-live="polite"></div>
           <div class="cmds">
+            <button class="btn pri" data-feat="preserve">지금 보존</button>
             <button class="btn pri" data-feat="snapshot">스냅샷·사람 감지</button>
+            <button class="btn" data-feat="record">녹화 다시 시작</button>
+            <button class="btn" data-feat="cfgbackup">대시캠 설정 백업</button>
             <button class="btn" data-feat="clock">시계 맞추기</button>
             <button class="btn" data-feat="parking">주차 감시 적용</button>
             <button class="btn" data-feat="adas" data-profile="highway">ADAS 고속도로</button>
@@ -557,10 +560,16 @@ body.saving main { padding-bottom:120px; }
             <button class="btn" data-feat="adas" data-profile="restore">ADAS 원래대로</button>
             <button class="btn" data-feat="quiet" data-on="1">대시캠 음소거</button>
             <button class="btn" data-feat="quiet" data-on="0">소리 켜기</button>
-            <button class="btn" id="snapPersons" aria-pressed="false">사람만 보기</button>
+            <button class="btn" id="snapPersons" aria-pressed="false">감지된 것만</button>
           </div>
+          <div class="fchips2" style="margin-top:10px" id="edogBox" aria-label="단속 카메라 안내"></div>
           <pre id="featOut" class="term" style="margin-top:10px" hidden></pre>
           <div class="snaps" id="snapGrid"></div>
+        </section>
+        <section class="card o-pkg">
+          <div class="card-h"><h2><i data-ic="archive"></i>증거 패키지</h2><span class="mut">충격·지금 보존 앞뒤 영상 묶음</span></div>
+          <div class="rep" id="pkgList"></div>
+          <div class="rep" id="pkgDetail" hidden></div>
         </section>
       </div>
 
@@ -714,6 +723,11 @@ body.saving main { padding-bottom:120px; }
         <section class="card as" id="secFeat" data-ic="activity" data-nav="기능">
           <button class="as-h" aria-expanded="false"><span class="as-ic"><i data-ic="activity"></i></span><span class="as-t">기능<small>시계·ADAS 프로필·조용한 모드·주차 감시·TPMS·사람 감지</small></span><span class="as-chev"><i data-ic="chevDown"></i></span></button>
           <div class="as-b"><div class="form"></div></div>
+        </section>
+
+        <section class="card as" id="as-camcfg" data-ic="archive" data-nav="대시캠 설정 이력">
+          <button class="as-h" aria-expanded="false"><span class="as-ic"><i data-ic="archive"></i></span><span class="as-t">대시캠 설정 이력<small>날짜별 백업·변경 감지·골라서 복원</small></span><span class="as-chev"><i data-ic="chevDown"></i></span></button>
+          <div class="as-b"><div class="rep" id="cfgHist"></div><div class="rep" id="cfgDiff"></div></div>
         </section>
 
         <section class="card as" id="secAlert" data-ic="bell" data-nav="알림">
@@ -987,7 +1001,7 @@ function show(t) {
   store.set('dp.tab', t);
   window.scrollTo(0, 0);
 }
-document.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => show(b.dataset.tab));
+document.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => { show(b.dataset.tab); if (b.dataset.tab === 'settings') loadCfgHist(); });
 
 // ---------- 실시간 ----------
 const liveMap = makeMap('liveMap');
@@ -1180,6 +1194,8 @@ function connect() {
       case 'phonelogs': if (!Array.isArray(o.lines)) break; pdData.logs.push(...o.lines); if (pdData.logs.length > 1000) pdData.logs.splice(0, pdData.logs.length - 1000); diagLater(); break;
       case 'featstate': st.feat = o.feat; renderFeat(); break;
       case 'snap': snapCache.unshift(o.snap); renderSnaps(); break;
+      case 'package': loadPkgs(); break;
+      case 'camcfg': if (tab === 'settings') loadCfgHist(); break;
       case 'phonediag': pdData.diag = o.diag; if (tab === 'settings') { renderPhoneDiag(); toast({ level:'info', title:'폰 진단 결과 도착', detail:`문제 ${(o.diag.items || []).filter((x) => x.ok === false).length}건` }); } break;
     }
   };
@@ -1283,7 +1299,13 @@ function renderFeat() {
     chip(f.tpmsWarn || tp, f.tpmsWarn ? 'warn' : ''),
     chip('SD ' + (f.sd || '확인 전')),
     chip('사람 감지 ' + (String(f.detector || '').startsWith('사용 가능') ? '준비됨' : (f.detector || '확인 전')), String(f.detector || '').startsWith('사용 가능') ? 'on' : 'warn'),
+    ...(f.rec ? [chip(f.rec, f.recWarn ? 'warn' : '')] : []),
+    ...(f.volt ? [chip('전원 ' + f.volt, f.voltWarn ? 'warn' : '')] : []),
+    ...(f.camGps ? [chip('대시캠 GPS ' + f.camGps)] : []),
   ].join('');
+  const ed = f.edog || {};
+  const EDOG = [['edog_on', '단속 안내'], ['edog_photo_enable', '카메라 안내'], ['edog_ratelimit_enable', '제한 속도'], ['edog_roadconditions_enable', '도로 상황']];
+  $('edogBox').innerHTML = Object.keys(ed).length ? EDOG.filter(([k]) => k in ed).map(([k, l]) => `<button class="btn sm" data-edog="${k}" aria-pressed="${ed[k] === '1'}">${l} ${ed[k] === '1' ? '켬' : '끔'}</button>`).join('') + (f.edogVer ? `<span class="fchip">DB ${esc(f.edogVer)}</span>` : '') : '';
 }
 async function loadSnaps() { snapCache = await api('/api/snaps?limit=60'); if (!Array.isArray(snapCache)) snapCache = []; renderSnaps(); }
 function renderSnaps() {
@@ -1292,7 +1314,51 @@ function renderSnaps() {
     <img src="/snaps/${encodeURIComponent(x.file)}" alt="${esc(x.note)}" loading="lazy"><span>${x.persons ? `사람 ${x.persons} · ` : ''}${esc(KST(x.ts))}</span></a>`).join('')
     || '<div class="mut" style="font-size:13px">스냅샷이 아직 없습니다. 버튼을 누르거나 충격·주차 클립이 들어오면 사람 감지 결과가 여기에 쌓입니다.</div>';
 }
-loadSnaps(); renderFeat();
+$('edogBox').onclick = (e) => { const b = e.target.closest('[data-edog]'); if (!b) return; runFeat('edog', { key:b.dataset.edog, on:b.getAttribute('aria-pressed') !== 'true' }); };
+FEAT_OP.preserve = '지금 보존'; FEAT_OP.record = '녹화 다시 시작'; FEAT_OP.cfgbackup = '설정 백업'; FEAT_OP.edog = '단속 안내'; FEAT_OP.restore = '설정 복원';
+// 증거 패키지
+let pkgCache = [];
+async function loadPkgs() { pkgCache = await api('/api/packages'); if (!Array.isArray(pkgCache)) pkgCache = []; renderPkgs(); }
+function renderPkgs() {
+  $('pkgList').innerHTML = pkgCache.slice(0, 10).map((p) => `<div class="kv"><button class="btn sm" data-pkg="${esc(p.id)}">${p.kind === 'impact' ? '충격' : '보존'} · ${esc(p.title)}</button><span>
+    ${p.share && p.share.expires > Date.now() / 1000 ? `<button class="btn sm" data-copy="${esc(p.share.token)}">링크 복사</button><button class="btn sm" data-unshare="${esc(p.id)}">공유 취소</button><span class="mut"> 열람 ${+p.views || 0}</span>`
+      : `<button class="btn sm" data-share="${esc(p.id)}">공유 링크(7일)</button>`}
+    <button class="btn sm" data-del="${esc(p.id)}" aria-label="삭제">삭제</button></span></div>`).join('') || '<div class="mut" style="font-size:13px">아직 없습니다. 충격이 녹화되거나 "지금 보존"을 누르면 생깁니다.</div>';
+}
+$('pkgList').onclick = async (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.share) { await api(`/api/packages/${b.dataset.share}/share`, { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ days:7 }) }); await loadPkgs(); toast({ level:'info', title:'공유 링크를 만들었습니다', detail:'7일 동안 로그인 없이 이 패키지만 볼 수 있습니다' }); }
+  else if (b.dataset.copy) { const url = `${location.origin}/p/${b.dataset.copy}`; try { await navigator.clipboard.writeText(url); toast({ level:'info', title:'링크 복사됨' }); } catch { prompt('공유 링크', url); } }
+  else if (b.dataset.unshare) { await api(`/api/packages/${b.dataset.unshare}/share`, { method:'DELETE' }); loadPkgs(); }
+  else if (b.dataset.del) { if (!confirm('이 패키지를 지울까요? 영상은 보존 기간 정리 대상으로 돌아갑니다.')) return; await api(`/api/packages/${b.dataset.del}`, { method:'DELETE' }); $('pkgDetail').hidden = true; loadPkgs(); }
+  else if (b.dataset.pkg) {
+    const d = await api('/api/packages/' + b.dataset.pkg); const box = $('pkgDetail'); box.hidden = false;
+    const clips = (d.clips || []).slice().sort((x, y) => x.ts - y.ts);
+    box.innerHTML = `<h3>${esc(d.pkg.title)} · ${esc(KST(d.pkg.from))} ~ ${esc(KST(d.pkg.to))}</h3>`
+      + (clips.map((c) => `<button class="btn sm" data-oclip="${esc((c.front || c.rear).name)}">${KIND[c.kind]} ${esc(KST(c.ts))} ${whereOf(c) === 'server' ? '' : '(' + WHERE[whereOf(c)] + ')'}</button>`).join(' ') || '<span class="mut">아직 받은 영상이 없습니다(폰이 받는 중일 수 있음)</span>')
+      + `<div class="mut">궤적 ${d.track.length}점 · 감지 장면 ${d.snaps.length}장 · 알림 ${d.alerts.length}건</div>`;
+    box.querySelectorAll('[data-oclip]').forEach((x) => x.onclick = () => { const c = clips.find((y) => (y.front || y.rear).name === x.dataset.oclip); if (c) openClip(c); });
+  }
+};
+// 대시캠 설정 이력·복원
+let cfgHist = [];
+async function loadCfgHist() {
+  cfgHist = await api('/api/camcfg'); if (!Array.isArray(cfgHist)) cfgHist = [];
+  $('cfgHist').innerHTML = cfgHist.map((e) => `<div class="kv"><button class="btn sm" data-ci="${e.i}">${esc(KST(e.ts, true))} · ${esc(e.reason || '')} · ${e.n}항목</button><span class="mut">${e.diff.length ? `변경 ${e.diff.length}` : ''}</span></div>`).join('')
+    || '<div class="mut" style="font-size:13px">아직 백업이 없습니다. 실시간 탭 → 기능 → "대시캠 설정 백업"을 누르거나 대시캠이 연결되면 자동으로 쌓입니다.</div>';
+}
+$('cfgHist').onclick = async (e) => {
+  const b = e.target.closest('[data-ci]'); if (!b) return;
+  const [old, cur] = await Promise.all([api('/api/camcfg?i=' + b.dataset.ci), api('/api/camcfg?i=0')]);
+  const keys = Object.keys(old.flat || {}).filter((k) => cur.flat && k in cur.flat && cur.flat[k] !== old.flat[k]);
+  $('cfgDiff').innerHTML = keys.length ? `<h3>${esc(KST(old.ts, true))} 값으로 되돌릴 항목</h3>` + keys.map((k) => `<label class="kv"><span><input type="checkbox" data-k="${esc(k)}" data-v="${esc(old.flat[k])}" checked> ${esc(k)}</span><b>${esc(cur.flat[k])} → ${esc(old.flat[k])}</b></label>`).join('') + '<button class="btn pri" id="cfgRestore">고른 항목 복원(정차 중)</button>'
+    : '<div class="mut">최신 값과 다른 항목이 없습니다.</div>';
+  const r = $('cfgRestore'); if (r) r.onclick = () => {
+    const items = [...$('cfgDiff').querySelectorAll('input:checked')].map((x) => ({ key:x.dataset.k.split('.').pop(), value:x.dataset.v }));
+    if (items.length && confirm(`대시캠 설정 ${items.length}개를 되돌릴까요?`)) runFeat('restore', { items });
+  };
+};
+loadSnaps(); renderFeat(); loadPkgs();
 // 라이브 카메라를 바꾸면 대시캠이 그 카메라를 보내도록(A810은 RTSP 한 줄로 한 카메라만 보냄)
 document.querySelectorAll('#liveSrc button').forEach((b) => b.addEventListener('click', () => runFeat('live', { rear:b.dataset.src === 'cam2' })));
 
@@ -1334,8 +1400,7 @@ async function loadDay(day) {
 $('trips').onclick = (e) => {
   const el = e.target.closest('.trip'); if (!el) return;
   document.querySelectorAll('#trips .trip').forEach((x) => x.setAttribute('aria-pressed', String(x === el)));
-  drawTrack('/api/track?trip=' + el.dataset.id);
-  loadReport(el.dataset.id);
+  drawTrack('/api/track?trip=' + el.dataset.id).then(() => loadReport(el.dataset.id));   // 경로를 다 그린 뒤 운전 이벤트 표시
 };
 async function loadReport(id) {
   const box = $('tripReport'); box.hidden = false; box.innerHTML = '<div class="mut">주행 리포트 불러오는 중…</div>';
@@ -1346,10 +1411,16 @@ async function loadReport(id) {
   box.innerHTML = `<h3>주행 리포트 · ${esc(hhmm(t.start_ts))} → ${esc(hhmm(t.end_ts))}</h3>`
     + kv('거리', esc(km(+t.dist_m || 0))) + kv('시간 / 움직인 시간', `${esc(dur(r.durationS))} / ${esc(dur(r.movingS))}`)
     + kv('평균 · 최고 속도', `${r.avgKmh ?? '-'} · ${Math.round(+t.max_kmh || 0)} km/h`)
+    + kv('운전 점수', r.score.score == null ? '폰 GPS 기록 부족' : `<span style="color:${r.score.score >= 80 ? '#3ddc97' : r.score.score >= 60 ? '#f2b54a' : '#f43f5e'}">${r.score.score}점</span>`)
+    + kv('급가속 · 급감속 · 급회전 · 과속', `${r.score.accel} · ${r.score.brake} · ${r.score.turn} · ${r.score.speeding}`)
+    + kv('녹화 공백', r.gaps.length ? r.gaps.map((g) => `${g.side === 'F' ? '전방' : '후방'} ${esc(hhmm(g.from))}~${esc(hhmm(g.to))}`).join(', ') : '없음')
     + kv('충격 · 주차 녹화', `${S.impacts} · ${S.parking}`) + kv('사람 감지', `${S.persons}건`) + kv('경고 알림', `${S.warnings}건`)
     + (r.clips.length ? `<h3>녹화</h3>` + r.clips.map((c) => `<button class="btn sm" data-rclip="${esc((c.front || c.rear).name)}">${KIND[c.kind]} ${esc(KST(c.ts))}</button>`).join(' ') : '')
     + (r.persons.length ? `<h3>사람 감지</h3><div class="snaps">` + r.persons.map((x) => `<a class="snap p" href="/snaps/${encodeURIComponent(x.file)}" target="_blank" rel="noopener"><img src="/snaps/${encodeURIComponent(x.file)}" alt="" loading="lazy"><span>사람 ${x.persons} · ${esc(KST(x.ts))}</span></a>`).join('') + '</div>' : '')
     + (r.alerts.length ? `<h3>알림</h3>` + r.alerts.map((a) => kv(esc(KST(a.ts)), esc(a.title))).join('') : '');
+  // 운전 습관 이벤트를 지도에
+  const EVC = { accel:['#fb923c', '급가속'], brake:['#f43f5e', '급감속'], turn:['#a78bfa', '급회전'], speed:['#facc15', '과속'] };
+  for (const ev of r.score.events || []) L.circleMarker([ev.lat, ev.lon], { radius:6, color:'#fff', weight:2, fillColor:EVC[ev.type][0], fillOpacity:1 }).bindTooltip(`${EVC[ev.type][1]} ${KST(ev.ts)} (${ev.v})`).addTo(tripMarks);
   box.querySelectorAll('[data-rclip]').forEach((b) => b.onclick = () => { const c = r.clips.find((x) => (x.front || x.rear).name === b.dataset.rclip); if (c) openClip(c); });
 }
 async function drawTrack(url) {
@@ -1628,7 +1699,14 @@ const SECTIONS = {
     ['phone.features.personClips', '충격·주차 클립에서 사람 감지', 'bool', null, '폰이 받은 클립의 장면 4개를 분석'],
     ['phone.features.personSnapSec', '주차 중 자동 감시 주기 (초, 0=끔)', 'number', null, '상시 전원선이 있어 주차 중에도 대시캠이 켜져 있을 때. 사람이 있을 때만 알림', { min:0, max:3600 }],
     ['phone.features.personScore', '사람 판정 확신도 (%)', 'number', null, null, { min:20, max:95 }],
-    ['phone.features.personAlert', '사람 감지 시 푸시 알림', 'bool'],
+    ['phone.features.personAlert', '사람·차량 감지 시 푸시 알림', 'bool'],
+    ['phone.features.approachVehicles', '주차 중 가까이 온 차량·이륜차도 감지', 'bool', null, '화면 아래쪽에 크게 잡힌 차량만(지나가는 차 제외)'],
+    ['phone.features.recHealth', '녹화 멈춤 감시', 'bool', null, '주행 중인데 대시캠 새 녹화 파일이 3분 넘게 안 생기면 알림'],
+    ['phone.features.parkMaxHours', '주차 녹화 최대 (시간, 0=끔)', 'number', null, '넘으면 주차 녹화를 끝내 차 배터리를 보호', { min:0, max:168 }],
+    ['phone.features.lowVolt', '저전압 기준 (V, 비우면 끔)', 'text', null, '이 아래로 10분 → 경고, 30분 더 → 주차 녹화 끝냄. 대시캠이 전압을 알려 줄 때만', { re:/^(\d{1,2}(\.\d)?)?$/, msg:'예: 11.8' }],
+    ['phone.features.camGps', '대시캠 GPS 기록으로 궤적 보완', 'bool'],
+    ['phone.features.cfgWatch', '대시캠 설정 변경 감지 알림', 'bool'],
+    ['scoreSpeedKmh', '운전 점수 과속 기준 (km/h)', 'number', null, '이 속도를 30초 넘게 넘으면 과속 1회', { min:60, max:200 }],
   ],
   secAlert: [
     ['ntfyUrl', 'ntfy 주소', 'text', null, null, { url:true }], ['ntfyToken', 'ntfy 토큰(선택)', 'text'], ['webhookUrl', '웹훅 주소(선택, JSON POST)', 'text', null, null, { url:true }],

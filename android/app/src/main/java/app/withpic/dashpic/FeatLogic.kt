@@ -185,4 +185,88 @@ object FeatLogic {
         val u = used ?: free?.let { total - it } ?: return null
         return if (total > 0) u.coerceIn(0, total) to total else null
     }
+
+    // ================= 2차 =================
+
+    /** 클립 이름(NO20261218-174005-…)의 녹화 시작 시각(대시캠 시계 = 폰 현지 시각 기준) → epoch 초 */
+    fun clipEpoch(name: String, zone: ZoneId = ZoneId.systemDefault()): Long? = runCatching {
+        LocalDateTime.parse(name.substring(2, 17), DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")).atZone(zone).toEpochSecond()
+    }.getOrNull()
+
+    /** 1 녹화 멈춤 판단: 주행 3분 이상인데 최신 녹화 시작이 3분 넘게 지남 */
+    fun recStalled(movingForSec: Long, newestStart: Long?, nowSec: Long): Boolean =
+        movingForSec >= 180 && newestStart != null && nowSec - newestStart > 180
+
+    /** 4 복원: 설정 키 → 그 값을 쓰는 대시캠 명령(공식 앱 HisiCommand 매개변수 이름). 모르는 키는 null */
+    fun restoreCgi(key: String): String? = when {
+        !Regex("^[A-Za-z_]{1,40}$").matches(key) -> null
+        key.startsWith("adas_") -> "setadasattr.cgi"
+        key.startsWith("edog_") -> "setedogattr.cgi"
+        else -> mapOf(
+            "collision_detection_enable" to "setparkingenable.cgi",
+            "collision_detection_sens" to "setparkingsens.cgi", "collision_response_strategy" to "setparkingsens.cgi",
+            "nomove_autoshutdown_time" to "setparkingsens.cgi",
+            "voltage_threshold" to "setvoltagethreshold.cgi",
+            "volume_level" to "setspeakervolume.cgi", "volum_mute_enable" to "setspeakermute.cgi",
+            "speedUnit" to "setspeedunit.cgi",
+            "emergency_video_enable" to "setemergencyenable.cgi", "emergency_video_sens" to "setemergencysens.cgi",
+            "parking_activity_enable" to "setparkingactivityenable.cgi", "parking_activity_sens" to "setparkingactivitysens.cgi",
+            "parking_light_enable" to "setparkinglightenable.cgi",
+        )[key]
+    }
+
+    /** 0/1 스위치 값(접두어로 고름) — 단속 안내 edog_* 등 */
+    fun switches(prefix: String, body: String?): Map<String, String> =
+        Regex("\"(" + Regex.escape(prefix) + "[a-z_]+)\"\\s*:\\s*\"?([01])\"?").findAll(body ?: "").associate { it.groupValues[1] to it.groupValues[2] }
+
+    // ---------- 5 접근 감시 ----------
+    /** 차량이 화면 아래쪽(내 차 쪽)에 크게 잡힘: 아래 끝이 높이의 2/3 아래 + 면적 10% 이상 */
+    fun nearVehicle(left: Float, top: Float, right: Float, bottom: Float, w: Int, h: Int): Boolean =
+        w > 0 && h > 0 && bottom > h * 2f / 3 && (right - left) * (bottom - top) >= 0.10f * w * h
+
+    data class Seen(val ts: Long, val cx: Float, val cy: Float)
+    /** 같은 자리(화면 비율 0.15 안)에 10분 안 2번 이상 잡혔던 사람 → 이번이 3번째면 반복 접근 */
+    fun isRepeat(history: List<Seen>, now: Long, cx: Float, cy: Float): Boolean =
+        history.count { now - it.ts <= 600 && kotlin.math.hypot(it.cx - cx, it.cy - cy) <= 0.15f } >= 2
+
+    /** 밤(19시~6시)에는 확신도 기준을 10%p 낮춘다(어두워 점수가 낮게 나옴) */
+    fun nightScore(base: Float, hour: Int): Float = if (hour >= 19 || hour < 6) (base - 0.10f).coerceAtLeast(0.2f) else base
+
+    // ---------- 8 전압 ----------
+    /** 전원 상태 응답에서 전압(V). "volt"가 들어간 키의 숫자, 100 넘으면 mV로 본다 */
+    fun voltage(body: String?): Double? {
+        val m = Regex("\"[A-Za-z_]*volt[A-Za-z_]*\"\\s*:\\s*\"?(\\d+(?:\\.\\d+)?)\"?", RegexOption.IGNORE_CASE).find(body ?: "") ?: return null
+        val v = m.groupValues[1].toDoubleOrNull() ?: return null
+        val volts = if (v > 100) v / 1000 else v
+        return volts.takeIf { it in 5.0..30.0 }
+    }
+
+    // ---------- 9 대시캠 GPS ----------
+    data class Pt(val ts: Long, val lat: Double, val lon: Double, val kmh: Double?, val bearing: Double?)
+
+    /** NMEA RMC($GPRMC/$GNRMC) 한 줄 → 점(유효 A만) */
+    fun parseRmc(line: String): Pt? {
+        val f = line.trim().substringBefore('*').split(',')
+        if (f.size < 10 || !(f[0].endsWith("RMC")) || f[2] != "A") return null
+        fun deg(v: String, hemi: String, d: Int): Double? {
+            if (v.length < d + 2) return null
+            val x = v.substring(0, d).toDoubleOrNull() ?: return null
+            val mm = v.substring(d).toDoubleOrNull() ?: return null
+            val r = x + mm / 60
+            return if (hemi == "S" || hemi == "W") -r else r
+        }
+        val lat = deg(f[3], f[4], 2) ?: return null
+        val lon = deg(f[5], f[6], 3) ?: return null
+        val t = f[1]; val d = f[9]
+        if (t.length < 6 || d.length != 6) return null
+        val ts = runCatching {
+            LocalDateTime.of(2000 + d.substring(4, 6).toInt(), d.substring(2, 4).toInt(), d.substring(0, 2).toInt(),
+                t.substring(0, 2).toInt(), t.substring(2, 4).toInt(), t.substring(4, 6).toInt()).atZone(java.time.ZoneOffset.UTC).toEpochSecond()
+        }.getOrNull() ?: return null
+        return Pt(ts, lat, lon, f[7].toDoubleOrNull()?.let { it * 1.852 }, f[8].toDoubleOrNull())
+    }
+
+    /** getgpsfilelist 응답에서 GPS 기록 파일 경로들 */
+    fun gpsFiles(body: String?): List<String> =
+        Regex("\"((?:\\\\?/)[^\"]{1,200}\\.(?:txt|TXT|gps|GPS|nmea|NMEA|log|LOG))\"").findAll(body ?: "").map { it.groupValues[1].replace("\\/", "/") }.distinct().toList()
 }

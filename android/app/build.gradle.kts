@@ -11,8 +11,8 @@ android {
         applicationId = "app.withpic.dashpic"
         minSdk = 29          // WifiNetworkSpecifier(카메라 Wi-Fi 로컬 연결) 최소 API
         targetSdk = 35
-        versionCode = (System.getenv("VERSION_CODE") ?: "24").toInt()   // CI가 빌드 번호로 채움
-        versionName = "0.13.0"
+        versionCode = (System.getenv("VERSION_CODE") ?: "25").toInt()   // CI가 빌드 번호로 채움
+        versionName = "0.14.0"
         // 사람 감지 라이브러리(MediaPipe)가 ABI마다 10~20MB → 실제 폰(64비트 ARM)용만 넣는다
         ndk { abiFilters += listOf("arm64-v8a") }
     }

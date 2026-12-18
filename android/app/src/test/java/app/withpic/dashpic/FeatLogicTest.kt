@@ -82,4 +82,48 @@ class FeatLogicTest {
         assertEquals(3000L to 4000L, FeatLogic.sdUsage("{\"sdstate\":\"1\",\"totalspace\":\"4000\",\"freespace\":\"1000\"}"))
         assertNull(FeatLogic.sdUsage("{\"sdstate\":\"1\"}"))
     }
+
+    // ---------- 2차 ----------
+    @Test fun clipEpochAndStall() {
+        val t = FeatLogic.clipEpoch("NO20261218-174005-000123F.MP4", kst)!!
+        assertEquals(java.time.LocalDateTime.of(2026, 12, 18, 17, 40, 5).atZone(kst).toEpochSecond(), t)
+        assertNull(FeatLogic.clipEpoch("bad"))
+        assertTrue(FeatLogic.recStalled(200, t, t + 200))
+        assertFalse(FeatLogic.recStalled(100, t, t + 400))
+        assertFalse(FeatLogic.recStalled(400, t, t + 120))
+    }
+
+    @Test fun restoreMap() {
+        assertEquals("setadasattr.cgi", FeatLogic.restoreCgi("adas_people_crash"))
+        assertEquals("setedogattr.cgi", FeatLogic.restoreCgi("edog_on"))
+        assertEquals("setparkingsens.cgi", FeatLogic.restoreCgi("collision_detection_sens"))
+        assertNull(FeatLogic.restoreCgi("wifikey"))
+        assertNull(FeatLogic.restoreCgi("adas_x;reset"))
+        assertEquals(mapOf("edog_on" to "1", "edog_photo_enable" to "0"), FeatLogic.switches("edog_", "{\"edog_on\":\"1\",\"edog_photo_enable\":0,\"adas_on\":\"1\"}"))
+    }
+
+    @Test fun approach() {
+        assertTrue(FeatLogic.nearVehicle(100f, 400f, 700f, 700f, 1280, 720))
+        assertFalse(FeatLogic.nearVehicle(100f, 100f, 300f, 300f, 1280, 720))   // 멀리(위쪽·작음)
+        val h = listOf(FeatLogic.Seen(1000, .5f, .5f), FeatLogic.Seen(1200, .55f, .52f), FeatLogic.Seen(100, .5f, .5f))
+        assertTrue(FeatLogic.isRepeat(h, 1300, .52f, .5f))
+        assertFalse(FeatLogic.isRepeat(h, 1300, .9f, .1f))
+        assertEquals(0.4f, FeatLogic.nightScore(0.5f, 22), 1e-6f)
+        assertEquals(0.5f, FeatLogic.nightScore(0.5f, 12), 1e-6f)
+    }
+
+    @Test fun volt() {
+        assertEquals(12.4, FeatLogic.voltage("{\"usbsupply\":\"1\",\"voltage\":\"12400\"}")!!, 1e-9)
+        assertEquals(11.9, FeatLogic.voltage("{\"car_volt\":11.9}")!!, 1e-9)
+        assertNull(FeatLogic.voltage("{\"usbsupply\":\"1\"}"))
+    }
+
+    @Test fun nmea() {
+        val p = FeatLogic.parseRmc("\$GNRMC,084005.00,A,3733.9900,N,12658.6800,E,27.0,90.5,181226,,,A*6C")!!
+        assertEquals(java.time.LocalDateTime.of(2026, 12, 18, 8, 40, 5).atZone(java.time.ZoneOffset.UTC).toEpochSecond(), p.ts)
+        assertEquals(37.5665, p.lat, 1e-4); assertEquals(126.978, p.lon, 1e-4); assertEquals(50.0, p.kmh!!, 0.1)
+        assertNull(FeatLogic.parseRmc("\$GNRMC,084005.00,V,,,,,,,181226,,,N*00"))
+        assertEquals(listOf("/mnt/sd/GPSData/20261218.txt", "//mnt/sd/gps/a.log"),
+            FeatLogic.gpsFiles("{\"Result\":[{\"path\":\"\\/mnt\\/sd\\/GPSData\\/20261218.txt\"},{\"p\":\"//mnt/sd/gps/a.log\"}]}"))
+    }
 }

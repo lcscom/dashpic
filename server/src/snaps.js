@@ -26,6 +26,7 @@ function create({ db, env, log }) {
       source: String(o.source || '').slice(0, 40), note: String(o.note || '').slice(0, 200),
       persons: Math.max(0, Math.min(99, Math.floor(+o.persons || 0))), score: Math.max(0, Math.min(100, Math.floor(+o.score || 0))),
       clip: typeof o.clip === 'string' ? o.clip.slice(0, 64) : null,
+      vehicles: Math.max(0, Math.min(99, Math.floor(+o.vehicles || 0))), repeat: !!o.repeat,
     };
     const l = [s, ...list()];
     for (const old of l.splice(MAX)) fs.rmSync(path.join(dir, old.file), { force: true });
@@ -35,7 +36,7 @@ function create({ db, env, log }) {
 
   const fileOf = (name) => (FILE_RE.test(name) ? path.join(dir, name) : null);
   function query({ persons = false, limit = 60, since = 0 } = {}) {
-    return list().filter((s) => (!persons || s.persons > 0) && s.ts >= since).slice(0, Math.max(1, Math.min(MAX, limit)));
+    return list().filter((s) => (!persons || s.persons > 0 || s.vehicles > 0) && s.ts >= since).slice(0, Math.max(1, Math.min(MAX, limit)));
   }
   function between(a, b) { return list().filter((s) => s.ts >= a && s.ts <= b); }
   function remove(name) {

@@ -52,6 +52,8 @@ const auth = require('./src/auth').create({ db, settings, env, log });
 const control = require('./src/control').create({ env, log });
 const mediamtx = require('./src/mediamtx').create({ env, log });
 const snaps = require('./src/snaps').create({ db, env, log });
+const evidence = require('./src/evidence').create({ db, cfg, alerts, log });
+media.setProtect(evidence.protectedRanges);
 
 const hostOf = (u) => { try { return new URL(u).host; } catch { return ''; } };
 const syncHost = (s) => control.writeConfig({ autoUpdate: s.autoUpdate, branch: s.updateBranch, hostname: hostOf(s.publicUrl) });
@@ -184,6 +186,7 @@ function onAgent(o, replay = false) {
           detail: new Date((c.ts + 9 * 3600) * 1000).toISOString().slice(11, 19) + ' (KST)',
           lat: car?.lat, lon: car?.lon, clip: c.front, key: `clip:${c.counter}`, dedupe: 86400,
         });
+        if (c.kind === 'EV') { const pk = evidence.makePackage({ kind: 'impact', ts: c.ts, title: '충격 ' + new Date((c.ts + 9 * 3600) * 1000).toISOString().slice(5, 16).replace('T', ' '), source: '충격 감지' }); broadcast({ t: 'package', pkg: pk }); }
       }
       break;
     }
@@ -222,9 +225,11 @@ function onAgent(o, replay = false) {
       if (replay) return;
       const s = snaps.save(o);
       if (!s) return;
-      if (s.persons > 0) {
+      if (s.persons > 0 || s.vehicles > 0) {
         const car = db.kv.get('car');
-        alerts.raise({ type: 'person', level: s.source === '주차 감시' ? 'critical' : 'warn', title: `사람 감지 ${s.persons}명`,
+        const what = [s.persons ? `사람 ${s.persons}명` : '', s.vehicles ? `차량·이륜차 ${s.vehicles}대` : ''].filter(Boolean).join(' · ');
+        alerts.raise({ type: s.persons ? 'person' : 'vehicle', level: s.repeat || s.source === '주차 감시' ? 'critical' : 'warn',
+          title: (s.repeat ? '반복 접근 · ' : '') + what + ' 감지',
           detail: `${s.source} · ${s.note} · 확신도 ${s.score}%`, lat: car?.lat, lon: car?.lon, clip: s.clip || undefined,
           key: `person:${s.clip || s.file}`, dedupe: 120, silent: !cfg().phone.features.personAlert });
       }
@@ -235,6 +240,20 @@ function onAgent(o, replay = false) {
       const lv = ['info', 'warn', 'critical'].includes(o.level) ? o.level : 'info';
       alerts.raise({ type: 'feat-' + str(o.kind, 20), level: lv, title: str(o.title, 120), detail: str(o.detail, 600) || null,
         silent: o.silent !== false, dedupe: lv === 'info' ? 5 : 1800 });
+      return;
+    }
+    case 'recindex': { if (!replay) evidence.ingestRecIndex(o); return; }   // 대시캠 주행 녹화 시작 시각 목록 → 녹화 공백
+    case 'camcfg': {   // 대시캠 설정 읽은 값 → 이력·변경 감지
+      const e = evidence.ingestCamCfg(o);
+      if (e) broadcast({ t: 'camcfg', ts: e.ts, diff: e.diff.length });
+      return;
+    }
+    case 'preserve': {   // '지금 보존' → 증거 패키지
+      const ts = num(o.ts) || now();
+      const pk = evidence.makePackage({ kind: 'manual', ts, title: '지금 보존 ' + new Date((ts + 9 * 3600) * 1000).toISOString().slice(5, 16).replace('T', ' '), source: str(o.source, 20), before: 120, after: 60 });
+      const car = db.kv.get('car');
+      alerts.raise({ type: 'preserve', level: 'warn', title: '지금 보존 요청', detail: `${str(o.source, 20)} · 앞뒤 영상을 받는 중`, lat: car?.lat, lon: car?.lon, dedupe: 30 });
+      broadcast({ t: 'package', pkg: pk });
       return;
     }
     case 'featstate': {  // 기능 현재 상태(바뀔 때만 옴)
@@ -465,6 +484,17 @@ function clipGroups(where, args) {
   return [...g.values()];
 }
 
+/** 증거 패키지 내용: 구간의 클립(충격·주행 전·후방)·궤적·감지 장면·알림. 공유용이면 알림·공유 정보는 뺀다 */
+function pkgDetail(pk, forShare) {
+  const clips = clipGroups('ts >= ? AND ts <= ?', [pk.from - 60, pk.to]).filter((c) => (c.front?.server || c.rear?.server) || !forShare);
+  const { share, ...pub } = pk;
+  return {
+    pkg: forShare ? { id: pub.id, kind: pub.kind, title: pub.title, center: pub.center, from: pub.from, to: pub.to, expires: share?.expires } : pk,
+    clips, track: track(pk.from - 30, pk.to + 30), snaps: snaps.between(pk.from - 30, pk.to + 120),
+    alerts: forShare ? [] : db.prepare("SELECT * FROM alerts WHERE ts >= ? AND ts <= ? AND type NOT IN ('drive','park','phone','battery','data') ORDER BY ts").all(pk.from - 30, pk.to + 600),
+  };
+}
+
 // ---------- 라우터 ----------
 const STATE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const server = http.createServer(async (req, res) => {
@@ -517,6 +547,26 @@ const server = http.createServer(async (req, res) => {
       const f = p.slice(8);
       if (VENDOR[f]) return serveFile(req, res, VENDOR[f], 'public, max-age=604800');
       if (/^images\/[\w-]+\.png$/.test(f)) return serveFile(req, res, path.join(LEAFLET_IMG, path.basename(f)), 'public, max-age=604800');
+      return json(res, 404, {});
+    }
+
+    // 증거 패키지 공유 링크(로그인 없이 그 패키지만, 기한까지)
+    if (p.startsWith('/p/')) return evidence.byToken(p.slice(3)) ? serveFile(req, res, path.join(__dirname, 'public', 'share.html')) : json(res, 404, { error: '링크가 만료되었거나 취소되었습니다' });
+    if (p.startsWith('/api/share/')) {
+      const pk = evidence.byToken(p.slice(11));
+      if (!pk) return json(res, 404, { error: '링크가 만료되었거나 취소되었습니다' });
+      evidence.countView(pk.id);
+      return json(res, 200, pkgDetail(pk, true));
+    }
+    if (p.startsWith('/share/')) {   // /share/<토큰>/c/<클립> | /s/<스냅샷> | /poster/<클립>
+      const [tok, kind, name0] = p.slice(7).split('/');
+      const pk = evidence.byToken(tok);
+      if (!pk || !name0) return json(res, 404, {});
+      const name = decode(name0), d = pkgDetail(pk, true);
+      const names = new Set(d.clips.flatMap((c) => [c.front?.name, c.rear?.name]).filter(Boolean));
+      if (kind === 'c' && names.has(name)) { const f = media.fileOf(name); return f ? serveFile(req, res, f, 'private, max-age=3600') : json(res, 404, {}); }
+      if (kind === 'poster' && names.has(name)) return serveFile(req, res, media.posterOf(name), 'private, max-age=3600');
+      if (kind === 's' && d.snaps.some((x) => x.file === name)) { const f = snaps.fileOf(name); return f ? serveFile(req, res, f, 'private, max-age=3600') : json(res, 404, {}); }
       return json(res, 404, {});
     }
 
@@ -677,15 +727,42 @@ const server = http.createServer(async (req, res) => {
     // ---------- 기능(대시캠 API 조합) ----------
     if (p === '/api/feature' && req.method === 'POST') {   // 폰에 기능 실행 요청: snapshot | live | clock | adas | parking | quiet
       const o = await readJson(req, 4096);
-      const ops = { snapshot: 60000, live: 20000, clock: 20000, adas: 30000, parking: 30000, quiet: 15000 };
+      const ops = { snapshot: 60000, live: 20000, clock: 20000, adas: 30000, parking: 30000, quiet: 15000,
+        preserve: 20000, record: 20000, edog: 20000, restore: 60000, cfgbackup: 40000 };
       if (!(o.op in ops)) return json(res, 400, { error: '알 수 없는 기능' });
       const extra = {};
+      if (o.op === 'edog') {
+        if (!['edog_on', 'edog_photo_enable', 'edog_ratelimit_enable', 'edog_roadconditions_enable'].includes(o.key)) return json(res, 400, { error: '단속 안내 항목 오류' });
+        extra.key = o.key; extra.on = !!o.on;
+      }
+      if (o.op === 'restore') {
+        const items = Array.isArray(o.items) ? o.items.slice(0, 30) : [];
+        if (!items.length || !items.every((x) => x && /^[A-Za-z_]{1,40}$/.test(x.key) && /^[\w.-]{0,16}$/.test(String(x.value)))) return json(res, 400, { error: '복원 항목 형식 오류' });
+        extra.items = items.map((x) => ({ key: x.key, value: String(x.value) }));
+      }
       if (o.op === 'live') extra.rear = !!o.rear;
       if (o.op === 'quiet') extra.on = !!o.on;
       if (o.op === 'adas') { if (!['highway', 'city', 'restore'].includes(o.profile)) return json(res, 400, { error: '프로필: highway | city | restore' }); extra.profile = o.profile; }
       const r = await sendCmd('', {}, o.op, ops[o.op], extra);
       log('기능 실행', o.op, r.ok ? '성공' : r.error || '실패');
       return json(res, 200, r);
+    }
+    if (p === '/api/packages') return json(res, 200, evidence.packages());
+    if (p.startsWith('/api/packages/')) {
+      const [id, action] = p.slice(14).split('/');
+      const pk = evidence.getPkg(id);
+      if (!pk) return json(res, 404, { error: '패키지 없음' });
+      if (action === 'share' && req.method === 'POST') { const o = await readJson(req, 1024); return json(res, 200, evidence.share(id, o.days)); }
+      if (action === 'share' && req.method === 'DELETE') return json(res, 200, evidence.unshare(id));
+      if (!action && req.method === 'DELETE') return json(res, 200, { ok: evidence.removePkg(id) });
+      if (!action) return json(res, 200, pkgDetail(pk, false));
+      return json(res, 404, {});
+    }
+    if (p === '/api/camcfg') {
+      const h = evidence.camCfg();
+      const i = num(u.searchParams.get('i'));
+      if (i !== null) return h[i] ? json(res, 200, h[i]) : json(res, 404, {});
+      return json(res, 200, h.map((e, k) => ({ i: k, ts: e.ts, reason: e.reason, n: Object.keys(e.flat).length, diff: e.diff })));
     }
     if (p === '/api/snaps') {
       if (req.method === 'DELETE') return json(res, 200, { ok: snaps.remove(String(u.searchParams.get('file') || '')) });
@@ -704,6 +781,7 @@ const server = http.createServer(async (req, res) => {
       const persons = snaps.between(a, b).filter((s) => s.persons > 0);
       const mv = t.moving_s || 0;
       return json(res, 200, {
+        score: evidence.driveScore(t.start_ts, t.end_ts), gaps: evidence.gapsIn(t.start_ts, t.end_ts),
         trip: t, durationS: t.end_ts - t.start_ts, movingS: mv,
         avgKmh: mv > 0 ? +(t.dist_m / mv * 3.6).toFixed(1) : null,
         clips: clipsIn, alerts: al, persons,

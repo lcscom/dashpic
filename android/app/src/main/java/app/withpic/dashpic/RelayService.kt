@@ -44,6 +44,7 @@ class RelayService : Service() {
         fun stop(ctx: Context) = ctx.stopService(Intent(ctx, RelayService::class.java))
         @Volatile var instance: RelayService? = null; private set
         private const val NOTIF_ID = 1
+        const val ACTION_PRESERVE = "app.withpic.dashpic.PRESERVE"
         private const val WAKE_MS = 30 * 60_000L
     }
 
@@ -107,6 +108,12 @@ class RelayService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // 알림의 '지금 보존'(운전 중 한 번 누르기). 이미 실행 중일 때만
+        if (intent?.action == ACTION_PRESERVE) {
+            if (started) scope.launch { runCatching { features.preserve("알림") }.onFailure { Bus.log("지금 보존 오류: ${it.message}") } }
+            else stopSelf()
+            return START_STICKY
+        }
         // startForegroundService()로 불렸으면 이미 실행 중이어도 startForeground를 다시 불러야 한다(안 부르면 시스템이 앱을 종료).
         // 앱을 연 뒤의 재호출이면 위치 유형도 허용되므로, 재부팅 직후 위치 없이 시작했던 경우 여기서 폰 GPS가 켜진다.
         val loc = goForeground()
@@ -426,7 +433,7 @@ class RelayService : Service() {
                 return JSONObject().put("ok", n > 0).put("queued", n).apply { if (n == 0) put("error", "폰에 해당 클립이 없습니다(공간 정리로 삭제됐을 수 있음)") }
             }
             "inventory" -> { tunnel.send(clips.inventory()); return JSONObject().put("ok", true) }
-            "snapshot", "live", "clock", "adas", "parking", "quiet" ->
+            "snapshot", "live", "clock", "adas", "parking", "quiet", "preserve", "record", "edog", "restore", "cfgbackup" ->
                 return kotlinx.coroutines.runBlocking { features.onRemote(o.optString("op"), o) } ?: JSONObject().put("ok", false)
         }
         val cgi = o.optString("cgi")
@@ -484,6 +491,8 @@ class RelayService : Service() {
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
             .setCategory(Notification.CATEGORY_SERVICE)
+            .addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, android.R.drawable.ic_menu_save), "지금 보존",
+                PendingIntent.getService(this, 3, Intent(this, RelayService::class.java).setAction(ACTION_PRESERVE), PendingIntent.FLAG_IMMUTABLE)).build())
         if (Build.VERSION.SDK_INT >= 31) b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         return b.build()
     }
