@@ -55,7 +55,9 @@ object Diag {
         }
 
         val gps = GpsTail.CANDIDATES.firstNotNullOfOrNull { p -> api.size(p)?.let { p to it } }
-        out += DiagItem(gps != null, "카메라 GPS 로그", gps?.let { "${it.first} (${it.second / 1024} KB)" } ?: if (paired) "찾지 못함" else "찾지 못함 — 페어링 후 다시 확인")
+        // A810(DR2810)은 페어링 후에도 GPS 로그 파일이 보이지 않는다(2026-12-18 실기기) — 위치는 폰 GPS로 기록하므로 문제가 아니다
+        out += DiagItem(if (gps != null) true else if (paired) null else false, "카메라 GPS 로그",
+            gps?.let { "${it.first} (${it.second / 1024} KB)" } ?: if (paired) "이 대시캠에는 없음 — 위치는 폰 GPS로 기록(정상)" else "찾지 못함 — 페어링 후 다시 확인")
 
         // RTSP: 공식 앱처럼 먼저 라이브를 켜고(setremoteliveenable -enable=1), SDP의 비디오 트랙으로 판정
         if (paired) {
