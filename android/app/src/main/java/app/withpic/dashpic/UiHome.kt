@@ -367,6 +367,7 @@ private fun StatsRow(st: UiState, prefs: Prefs) {
             Stat("대기", "${st.queue}", if (st.queue > 0) c.accent else null, Modifier.weight(1f))
             Stat("오늘 MB", "%.0f".format(upToday / 1e6), null, Modifier.weight(1f))
         }
+        st.dl?.let { DownloadCard(it) }
         val cap = prefs.dailyCapMb
         Text("폰 저장 ${gb(stored)} · 하루 업로드 한도 " + (if (cap == 0L) "무제한" else "${cap} MB"),
             color = c.muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 4.dp))
@@ -481,5 +482,26 @@ private fun LivePlayer(prefs: Prefs, path: String, retryKey: Int, onRetry: () ->
                 Text("다시 시도", color = Color.White)
             }
         }
+    }
+}
+
+/** 대시캠 → 폰 받기 진행률(퍼센트·속도·남은 시간) */
+@Composable
+internal fun DownloadCard(d: DlProgress) {
+    val c = dc
+    Column(Modifier.fillMaxWidth().clip(CardShape).background(c.card).border(1.dp, c.line, CardShape).padding(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("받는 중", color = c.muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            Text("${d.percent}%", color = c.accent, style = NumStyle.copy(fontSize = 22.sp))
+        }
+        Text(d.name, color = c.txt, fontSize = 13.sp, maxLines = 1)
+        Spacer(Modifier.height(8.dp))
+        LinearProgressIndicator(progress = { d.percent / 100f }, modifier = Modifier.fillMaxWidth().height(6.dp).clip(CardShape),
+            color = c.accent, trackColor = c.card2)
+        Spacer(Modifier.height(6.dp))
+        val eta = d.etaSec
+        Text("${"%.0f".format(d.done / 1e6)} / ${"%.0f".format(d.total / 1e6)} MB · ${"%.1f".format(d.bytesPerSec / 1e6)} MB/s · " +
+            (if (eta >= 0) "남은 ${eta / 60}분 ${eta % 60}초" else "속도 측정 중") + " · 연결 ${d.conns}개",
+            color = c.muted, style = NumStyle.copy(fontSize = 12.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Normal))
     }
 }

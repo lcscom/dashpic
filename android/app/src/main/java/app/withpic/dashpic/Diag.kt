@@ -28,6 +28,10 @@ object Diag {
         val net = links.cam ?: return listOf(DiagItem(false, "대시캠 Wi-Fi 미연결", "홈에서 시작을 누르고 대시캠 연결을 기다리세요"))
         val host = prefs.camHost
         out += DiagItem(true, "대시캠 Wi-Fi", "${prefs.ssid} · 대시캠 $host · 폰 ${links.camLocalIp} · ${if (links.camVia == "system") "폰 Wi-Fi 설정" else "앱 자동 연결"}")
+        links.camWifiInfo()?.let { w ->
+            val slow = w.startsWith("2.4GHz")
+            out += DiagItem(if (slow) false else null, "Wi-Fi 대역·속도", w + if (slow) "\n2.4GHz는 대역폭이 좁아 받기가 느립니다. 대시캠이 5GHz를 지원하면 70mai 앱의 대시캠 설정에서 Wi-Fi 대역을 5GHz로 바꾸세요" else "")
+        }
 
         val ports = listOf(80 to "HTTP", 554 to "RTSP", 21 to "FTP")
         out += DiagItem(null, "포트", ports.joinToString(" · ") { (p, n) ->

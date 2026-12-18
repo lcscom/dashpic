@@ -2,6 +2,11 @@ package app.withpic.dashpic
 
 import android.content.Context
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
@@ -172,6 +177,25 @@ class ClipSync(
         }
     }
 
+    /**
+     * 빠른 받기.
+     *  - 한 번의 Range 요청으로 끝까지 흘려 받으며(예전: 2MB마다 새 요청) 파일에 바로 쓴다.
+     *  - 큰 파일(32MB↑)은 구간을 나눠 동시에 3개 연결로 받는다. 내장 웹서버는 연결 하나의 속도가 낮은 경우가 많아
+     *    Wi-Fi 대역폭을 더 쓰게 된다. 대시캠이 동시 요청을 거부하면 자동으로 1개 연결로 돌아간다.
+     *  - 구간별 진행을 .seg 파일에 저장해 끊겨도 받은 데까지 이어 받는다.
+     *  - 목록에서 고른 완성 파일은 크기 확인 대기(7.5초)를 건너뛴다.
+     */
+    private class Seg(val start: Long, val end: Long, @Volatile var pos: Long) { val done get() = pos > end }
+
+    @Volatile private var parallelOk = true
+    private var dlClientBase: OkHttpClient? = null
+    private var dlClient: OkHttpClient? = null
+    private fun dlClient(b: OkHttpClient): OkHttpClient = synchronized(this) {
+        val c = dlClient
+        if (dlClientBase === b && c != null) c
+        else b.newBuilder().readTimeout(20, TimeUnit.SECONDS).retryOnConnectionFailure(true).build().also { dlClientBase = b; dlClient = it }
+    }
+
     private suspend fun download(name: String, camPath: String?) {
         val candidates = listOfNotNull(camPath) + pathsFor(name)
         var path: String? = null
@@ -183,9 +207,9 @@ class ClipSync(
         if (name.endsWith("R.MP4") && prefs.rearFolder.isEmpty()) {
             Regex("/(Rear|Back)/").find(src)?.groupValues?.get(1)?.let { prefs.rearFolder = it; Bus.log("후방 폴더: $it") }
         }
-        // 녹화 마무리 중일 수 있으니 크기가 멈출 때까지 대기
-        for (i in 0 until 5) {
-            delay(1500)
+        // 녹화 마무리 중일 수 있으니 크기가 멈췄는지 확인(목록에서 온 완성 파일은 1번만)
+        for (i in 0 until (if (camPath != null) 1 else 5)) {
+            delay(1000)
             val s2 = api.size(src) ?: continue
             if (s2 == total) break
             total = s2
@@ -197,39 +221,103 @@ class ClipSync(
         val day = out.parentFile!!
         if (!day.isDirectory && !day.mkdirs()) throw IOException("저장 폴더를 만들 수 없음(저장소 사용 불가?)")
         val part = File(day, "$name.part")
-        if (part.length() > total) part.delete()                         // 다른 크기의 옛 조각 → 처음부터
+        val segFile = File(day, "$name.seg")
+        val http = dlClient(links.camHttp ?: throw IOException("대시캠 연결 끊김"))
+        val url = "http://${prefs.camHost}$src"
+
+        // 이어 받기 상태 복원: .seg가 있으면 구간별, 없고 옛 .part만 있으면 순차로 받은 길이부터
+        val segs: List<Seg> = runCatching {
+            val lines = segFile.readLines()
+            if (lines.firstOrNull()?.toLongOrNull() != total) null
+            else lines.drop(1).map { l -> l.split(' ').let { Seg(it[0].toLong(), it[1].toLong(), it[2].toLong()) } }
+        }.getOrNull() ?: run {
+            val n = if (parallelOk && total > 32L shl 20) 3 else 1
+            val have = if (!segFile.exists() && part.exists() && part.length() < total) part.length() else 0L
+            if (have == 0L) part.delete()
+            val step = (total + n - 1) / n
+            (0 until n).map { k -> val st = k * step; Seg(st, minOf(total, st + step) - 1, if (k == 0) maxOf(st, have) else st) }
+        }
+        RandomAccessFile(part, "rw").use { if (it.length() < total) it.setLength(total) }
+        val saveSegs = { runCatching { segFile.writeText("$total\n" + segs.joinToString("\n") { "${it.start} ${it.end} ${it.pos}" }) } }
+
         val t0 = System.currentTimeMillis()
-        val startHave = part.length()
-        RandomAccessFile(part, "rw").use { raf ->
-            var have = raf.length()
-            val chunk = 2L shl 20
-            var grow = 0
-            while (true) {
-                while (have < total) {
-                    val end = minOf(total, have + chunk) - 1
-                    val bytes = api.range(src, have, end) ?: throw IOException("Range 실패 @$have")
-                    when (ServiceLogic.judgeRange(have, end, total, bytes.size)) {
-                        ServiceLogic.RangeResult.APPEND -> { raf.seek(have); raf.write(bytes); have += bytes.size }
-                        ServiceLogic.RangeResult.FULL_BODY -> { raf.setLength(0); raf.seek(0); raf.write(bytes); have = bytes.size.toLong() }
-                        ServiceLogic.RangeResult.EMPTY -> throw IOException("빈 응답 @$have")
-                        ServiceLogic.RangeResult.TOO_LONG -> throw IOException("요청보다 긴 응답 @$have (${bytes.size}B)")
+        val startDone = segs.sumOf { it.pos - it.start }
+        val doneNow = { segs.sumOf { it.pos - it.start } }
+        val conns = segs.count { !it.done }
+        try {
+            coroutineScope {
+                val ticker = launch {
+                    var lastT = System.currentTimeMillis(); var lastB = doneNow(); var bps = 0.0
+                    while (true) {
+                        delay(500)
+                        val nowT = System.currentTimeMillis(); val nowB = doneNow()
+                        val inst = (nowB - lastB) * 1000.0 / maxOf(1, nowT - lastT)
+                        bps = if (bps == 0.0) inst else bps * 0.7 + inst * 0.3
+                        lastT = nowT; lastB = nowB
+                        Bus.set { it.copy(dl = DlProgress(name, nowB, total, bps, conns)) }
+                        saveSegs()
                     }
                 }
-                // 받는 사이 카메라 쪽 파일이 더 커졌으면(녹화 마무리) 이어서 받는다
-                val s3 = if (grow < 3) api.size(src) else null
-                if (s3 != null && s3 > total) { total = s3; grow++; continue }
-                break
+                segs.filter { !it.done }.map { seg -> async(Dispatchers.IO) { fetchSeg(http, url, part, seg, total, segs.size == 1) } }.awaitAll()
+                ticker.cancel()
             }
+        } catch (e: RangeRefused) {
+            // 동시 요청이나 Range를 거부 → 1개 연결로 처음부터
+            saveSegs()
+            if (segs.size > 1) { parallelOk = false; segFile.delete(); part.delete(); Bus.log("대시캠이 동시 받기를 거부 — 1개 연결로 받습니다") }
+            throw IOException(e.message)
+        } catch (e: Exception) {
+            saveSegs(); throw e
+        } finally {
+            Bus.set { it.copy(dl = null) }
         }
-        if (part.length() != total) throw IOException("크기 불일치(${part.length()} ≠ ${total}) — 다시 받음")
+        if (segs.any { !it.done }) throw IOException("일부 구간을 받지 못함 — 이어서 다시")
+        RandomAccessFile(part, "rw").use { it.setLength(total) }
+        segFile.delete()
         if (out.exists() && !out.delete()) throw IOException("기존 파일을 지울 수 없음: ${out.name}")
         if (!part.renameTo(out)) throw IOException("이름 바꾸기 실패: ${part.name}")
         val sec = (System.currentTimeMillis() - t0) / 1000.0
-        val got = total - startHave
-        Bus.log("받음 $name ${"%.1f".format(total / 1e6)}MB (${"%.1f".format(got / 1e6 / maxOf(sec, 0.1))}MB/s)")
+        val got = total - startDone
+        Bus.log("받음 $name ${"%.1f".format(total / 1e6)}MB · ${"%.1f".format(got / 1e6 / maxOf(sec, 0.1))}MB/s · 연결 ${conns}개 · ${"%.0f".format(sec)}초 · ${links.camWifiInfo() ?: ""}")
         Bus.set { it.copy(downloaded = it.downloaded + 1) }
         afterDownload(out)
         runCatching { prune(total, name) }.onFailure { Bus.log("저장 공간 정리 오류: ${it.message}") }
+    }
+
+    private class RangeRefused(msg: String) : IOException(msg)
+
+    /** 한 구간을 끝까지 흘려 받는다. 끊기면 3번까지 그 자리부터 다시 */
+    private fun fetchSeg(http: OkHttpClient, url: String, part: File, seg: Seg, total: Long, single: Boolean) {
+        var fails = 0
+        RandomAccessFile(part, "rw").use { raf ->
+            val ch = raf.channel
+            while (!seg.done) {
+                try {
+                    http.newCall(Request.Builder().url(url).header("Range", "bytes=${seg.pos}-${seg.end}").build()).execute().use { r ->
+                        val body = r.body ?: throw IOException("빈 응답")
+                        val ok206 = r.code == 206 && (Proto.parseContentRange(r.header("Content-Range"))?.start ?: seg.pos) == seg.pos
+                        val whole = r.code == 200 && single && seg.pos == 0L
+                        if (!ok206 && !whole) throw RangeRefused("구간 요청 거부 HTTP ${r.code}")
+                        val inp = body.byteStream()
+                        val buf = ByteArray(256 * 1024)
+                        while (!seg.done) {
+                            val want = minOf(buf.size.toLong(), seg.end + 1 - seg.pos).toInt()
+                            val n = inp.read(buf, 0, want)
+                            if (n < 0) break
+                            val bb = java.nio.ByteBuffer.wrap(buf, 0, n)
+                            var at = seg.pos
+                            while (bb.hasRemaining()) at += ch.write(bb, at)
+                            seg.pos += n
+                        }
+                    }
+                    if (!seg.done && links.camHttp == null) throw IOException("대시캠 연결 끊김")
+                } catch (e: RangeRefused) { throw e }
+                catch (e: IOException) {
+                    if (links.camHttp == null || ++fails >= 3) throw e
+                    Thread.sleep(800L * fails)
+                }
+            }
+        }
     }
 
     private fun afterDownload(f: File) {

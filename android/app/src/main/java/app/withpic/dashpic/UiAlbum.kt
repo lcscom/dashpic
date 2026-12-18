@@ -100,6 +100,10 @@ internal fun CamAlbum(st: UiState, prefs: Prefs, pad: PaddingValues) {
         }
     }
     val pairs = remember(result) { pairUp(result?.first.orEmpty()) }
+    val ctx = LocalContext.current
+    val local by produceState(emptySet<String>(), st.downloaded, result) {
+        value = withContext(Dispatchers.IO) { ClipStore.list(ctx, 5000).map { it.file.name }.toSet() }
+    }
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
@@ -126,7 +130,7 @@ internal fun CamAlbum(st: UiState, prefs: Prefs, pad: PaddingValues) {
                             Text(dayLabel(date) + "  ${list.size}건", color = c.muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.fillMaxWidth().background(c.bg).padding(top = 10.dp, bottom = 6.dp, start = 4.dp))
                         }
-                        items(list, key = { it.key }) { p -> AlbumRow(p, prefs.camHost, onPlay = { playing = p }) }
+                        items(list, key = { it.key }) { p -> AlbumRow(p, prefs.camHost, st.dl, local, onPlay = { playing = p }) }
                     }
                 }
             }
@@ -149,7 +153,7 @@ private fun AlbumEmpty(msg: String, loading: Boolean = false) {
 }
 
 @Composable
-private fun AlbumRow(p: CamPair, host: String, onPlay: () -> Unit) {
+private fun AlbumRow(p: CamPair, host: String, dl: DlProgress?, local: Set<String>, onPlay: () -> Unit) {
     val c = dc
     var asked by remember(p.key) { mutableStateOf(false) }
     Row(
@@ -167,8 +171,18 @@ private fun AlbumRow(p: CamPair, host: String, onPlay: () -> Unit) {
             Spacer(Modifier.height(4.dp))
             Tag(kindName(p.kind), kindColor(p.kind))
             Spacer(Modifier.height(4.dp))
-            Text(listOfNotNull(p.front?.let { "전방" }, p.rear?.let { "후방" }).joinToString(" · ") + " · ${gb(p.size)}",
-                color = c.muted, fontSize = 12.sp)
+            val have = p.files.count { it.name in local }
+            Text(listOfNotNull(p.front?.let { "전방" }, p.rear?.let { "후방" }).joinToString(" · ") + " · ${gb(p.size)}" +
+                (if (have == p.files.size) " · 폰에 있음" else if (have > 0) " · 폰에 ${have}개" else if (asked) " · 받기 대기" else ""),
+                color = if (have == p.files.size) c.ok else c.muted, fontSize = 12.sp)
+            val mine = dl?.takeIf { d -> p.files.any { it.name == d.name } }
+            if (mine != null) {
+                Spacer(Modifier.height(6.dp))
+                androidx.compose.material3.LinearProgressIndicator(progress = { mine.percent / 100f },
+                    modifier = Modifier.fillMaxWidth().height(4.dp), color = c.accent, trackColor = c.card2)
+                Text("${mine.percent}% · ${"%.1f".format(mine.bytesPerSec / 1e6)} MB/s" + (if (mine.etaSec >= 0) " · 남은 ${mine.etaSec}초" else ""),
+                    color = c.accent, fontSize = 11.sp)
+            }
         }
         IconButton(onClick = onPlay, modifier = Modifier.size(48.dp)) { Icon(Icons.Filled.PlayArrow, "재생", tint = c.accent) }
         IconButton(onClick = {

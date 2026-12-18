@@ -99,7 +99,15 @@ data class UiState(
     /** 서버에 새 앱 버전이 있을 때 */
     val update: AppUpdate? = null,
     val updating: String? = null,
+    /** 지금 대시캠에서 받는 중인 클립(진행률 표시) */
+    val dl: DlProgress? = null,
 )
+
+/** 다운로드 진행 상황. conns = 동시에 받는 연결 수 */
+data class DlProgress(val name: String, val done: Long, val total: Long, val bytesPerSec: Double, val conns: Int) {
+    val percent: Int get() = if (total > 0) (done * 100 / total).toInt().coerceIn(0, 100) else 0
+    val etaSec: Long get() = if (bytesPerSec > 1) ((total - done) / bytesPerSec).toLong() else -1
+}
 
 data class AppUpdate(val versionName: String, val versionCode: Int, val url: String, val size: Long)
 

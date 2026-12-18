@@ -205,6 +205,16 @@ class Links(private val ctx: Context, private val prefs: Prefs) {
         return lp.routes.firstOrNull { it.isDefaultRoute && it.gateway is Inet4Address }?.gateway?.hostAddress
     }
 
+    /** 대시캠 Wi-Fi 대역·링크 속도(받기 속도의 상한을 좌우). 예: "5GHz · 수신 433Mbps" */
+    @Suppress("DEPRECATION")
+    fun camWifiInfo(): String? = runCatching {
+        val n = cam ?: return@runCatching null
+        val info = (if (Build.VERSION.SDK_INT >= 31) cm.getNetworkCapabilities(n)?.transportInfo as? WifiInfo else wm.connectionInfo) ?: return@runCatching null
+        val band = when { info.frequency >= 5900 -> "6GHz"; info.frequency >= 4900 -> "5GHz"; info.frequency > 0 -> "2.4GHz"; else -> "?" }
+        val rx = if (Build.VERSION.SDK_INT >= 29) info.rxLinkSpeedMbps else info.linkSpeed
+        "$band(${info.frequency}MHz) · 수신 ${rx}Mbps · 신호 ${info.rssi}dBm"
+    }.getOrNull()
+
     @Suppress("DEPRECATION")
     private fun ssidOf(caps: NetworkCapabilities?): String? {
         val info = if (Build.VERSION.SDK_INT >= 31) caps?.transportInfo as? WifiInfo else wm.connectionInfo
