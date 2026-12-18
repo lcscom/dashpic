@@ -2,4 +2,7 @@
 <paths>
     <!-- 앱 업데이트 APK(설치 화면에 넘김) -->
     <cache-path name="updates" path="updates/" />
+    <!-- 클립 공유(앱 전용 외부 저장소 Movies/DashPic, 없을 때의 내부 저장소 대체 경로) -->
+    <external-files-path name="clips" path="Movies/" />
+    <files-path name="clips_internal" path="Movies/" />
 </paths>
