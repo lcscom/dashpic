@@ -26,7 +26,7 @@ class Prefs(ctx: Context) {
     /** 업로드 정책: events = 이벤트·주차 클립만, all = 전체, none = 폰 저장만 */
     var uploadPolicy by str("uploadPolicy", "events")
     var uploadRearOnNormal by bool("uploadRearOnNormal", false)
-    var downloadNormal by bool("downloadNormal", true)
+    var downloadNormal by bool("downloadNormal", false)   // A810 주행 클립은 1분 260MB(4K HEVC), 2.4GHz Wi-Fi로는 받는 속도(약 3MB/s)가 녹화를 못 따라감 → 기본은 앨범에서 골라 받기
 
     var gpsPollMs by long("gpsPollMs", 1000L)
     var telemetrySec by long("telemetrySec", 10L)
@@ -86,6 +86,8 @@ data class UiState(
     val uploaded: Int = 0,
     val queue: Int = 0,
     val telemetry: Map<String, String> = emptyMap(),
+    /** 상태 API 응답 원문(Result) — 홈의 대시캠 정보 카드가 해석 */
+    val telemetryFull: Map<String, String> = emptyMap(),
     val probe: List<DiagItem> = emptyList(),
     val probing: Boolean = false,
     val wifiStatus: String = "대기",

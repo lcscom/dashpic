@@ -252,6 +252,7 @@ class RelayService : Service() {
             if (links.camHttp != null) {
                 val data = JSONObject()
                 val short = linkedMapOf<String, String>()
+                val full = linkedMapOf<String, String>()
                 // 페어링 전에는 대시캠이 모든 상태 요청을 -6677로 거부한다(A810 실측) → 인증 확인용 1건만 보낸다
                 val list = if (prefs.camToken.isEmpty()) listOf("getdeviceattr.cgi")
                            else CamApi.TELEMETRY + if (n % 6 == 0) CamApi.SLOW else emptyList()
@@ -262,10 +263,11 @@ class RelayService : Service() {
                     if (CamApi.needsAuth(body)) continue                              // 인증 필요 → 페어링 루프가 처리
                     data.put(cgi.removeSuffix(".cgi"), j ?: body.take(2000))
                     short[cgi.removeSuffix(".cgi")] = (j?.opt("Result") ?: body).toString().take(160)
+                    full[cgi.removeSuffix(".cgi")] = (j?.opt("Result") ?: body).toString().take(4000)
                 }
                 if (data.length() > 0) {
                     tunnel.send(JSONObject().put("t", "telemetry").put("ts", System.currentTimeMillis() / 1000).put("data", data))
-                    Bus.set { it.copy(telemetry = short) }
+                    Bus.set { it.copy(telemetry = short, telemetryFull = it.telemetryFull + full) }
                 }
                 runCatching { clips.sweepWithList() }
                 n++

@@ -18,7 +18,7 @@ const DEFAULTS = {
     uploadPolicy: 'events',      // events | all | none
     dailyCapMb: 2000,
     uploadRearOnNormal: false,
-    downloadNormal: true,
+    downloadNormal: false,
     maxLocalGb: 20,
     phoneGps: true,
     telemetrySec: 10,

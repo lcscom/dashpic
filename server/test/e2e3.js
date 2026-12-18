@@ -38,7 +38,7 @@ const jsonb = (o) => ({ body: JSON.stringify(o), headers: { 'content-type': 'app
     assert(msgs.some((m) => m.t === 'config' && m.uploadPolicy === 'events')); console.log('OK 연결 시 폰 설정 전달');
     r = await req('PUT', '/api/admin/settings', jsonb({ phone: { uploadPolicy: 'all', dailyCapMb: 500 } })); assert.strictEqual(r.code, 200);
     await sleep(200);
-    const last = msgs.filter((m) => m.t === 'config').at(-1); assert(last.uploadPolicy === 'all' && last.dailyCapMb === 500 && last.downloadNormal === true);
+    const last = msgs.filter((m) => m.t === 'config').at(-1); assert(last.uploadPolicy === 'all' && last.dailyCapMb === 500 && last.downloadNormal === false);
     console.log('OK 설정 변경 즉시 폰에 반영(나머지 값 유지)');
     r = await req('GET', '/api/admin/settings'); assert.strictEqual(r.json.settings.phone.maxLocalGb, 20);
     const cfgFile = JSON.parse(fs.readFileSync(path.join(DATA, 'control/config.json'), 'utf8')); assert.strictEqual(cfgFile.hostname, 'dashpic.withpic.app');

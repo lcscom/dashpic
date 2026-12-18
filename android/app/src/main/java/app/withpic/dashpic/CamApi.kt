@@ -95,6 +95,24 @@ class CamApi(private val prefs: Prefs, private val http: () -> OkHttpClient?) {
     private fun signedUrl(cgi: String, params: List<Pair<String, String>>, token: String) =
         "$base/cgi-bin/$cgi" + Proto.signedQuery(cgi, params, System.currentTimeMillis() / 1000, token)
 
+    /**
+     * 와이파이 라이브로 내보낼 카메라 선택. 공식 앱(HisiCommand.java 디컴파일)의 setwifistream.cgi -sensor=<0|1>.
+     * A810 실기기: RTSP는 주소와 상관없이 한 화면만 주므로(/livestream/13도 전방) 이 설정으로 후방을 고른다.
+     * 거부되면 setrearview.cgi -enable=<0|1>도 시도. (응답 요약)
+     */
+    fun setLiveSensor(rear: Boolean): String {
+        val v = if (rear) "1" else "0"
+        val a = call("setwifistream.cgi", listOf("sensor" to v))
+        var note = "setwifistream -sensor=$v → ${a?.take(80) ?: "응답 없음"}"
+        if (Proto.resultCode(a) != Proto.RC_OK) {
+            val b = call("setrearview.cgi", listOf("enable" to v))
+            note += " / setrearview -enable=$v → ${b?.take(80) ?: "응답 없음"}"
+        }
+        val st = call("getdvrstate.cgi")
+        Bus.log("라이브 카메라 ${if (rear) "후방" else "전방"}: $note · 상태 ${st?.take(140) ?: ""}")
+        return note
+    }
+
     /** 서명된 전체 URL(페어링 전이면 null) — MJPEG 같은 스트림 요청용 */
     fun signedUrlFor(cgi: String, params: List<Pair<String, String>> = emptyList()): String? =
         prefs.camToken.takeIf { it.isNotEmpty() }?.let { signedUrl(cgi, params, it) }

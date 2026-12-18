@@ -109,6 +109,7 @@ internal fun HomeScreen(st: UiState, prefs: Prefs, pad: PaddingValues, goTab: (I
         item(key = "todo") { TodoCard(st, prefs) }
         item(key = "pipe") { Pipeline(st, prefs) }
         item(key = "drive") { DriveCard(st) }
+        item(key = "dashinfo") { DashInfoCard(st) }
         item(key = "stats") { StatsRow(st, prefs) }
         item(key = "live") { LiveCard(st, prefs) }
     }
@@ -398,6 +399,15 @@ private fun LiveCard(st: UiState, prefs: Prefs) {
     // A810 공식 경로: 전방 /livestream/12, 후방 /livestream/13. 진단에서 찾은 값이 있으면 그것을 쓴다
     val rearPath = prefs.livePathRear.ifBlank { if (prefs.livePath == "/livestream/12") "/livestream/13" else "" }
     val path = if (rear && rearPath.isNotEmpty()) rearPath else prefs.livePath
+    var sensorSet by remember { mutableStateOf(false) }
+    LaunchedEffect(rear, on, st.camLinked) {
+        sensorSet = false
+        if (on && st.camLinked) {
+            withContext(Dispatchers.IO) { runCatching { RelayService.instance?.api?.setLiveSensor(rear) } }
+            delay(600)   // 대시캠이 스트림을 바꿀 시간
+        }
+        sensorSet = true
+    }
     Panel("실시간 미리보기", trailing = {
         TextButton(enabled = st.camLinked, onClick = { on = !on }, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (on) "닫기" else "보기") }
     }) {
@@ -408,9 +418,9 @@ private fun LiveCard(st: UiState, prefs: Prefs) {
         when {
             !st.camLinked -> LiveEmpty("대시캠에 연결되면 볼 수 있습니다.")
             !on -> LiveEmpty("대시캠 Wi-Fi로 직접 보므로 LTE 데이터를 쓰지 않습니다.\n경로 $path")
-            // A810 실기기: RTSP는 경로와 상관없이 전방만 준다(/livestream/13도 전방) → 후방은 MJPEG(-sensor=1)로 본다
-            rear -> MjpegView(prefs, 1, retry) { retry++ }
-            else -> LivePlayer(prefs, path, retry) { retry++ }
+            // A810 실기기: RTSP는 경로와 상관없이 한 화면만 준다 → 대시캠에 내보낼 카메라를 바꾼 뒤(setwifistream) 다시 연결
+            !sensorSet -> LiveEmpty(if (rear) "후방 카메라로 바꾸는 중…" else "전방 카메라로 바꾸는 중…")
+            else -> LivePlayer(prefs, prefs.livePath, retry * 2 + (if (rear) 1 else 0)) { retry++ }
         }
     }
 }
@@ -571,5 +581,56 @@ private fun MjpegView(prefs: Prefs, sensor: Int, retryKey: Int, onRetry: () -> U
             Text(status, color = Color.White, fontSize = 13.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(16.dp))
             if (frame == null && status != "연결 중…") TextButton(onClick = onRetry) { Text("다시 시도") }
         }
+    }
+}
+
+// ---------- 대시캠 정보: GPS·ADAS·녹화 상태 (상태 API를 사람이 읽게) ----------
+private val ADAS_NAMES = mapOf(
+    "adas_lane_departure" to "차선 이탈 경고", "adas_limber_launch" to "앞차 출발 알림", "adas_limber_crash" to "전방 추돌 경고",
+    "adas_people_crash" to "보행자 추돌 경고", "adas_on" to "ADAS 설정값", "adas_sens" to "ADAS 민감도",
+    "adas_speed_limit" to "속도 제한 알림", "adas_nonmotor_vehicle" to "이륜차 감지", "adas_vehicle_type" to "차종",
+)
+
+@Composable
+private fun DashInfoCard(st: UiState) {
+    val c = dc
+    val f = st.telemetryFull
+    fun obj(k: String) = f[k]?.let { runCatching { org.json.JSONObject(it) }.getOrNull() }
+    Panel("대시캠 정보") {
+        if (!st.paired) { Hint("페어링하면 대시캠의 GPS·ADAS·녹화 상태가 여기에 나옵니다."); return@Panel }
+        if (f.isEmpty()) { Hint("대시캠 상태를 읽는 중…"); return@Panel }
+        val dvr = obj("getdvrstate")
+        val on = { k: String -> dvr?.optString(k) == "1" }
+        Kv("녹화", if (on("rec")) "녹화 중" else "멈춤")
+        Kv("후방 카메라", if (on("backcam")) "연결됨" else "없음")
+        Kv("주차 모드", if (on("parking")) "켜짐" else "꺼짐")
+        Kv("차량 전원(ACC)", if (on("acc")) "켜짐" else "꺼짐(배터리·상시전원)")
+        // GPS: 위성 신호 세기 배열(dB)
+        val sat = obj("getsatelitestatus")
+        val sig = sat?.optJSONArray("signal")?.let { a -> (0 until a.length()).mapNotNull { a.optString(it).toIntOrNull() } } ?: emptyList()
+        val used = sig.count { it > 0 }
+        val strong = sig.count { it >= 30 }
+        val gpsOk = on("gps") || obj("getgpsstatus")?.optString("gpsattach") == "1"
+        Kv("대시캠 GPS", if (!gpsOk) "수신 안 됨" else "수신 중 · 위성 ${used}개(강한 신호 ${strong}개)" + (if (sig.isNotEmpty()) " · 평균 ${sig.filter { it > 0 }.average().let { if (it.isNaN()) 0.0 else it }.toInt()}dB" else ""))
+        val pg = st.phoneGps
+        Kv("폰 GPS", pg?.let { "%.5f, %.5f".format(it.lat, it.lon) + (it.speedKmh?.let { s -> " · %.0f km/h".format(s) } ?: "") } ?: "수신 없음 — 위치 권한·배터리 최적화 확인")
+        obj("getsdstate")?.let { sd ->
+            val tot = sd.optString("sdtotal").removeSuffix("MB").toLongOrNull()
+            val usedMb = sd.optString("sdused").removeSuffix("MB").toLongOrNull()
+            if (tot != null && usedMb != null && tot > 0) Kv("SD 카드", "%.0f / %.0f GB (%d%%)".format(usedMb / 1024.0, tot / 1024.0, usedMb * 100 / tot))
+        }
+        val adas = obj("getadasattr")
+        if (adas != null && adas.length() > 0) {
+            Spacer(Modifier.height(8.dp))
+            Text("ADAS 설정", color = c.muted, fontSize = 12.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+            val keys = adas.keys().asSequence().toList().sortedBy { if (it in ADAS_NAMES) 0 else 1 }
+            for (k in keys) {
+                val v = adas.optString(k)
+                val shown = when { k == "adas_on" -> v; v == "1" -> "켬"; v == "0" -> "끔"; else -> v }
+                Kv(ADAS_NAMES[k] ?: k, shown)
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Hint("실시간 ADAS 경고(차선 이탈 등)와 대시캠 GPS 좌표를 주는 API는 아직 확인되지 않았습니다. 위치·속도는 폰 GPS로 기록합니다(진단의 getgpsfilelist 응답으로 확인 중).")
     }
 }
