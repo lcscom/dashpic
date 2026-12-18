@@ -285,7 +285,7 @@ class Tunnel(
             runCatching { sock.close() }
             w.send(frame(5, id)); return
         }
-        val st = Stream(id, c, w, sock, net)
+        val st = Stream(id, c, w, sock, net, if (port == 554) RtspFix(prefs.camHost) else null)
         streams[id] = st
         if (c.dead) { st.finish(notify = false); return }
         w.send(frame(4, id))
@@ -293,7 +293,7 @@ class Tunnel(
     }
 
     /** 터널 스트림 하나: 카메라 소켓 ↔ WebSocket */
-    private inner class Stream(val id: Int, val conn: Conn, val ws: WebSocket, val sock: Socket, val net: Network) {
+    private inner class Stream(val id: Int, val conn: Conn, val ws: WebSocket, val sock: Socket, val net: Network, val rtsp: RtspFix?) {
         private val q = LinkedBlockingQueue<ByteArray>(256)
         @Volatile private var closed = false
 
@@ -307,7 +307,8 @@ class Tunnel(
         /** 서버 → 카메라 */
         private fun writeLoop() {
             try {
-                val out = sock.getOutputStream()
+                // RTSP(554)면 서버(mediamtx)의 요청 주소를 대시캠 세션 주소로 고쳐 보낸다(A810은 PLAY를 Content-Base로만 받음)
+                val out = sock.getOutputStream().let { raw -> rtsp?.wrap(raw) ?: raw }
                 while (!closed) {
                     val b = q.poll(1, TimeUnit.SECONDS) ?: continue
                     if (b.isEmpty()) break
@@ -328,6 +329,7 @@ class Tunnel(
                     if (n < 0) break
                     if (n == 0) continue
                     meter.addTunnel(n.toLong())
+                    rtsp?.sniff(buf, 0, n)
                     while (!closed && !conn.dead && ws.queueSize() > TUNNEL_BACKPRESSURE) Thread.sleep(15)
                     if (closed || conn.dead) break
                     if (!ws.send(frame(2, id, buf, 0, n))) break

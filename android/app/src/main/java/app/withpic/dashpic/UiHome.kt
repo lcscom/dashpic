@@ -434,10 +434,9 @@ private fun LivePlayer(prefs: Prefs, path: String, retryKey: Int, onRetry: () ->
     // 먼저 DESCRIBE로 대시캠이 알려 주는 Content-Base를 받아 그 주소 그대로 재생한다(ExoPlayer는 PLAY를 재생 주소로 보낸다)
     var candState by remember(net, path, retryKey) { mutableStateOf<List<String>?>(null) }
     LaunchedEffect(net, path, retryKey) {
-        val cb = withContext(Dispatchers.IO) { Diag.contentBase(net, prefs.camHost, path) }
-        Bus.log("미리보기 Content-Base $path: ${cb ?: "없음"}")
-        candState = listOfNotNull(cb, cb?.trimEnd('/'), "rtsp://${prefs.camHost}$path", "rtsp://${prefs.camHost}$path/",
-            "rtsp://${prefs.camHost}:554$path/", "rtsp://${prefs.camHost}:554$path").distinct()
+        // 로컬 프록시가 PLAY 주소를 대시캠이 발급한 세션 주소(Content-Base)로 고쳐 준다(RtspFix)
+        val port = withContext(Dispatchers.IO) { LiveProxy.port(net, prefs.camHost) }
+        candState = listOf("rtsp://127.0.0.1:$port$path")
     }
     val cands = candState ?: run { LiveEmpty("대시캠 영상에 연결 중…"); return }
     var attempt by remember(net, path, retryKey) { mutableStateOf(0) }
@@ -445,7 +444,7 @@ private fun LivePlayer(prefs: Prefs, path: String, retryKey: Int, onRetry: () ->
         ExoPlayer.Builder(ctx)
             .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(300, 2000, 250, 300).build())
             .build().apply {
-                setMediaSource(RtspMediaSource.Factory().setForceUseRtpTcp(true).setSocketFactory(net.socketFactory)
+                setMediaSource(RtspMediaSource.Factory().setForceUseRtpTcp(true)
                     .setTimeoutMs(8000).createMediaSource(MediaItem.fromUri(cands[attempt])))
                 addListener(object : Player.Listener {
                     override fun onPlaybackStateChanged(s: Int) {
