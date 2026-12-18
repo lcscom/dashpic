@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0a0d12">
+<meta name="color-scheme" content="dark light">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg">
+<title>대시픽 · 내 차</title>
+<script>try{var p=localStorage.getItem('dp.theme');var l=p==='light'||(p!=='dark'&&window.matchMedia&&matchMedia('(prefers-color-scheme: light)').matches);document.documentElement.setAttribute('data-theme',l?'light':'dark');}catch(e){}</script>
+<style>
+  :root { color-scheme:dark; --bg:#0a0d12; --s1:#11151c; --s2:#0d1117; --line:#20262f; --line-2:#2c3441; --tx:#e9eef5; --mut:#8691a2; --acc:#3b8bff; --bad:#ff6470; --warn:#f6b94a; }
+  :root[data-theme=light] { color-scheme:light; --bg:#f2f4f8; --s1:#fff; --s2:#f7f9fc; --line:#e1e6ed; --line-2:#cfd7e2; --tx:#0f1722; --mut:#5c687a; --acc:#1d6bf5; --bad:#d02c39; --warn:#a76800; }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; display:grid; place-items:center; padding:20px; background:radial-gradient(ellipse at top, rgba(59,139,255,.10), transparent 60%), var(--bg); color:var(--tx);
+         font:15px/1.55 system-ui, -apple-system, "Segoe UI", "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif; }
+  .card { width:min(400px, 100%); background:var(--s1); border:1px solid var(--line); padding:32px 28px; border-radius:20px; display:grid; gap:14px; box-shadow:0 20px 60px rgba(0,0,0,.18); }
+  h1 { margin:0 0 4px; font-size:22px; font-weight:750; letter-spacing:-.02em; display:flex; gap:11px; align-items:center; }
+  h1 img { border-radius:9px; }
+  p, .mut { margin:0; color:var(--mut); font-size:13.5px; }
+  label { font-size:13px; font-weight:600; color:var(--tx); margin-bottom:-6px; }
+  input { width:100%; min-height:48px; background:var(--s2); color:var(--tx); border:1px solid var(--line-2); border-radius:12px; padding:0 14px; font:inherit; }
+  input:focus-visible { outline:none; border-color:var(--acc); box-shadow:0 0 0 3px rgba(59,139,255,.35); }
+  input.code { letter-spacing:8px; font-size:22px; text-align:center; font-variant-numeric:tabular-nums; }
+  button, a.btn { display:block; width:100%; min-height:50px; background:var(--acc); color:#fff; border:0; border-radius:12px; padding:0 14px; font:inherit; font-weight:700; font-size:15.5px; cursor:pointer; text-align:center; text-decoration:none; line-height:50px; }
+  button:focus-visible, a.btn:focus-visible { outline:none; box-shadow:0 0 0 3px rgba(59,139,255,.5); }
+  .err { color:var(--bad); font-size:13px; font-weight:600; min-height:1em; }
+  .err:empty { display:none; }
+  code { font-family:ui-monospace, Menlo, Consolas, monospace; background:var(--s2); border:1px solid var(--line); padding:1px 6px; border-radius:6px; font-size:12.5px; }
+  @media (prefers-reduced-motion:reduce) { * { transition:none !important; } }
+</style>
+<link rel="stylesheet" href="/vendor/leaflet.css">
+<style>
+  body { place-items:start center; } .card { width:min(560px, 100%); }
+  #map { height:300px; border-radius:14px; } .kv { display:flex; justify-content:space-between; gap:12px; font-size:14.5px; }
+  img.ph { width:100%; border-radius:12px; display:block; } .row { display:flex; gap:8px; flex-wrap:wrap; } .row a.btn { flex:1; }
+</style>
+</head>
+<body>
+<main class="card">
+  <h1><img src="/icon.svg" width="34" height="34" alt="">내 차</h1>
+  <div id="map"></div>
+  <div id="info" class="mut">불러오는 중…</div>
+  <img class="ph" id="ph" alt="주차 위치 사진" hidden>
+  <div class="row"><a class="btn" id="kakao" target="_blank" rel="noopener">카카오맵 길찾기</a><a class="btn" id="google" target="_blank" rel="noopener">구글 지도</a></div>
+  <a href="/logout" class="mut">로그아웃</a>
+</main>
+<script src="/vendor/leaflet.js"></script>
+<script>
+(async () => {
+  const kst = (ts) => ts ? new Date(ts * 1000).toLocaleString('ko-KR', { timeZone:'Asia/Seoul', hour12:false, month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit' }) : '-';
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+  const map = L.map('map').setView([37.5665, 126.978], 13);
+  L.tileLayer(`https://{s}.basemaps.cartocdn.com/${document.documentElement.dataset.theme === 'light' ? 'light_all' : 'dark_all'}/{z}/{x}/{y}{r}.png`, { maxZoom:19, subdomains:'abcd', attribution:'© OpenStreetMap © CARTO' }).addTo(map);
+  const mk = L.circleMarker([0, 0], { radius:10, color:'#fff', weight:3, fillColor:'#3b8bff', fillOpacity:1 }).addTo(map);
+  async function load() {
+    const [c, pk] = await Promise.all([fetch('/api/car').then((r) => r.json()), fetch('/api/parks').then((r) => r.json())]);
+    if (c.lat == null) { document.getElementById('info').textContent = '위치 기록이 없습니다'; return; }
+    mk.setLatLng([c.lat, c.lon]); map.setView([c.lat, c.lon], 16);
+    const sp = pk.spot;
+    document.getElementById('info').innerHTML = `<div class="kv"><span>상태</span><b>${c.parkedAt ? '주차 · ' + esc(kst(c.parkedAt)) + '부터' : c.moving ? '주행 중' : '정차'}</b></div>`
+      + (sp && sp.note ? `<div class="kv"><span>주차 메모</span><b>${esc(sp.note)}</b></div>` : '') + `<div class="kv"><span>기록 시각</span><b>${esc(kst(c.ts))}</b></div>`;
+    const ph = document.getElementById('ph');
+    if (sp && sp.photo && c.parkedAt) { ph.src = '/snaps/' + encodeURIComponent(sp.photo); ph.hidden = false; } else ph.hidden = true;
+    document.getElementById('kakao').href = `https://map.kakao.com/link/to/${encodeURIComponent('내 차')},${+c.lat},${+c.lon}`;
+    document.getElementById('google').href = `https://www.google.com/maps/dir/?api=1&destination=${+c.lat},${+c.lon}`;
+  }
+  load(); setInterval(load, 60000);
+})();
+</script>
+</body>
+</html>

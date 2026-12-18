@@ -11,8 +11,8 @@ android {
         applicationId = "app.withpic.dashpic"
         minSdk = 29          // WifiNetworkSpecifier(카메라 Wi-Fi 로컬 연결) 최소 API
         targetSdk = 35
-        versionCode = (System.getenv("VERSION_CODE") ?: "26").toInt()   // CI가 빌드 번호로 채움
-        versionName = "0.15.0"
+        versionCode = (System.getenv("VERSION_CODE") ?: "27").toInt()   // CI가 빌드 번호로 채움
+        versionName = "0.16.0"
         // 사람 감지 라이브러리(MediaPipe)가 ABI마다 10~20MB → 실제 폰(64비트 ARM)용만 넣는다
         ndk { abiFilters += listOf("arm64-v8a") }
     }
@@ -60,6 +60,8 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-rtsp:1.5.1")
     implementation("androidx.media3:media3-ui:1.5.1")
     implementation("androidx.media3:media3-datasource-okhttp:1.5.1")
+    implementation("androidx.media3:media3-transformer:1.5.1")   // 4차 2: 충격 클립 720p 경량본(하드웨어 인코더)
+    implementation("androidx.media3:media3-effect:1.5.1")
     implementation("com.google.android.gms:play-services-location:21.3.0")
     implementation("com.google.mediapipe:tasks-vision:0.10.14")   // 사람 감지(EfficientDet-Lite0, 폰 안에서)
     testImplementation("junit:junit:4.13.2")

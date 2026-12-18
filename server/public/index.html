@@ -221,6 +221,7 @@ input.sw:checked::before { transform:translateX(20px); }
 .vsep { width:1px; height:26px; background:var(--line-2); flex:none; }
 body.saving main { padding-bottom:120px; }
 .cmds { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px; }
+body.role-video [data-admin] { display:none !important; }
 .fchips2 { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; }
 .fchip { font-size:12px; padding:4px 9px; border-radius:999px; background:var(--card2, rgba(127,127,127,.12)); color:var(--muted, #8792a2); }
 .fchip.on { background:rgba(61,139,255,.16); color:#3d8bff; } .fchip.warn { background:rgba(242,181,74,.16); color:#f2b54a; }
@@ -479,7 +480,7 @@ body.saving main { padding-bottom:120px; }
       <button data-tab="trips"><i data-ic="route"></i>주행 기록</button>
       <button data-tab="clips"><i data-ic="film"></i>클립</button>
       <button data-tab="alerts"><i data-ic="bell"></i>알림<span id="alertBadge" class="cnt" style="display:none"></span></button>
-      <button data-tab="settings"><i data-ic="sliders"></i>관리</button>
+      <button data-tab="settings" data-admin><i data-ic="sliders"></i>관리</button>
     </nav>
     <div class="hstat" aria-live="polite">
       <span id="pSeen" class="mut"></span>
@@ -531,7 +532,7 @@ body.saving main { padding-bottom:120px; }
           </div>
           <details style="margin-top:8px"><summary>위치 상세</summary><div class="kv" id="drive" style="padding:4px 2px 2px"></div></details>
         </section>
-        <section class="card o-cmd">
+        <section class="card o-cmd" data-admin>
           <div class="card-h"><h2><i data-ic="terminal"></i>원격 명령</h2><span class="mut">폰이 대시캠에 대신 요청</span></div>
           <div class="cmds">
             <button class="btn" data-cgi="photo.cgi">사진 촬영</button>
@@ -553,11 +554,14 @@ body.saving main { padding-bottom:120px; }
         <section class="card o-feat">
           <div class="card-h"><h2><i data-ic="activity"></i>기능</h2><span class="mut">설정 변경은 정차 중에</span></div>
           <div class="fchips2" id="featState" aria-live="polite"></div>
-          <div class="cmds">
+          <div class="cmds" data-admin>
             <button class="btn pri" data-feat="preserve">지금 보존</button>
             <button class="btn pri" data-feat="snapshot">스냅샷·사람 감지</button>
             <button class="btn" data-feat="record">녹화 다시 시작</button>
             <button class="btn" data-feat="cfgbackup">대시캠 설정 백업</button>
+            <button class="btn" data-feat="homebackup">집 백업 지금</button>
+            <button class="btn" data-feat="sostest">안전 확인 시험</button>
+            <a class="btn" href="/car" target="_blank" rel="noopener">차량 화면(/car)</a>
             <button class="btn" data-feat="clock">시계 맞추기</button>
             <button class="btn" data-feat="parking">주차 감시 적용</button>
             <button class="btn" data-feat="adas" data-profile="highway">ADAS 고속도로</button>
@@ -635,6 +639,10 @@ body.saving main { padding-bottom:120px; }
         <span class="row"><input type="month" id="expMonth" aria-label="내보낼 달"><button class="btn sm" id="expBtn">운행기록부 CSV</button></span></div>
       <div class="mbars" id="monthly"></div>
     </section>
+    <section class="card" style="margin-bottom:12px">
+      <div class="card-h"><h2><i data-ic="route"></i>주간 리포트</h2><button class="btn sm" id="wkRun" data-admin>지난주 지금 만들기</button></div>
+      <div class="rep" id="weekly"></div>
+    </section>
     <div class="daybar"><div class="fchips" id="daySel" role="group" aria-label="날짜 선택"></div></div>
     <div class="trip-grid">
       <section class="card">
@@ -664,6 +672,16 @@ body.saving main { padding-bottom:120px; }
     <div class="mut" id="clipCount" style="margin:-4px 0 12px 2px"></div>
     <div class="clips" id="clips"></div>
     <div class="more" id="clipMore" hidden><button class="btn" id="clipMoreBtn">더 보기</button></div>
+    <section class="card" style="margin-top:14px">
+      <div class="card-h"><h2><i data-ic="film"></i>타임랩스</h2>
+        <span class="row" data-admin><input type="date" id="tlDay" aria-label="타임랩스 날짜"><button class="btn sm pri" id="tlMake">이 날 만들기</button></span></div>
+      <div class="mut" style="font-size:13px">대시캠 주행 녹화(전방)에서 몇 초마다 한 장씩 뽑아 폰이 30fps 영상으로 만들어 올립니다. 대시캠이 켜져 있어야 하고, 1시간 주행에 수 분 걸립니다.</div>
+      <div class="snaps" id="tlList"></div>
+    </section>
+    <section class="card" style="margin-top:14px">
+      <div class="card-h"><h2><i data-ic="film"></i>주차 하이라이트</h2><span class="mut">주차 중 사건 장면 모음</span></div>
+      <div class="rep" id="hlList"></div>
+    </section>
   </section>
 
   <!-- 알림 -->
@@ -746,6 +764,12 @@ body.saving main { padding-bottom:120px; }
         <section class="card as" id="secFeat" data-ic="activity" data-nav="기능">
           <button class="as-h" aria-expanded="false"><span class="as-ic"><i data-ic="activity"></i></span><span class="as-t">기능<small>시계·ADAS 프로필·조용한 모드·주차 감시·TPMS·사람 감지</small></span><span class="as-chev"><i data-ic="chevDown"></i></span></button>
           <div class="as-b"><div class="form"></div></div>
+        </section>
+
+        <section class="card as" id="as-family" data-ic="lock" data-nav="가족 계정">
+          <button class="as-h" aria-expanded="false"><span class="as-ic"><i data-ic="lock"></i></span><span class="as-t">가족 계정<small>위치만 / 영상까지 보는 계정 초대·정지, 열람 기록</small></span><span class="as-chev"><i data-ic="chevDown"></i></span></button>
+          <div class="as-b"><div class="row"><button class="btn" data-invite="location">위치만 보는 계정 초대</button><button class="btn" data-invite="video">영상까지 보는 계정 초대</button></div>
+            <div class="rep" id="inviteOut"></div><div class="rep" id="famList"></div></div>
         </section>
 
         <section class="card as" id="as-camcfg" data-ic="archive" data-nav="대시캠 설정 이력">
@@ -837,7 +861,7 @@ body.saving main { padding-bottom:120px; }
   <button data-tab="trips"><i data-ic="route"></i>주행</button>
   <button data-tab="clips"><i data-ic="film"></i>클립</button>
   <button data-tab="alerts"><i data-ic="bell"></i>알림<span id="alertBadge2" class="cnt" style="display:none"></span></button>
-  <button data-tab="settings"><i data-ic="sliders"></i>관리</button>
+  <button data-tab="settings" data-admin><i data-ic="sliders"></i>관리</button>
 </nav>
 
 <!-- 클립 플레이어 -->
@@ -1222,6 +1246,8 @@ function connect() {
       case 'parkspot': st.parkSpot = o.spot; renderPark(); break;
       case 'parktimer': st.parkTimer = o.timer; renderPark(); break;
       case 'parksession': loadParks(); break;
+      case 'highlight': loadHighlights(); break;
+      case 'timelapse': loadTimelapses(); break;
       case 'camcfg': if (tab === 'settings') loadCfgHist(); break;
       case 'phonediag': pdData.diag = o.diag; if (tab === 'settings') { renderPhoneDiag(); toast({ level:'info', title:'폰 진단 결과 도착', detail:`문제 ${(o.diag.items || []).filter((x) => x.ok === false).length}건` }); } break;
     }
@@ -1349,15 +1375,15 @@ async function loadPkgs() { pkgCache = await api('/api/packages'); if (!Array.is
 function renderPkgs() {
   $('pkgList').innerHTML = pkgCache.slice(0, 10).map((p) => `<div class="kv"><button class="btn sm" data-pkg="${esc(p.id)}">${p.kind === 'impact' ? '충격' : '보존'} · ${esc(p.title)}</button><span>
     ${p.share && p.share.expires > Date.now() / 1000 ? `<button class="btn sm" data-copy="${esc(p.share.token)}">링크 복사</button><button class="btn sm" data-unshare="${esc(p.id)}">공유 취소</button><span class="mut"> 열람 ${+p.views || 0}</span>`
-      : `<button class="btn sm" data-share="${esc(p.id)}">공유 링크(7일)</button>`}
-    <button class="btn sm" data-del="${esc(p.id)}" aria-label="삭제">삭제</button></span></div>`).join('') || '<div class="mut" style="font-size:13px">아직 없습니다. 충격이 녹화되거나 "지금 보존"을 누르면 생깁니다.</div>';
+      : `<button class="btn sm" data-share="${esc(p.id)}">공유(원본 7일)</button><button class="btn sm" data-share="${esc(p.id)}" data-blur="1">공유(가림본 7일)</button>`}
+    <button class="btn sm" data-pdel="${esc(p.id)}" aria-label="삭제">삭제</button></span></div>`).join('') || '<div class="mut" style="font-size:13px">아직 없습니다. 충격이 녹화되거나 "지금 보존"을 누르면 생깁니다.</div>';
 }
 $('pkgList').onclick = async (e) => {
   const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.share) { await api(`/api/packages/${b.dataset.share}/share`, { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ days:7 }) }); await loadPkgs(); toast({ level:'info', title:'공유 링크를 만들었습니다', detail:'7일 동안 로그인 없이 이 패키지만 볼 수 있습니다' }); }
+  if (b.dataset.share) { const r = await api(`/api/packages/${b.dataset.share}/share`, { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ days:7, blur:b.dataset.blur === '1' }) }); await loadPkgs(); toast({ level:'info', title:'공유 링크를 만들었습니다', detail:b.dataset.blur ? `가림본(사람 흐리게·소리 없음)만 보입니다. ${r.blurScan || ''}` : '7일 동안 로그인 없이 이 패키지만 볼 수 있습니다' }); }
   else if (b.dataset.copy) { const url = `${location.origin}/p/${b.dataset.copy}`; try { await navigator.clipboard.writeText(url); toast({ level:'info', title:'링크 복사됨' }); } catch { prompt('공유 링크', url); } }
   else if (b.dataset.unshare) { await api(`/api/packages/${b.dataset.unshare}/share`, { method:'DELETE' }); loadPkgs(); }
-  else if (b.dataset.del) { if (!confirm('이 패키지를 지울까요? 영상은 보존 기간 정리 대상으로 돌아갑니다.')) return; await api(`/api/packages/${b.dataset.del}`, { method:'DELETE' }); $('pkgDetail').hidden = true; loadPkgs(); }
+  else if (b.dataset.pdel) { if (!confirm('이 패키지를 지울까요? 영상은 보존 기간 정리 대상으로 돌아갑니다.')) return; await api(`/api/packages/${b.dataset.pdel}`, { method:'DELETE' }); $('pkgDetail').hidden = true; loadPkgs(); }
   else if (b.dataset.pkg) {
     const d = await api('/api/packages/' + b.dataset.pkg); const box = $('pkgDetail'); box.hidden = false;
     const clips = (d.clips || []).slice().sort((x, y) => x.ts - y.ts);
@@ -1520,6 +1546,75 @@ async function drawTrack(url) {
       .bindTooltip(`${KIND[c.kind]} ${KST(c.ts)} — 눌러서 재생`).on('click', () => openClip(c)).addTo(tripMarks);
   }
 }
+
+// ---------- 4차 ----------
+FEAT_OP.homebackup = '집 백업'; FEAT_OP.sostest = '안전 확인 시험';
+let ROLE = 'admin';
+api('/api/me').then((m) => { ROLE = m.role || 'admin'; if (ROLE !== 'admin') document.body.classList.add('role-video'); });
+async function loadTimelapses() {
+  const l = await api('/api/timelapses'); if (!Array.isArray(l)) return;
+  $('tlList').innerHTML = l.slice(0, 12).map((x) => `<div><video controls preload="none" playsinline src="/timelapse/${encodeURIComponent(x.file)}" style="width:100%;border-radius:10px;background:#000;aspect-ratio:16/9"></video><div class="mut" style="font-size:12px">${esc(x.day)} · ${mb(x.size)}</div></div>`).join('')
+    || '<div class="mut" style="font-size:13px">아직 없습니다</div>';
+}
+$('tlDay').value = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+$('tlMake').onclick = async () => { const r = await api('/api/timelapse/make', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ day:$('tlDay').value }) }); toast({ level:r.ok ? 'info' : 'warn', title:r.ok ? '타임랩스 만드는 중' : '요청 실패', detail:r.result || r.error }); };
+async function loadHighlights() {
+  const l = await api('/api/highlights'); if (!Array.isArray(l)) return;
+  $('hlList').innerHTML = l.slice(0, 10).map((x) => `<div class="kv"><span>${esc(KST(x.from, true))} ~ ${esc(hhmm(x.to))} · ${x.scenes}장면</span><a class="btn sm" href="/highlights/${encodeURIComponent(x.file)}" target="_blank" rel="noopener">보기</a></div>`).join('')
+    || '<div class="mut" style="font-size:13px">주차 중 사건이 2건 넘게 생기면 출발할 때 만들어집니다</div>';
+}
+async function loadWeekly() {
+  const l = await api('/api/reports/weekly'); if (!Array.isArray(l)) return;
+  $('weekly').innerHTML = l.slice(0, 6).map((r) => { const c = r.cur, pv = r.prev; const d = (a, b) => b ? ` (${a >= b ? '+' : ''}${Math.round((a - b) / Math.max(1, b) * 100)}%)` : '';
+    return `<details><summary>${esc(r.week)} 주 · ${km(c.distM)}${d(c.distM, pv.distM)} · ${c.trips}회${c.score != null ? ` · 점수 ${c.score}` : ''}</summary>
+      <div class="kv"><span>녹화율</span><b>${c.recRate ?? '-'}%</b></div><div class="kv"><span>충격 · 주차 · 사람 · 모션</span><b>${c.impacts} · ${c.parking} · ${c.persons} · ${c.motions}</b></div>
+      <div class="kv"><span>LTE 업로드</span><b>${mb(c.upBytes)}</b></div><div class="kv"><span>목적별</span><b>${esc(Object.entries(c.byTag).map(([k, v]) => `${k} ${km(v)}`).join(' · ') || '-')}</b></div>
+      ${r.notes.length ? `<div class="kv"><span>확인</span><b style="color:#f2b54a">${esc(r.notes.join(', '))}</b></div>` : ''}</details>`; }).join('')
+    || '<div class="mut" style="font-size:13px">매주 월요일 8시에 지난주 리포트가 만들어집니다</div>';
+}
+$('wkRun').onclick = async () => { await api('/api/reports/weekly', { method:'POST' }); loadWeekly(); };
+// 가족 계정
+async function loadFamily() {
+  const r = await api('/api/admin/users'); if (!r || !Array.isArray(r.users)) return;
+  const RN = { video:'영상까지', location:'위치만' };
+  $('famList').innerHTML = (r.users.map((x) => `<div class="kv"><span>${esc(x.user)} · ${RN[x.role]}${x.disabled ? ' · 정지됨' : ''}</span><span><button class="btn sm" data-fu="${esc(x.user)}" data-dis="${x.disabled ? 0 : 1}">${x.disabled ? '다시 허용' : '정지'}</button> <button class="btn sm danger" data-fdel="${esc(x.user)}">삭제</button></span></div>`).join('') || '<div class="mut">가족 계정이 없습니다</div>')
+    + (r.access.length ? '<h3>열람 기록</h3>' + r.access.slice(0, 30).map((a) => `<div class="kv"><span>${esc(KST(a.ts, true))} · ${esc(a.user)}</span><b class="mut" style="font-weight:400">${esc(a.path)}</b></div>`).join('') : '');
+}
+document.querySelectorAll('[data-invite]').forEach((b) => b.onclick = async () => {
+  const r = await api('/api/admin/users', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ role:b.dataset.invite }) });
+  $('inviteOut').innerHTML = r.url ? `<div class="kv"><span>초대 링크(24시간, 한 번만)</span><button class="btn sm" id="invCopy">복사</button></div><code style="word-break:break-all">${esc(r.url)}</code>` : esc(r.error || '실패');
+  const c = $('invCopy'); if (c) c.onclick = async () => { try { await navigator.clipboard.writeText(r.url); toast({ level:'info', title:'초대 링크 복사됨' }); } catch { prompt('초대 링크', r.url); } };
+});
+$('famList').onclick = async (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.fu) await api('/api/admin/users', { method:'PUT', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ user:b.dataset.fu, disabled:b.dataset.dis === '1' }) });
+  if (b.dataset.fdel && confirm(`${b.dataset.fdel} 계정을 삭제할까요?`)) await api('/api/admin/users?user=' + encodeURIComponent(b.dataset.fdel), { method:'DELETE' });
+  loadFamily();
+};
+// 장소별 대시캠 프로필(지오펜스)
+function openProfile(f) {
+  const box = $('prof-' + f.id); if (!box) return; box.hidden = !box.hidden; if (box.hidden) return;
+  let pr = {}; try { pr = JSON.parse(f.profile || '{}') || {}; } catch {}
+  const sel = (k, opts) => `<select data-pk="${k}">${opts.map(([v, l]) => `<option value="${v}" ${String(pr[k] ?? '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+  const keep = ['', '그대로'];
+  box.innerHTML = `<div class="mut" style="font-size:12.5px">이 장소에 주차하면 적용, 벗어나면 원래 값으로. 빈 칸은 바꾸지 않습니다.</div>
+    <div class="kv"><span>주차 충격 감도(대시캠 값)</span><input data-pk="parkSens" value="${esc(pr.parkSens || '')}" maxlength="3" style="width:80px"></div>
+    <div class="kv"><span>스피커 음량(대시캠 값)</span><input data-pk="volume" value="${esc(pr.volume || '')}" maxlength="2" style="width:80px"></div>
+    <div class="kv"><span>음소거</span>${sel('mute', [keep, ['1', '켬'], ['0', '끔']])}</div>
+    <div class="kv"><span>단속 안내</span>${sel('edog', [keep, ['1', '켬'], ['0', '끔']])}</div>
+    <div class="kv"><span>모션 감지</span>${sel('motion', [keep, ['1', '켬'], ['0', '끔']])}</div>
+    <div class="kv"><span>모션 영역</span>${sel('motionRoi', [keep, ['bottom', '아래 절반'], ['all', '전체'], ['center', '가운데'], ['left', '왼쪽'], ['right', '오른쪽']])}</div>
+    <div class="kv"><span>주차 사진</span>${sel('parkSpot', [keep, ['1', '찍기'], ['0', '안 찍기']])}</div>
+    <div class="row"><button class="btn sm pri" data-psave>저장</button><button class="btn sm" data-pclear>프로필 지우기</button></div>`;
+  box.querySelector('[data-psave]').onclick = async () => {
+    const o = {}; box.querySelectorAll('[data-pk]').forEach((x) => { if (x.value !== '') o[x.dataset.pk] = x.value; });
+    const r = await api('/api/geofences/profile', { method:'PUT', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ id:f.id, profile:o }) });
+    toast({ level:r.ok ? 'info' : 'warn', title:r.ok ? '프로필 저장됨' : '저장 실패', detail:r.error }); loadFences();
+  };
+  box.querySelector('[data-pclear]').onclick = async () => { await api('/api/geofences/profile', { method:'PUT', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ id:f.id, profile:null }) }); loadFences(); };
+}
+loadTimelapses(); loadHighlights(); loadWeekly();
+document.querySelectorAll('[data-tab="settings"]').forEach((b) => b.addEventListener('click', () => { if (ROLE === 'admin') loadFamily(); }));
 
 // ---------- 경로 리플레이(D4) ----------
 var rp = null;   // var: loadDay가 먼저 불려도 안전
@@ -1820,6 +1915,17 @@ const SECTIONS = {
     ['phone.features.motionRoi', '감시 영역', 'select', [['bottom', '아래 절반(차 주변)'], ['all', '화면 전체'], ['center', '가운데'], ['left', '왼쪽 절반'], ['right', '오른쪽 절반']]],
     ['phone.features.loiterSec', '배회 기준 (초)', 'number', null, '같은 자리에 사람이 이 시간 넘게 연속으로 잡히면 중요 알림', { min:20, max:600 }],
     ['phone.features.motionClips', '모션 앞뒤 영상 확보', 'bool', null, '확인된 모션 앞뒤 1분 녹화를 받아 증거 패키지로'],
+    ['phone.features.mediaKeys', '블루투스 리모컨·미디어 버튼', 'bool', null, '두 번 = 지금 보존, 길게 = 스냅샷. 음악 앱이 재생 중이면 그 앱이 먼저 받을 수 있음'],
+    ['phone.features.liteUpload', '충격·주차·보존 클립은 720p 경량본 먼저', 'bool', null, '약 1/17 크기로 먼저 올리고 원본은 이어서(하루 한도 적용)'],
+    ['phone.features.homeBackup', '집 도착 일괄 백업', 'bool', null, '이름에 "집"이 들어간 지오펜스 안·주차·충전 중이면 그날 주행 클립을 모두 받아 올림(LTE 한도 무시)'],
+    ['phone.features.timelapseAuto', '집 백업 때 그날 타임랩스 자동 생성', 'bool'],
+    ['phone.features.tlEverySec', '타임랩스 간격 (초마다 한 장)', 'number', null, '5초면 1시간 주행 → 약 24초 영상', { min:2, max:60 }],
+    ['phone.features.sos', '사고 후 안전 확인', 'bool', null, '큰 충격 뒤 멈춰 있으면 폰에서 60초 확인, 응답 없으면 아래 비상 연락으로 위치·영상 링크'],
+    ['phone.features.sosMinKmh', '안전 확인: 충격 직전 속도 (km/h 이상)', 'number', null, null, { min:10, max:120 }],
+    ['phone.features.sosStopSec', '안전 확인: 충격 뒤 정지 (초)', 'number', null, null, { min:60, max:900 }],
+    ['sosNtfyUrl', '비상 연락 ntfy 주소', 'text', null, '받는 사람이 ntfy 앱에서 이 주제를 직접 구독해야 합니다(동의)', { url:true }],
+    ['sosNtfyToken', '비상 연락 ntfy 토큰(선택)', 'text'],
+    ['sosWebhookUrl', '비상 연락 웹훅(선택)', 'text', null, null, { url:true }],
   ],
   secAlert: [
     ['ntfyUrl', 'ntfy 주소', 'text', null, null, { url:true }], ['ntfyToken', 'ntfy 토큰(선택)', 'text'], ['webhookUrl', '웹훅 주소(선택, JSON POST)', 'text', null, null, { url:true }],
@@ -2038,9 +2144,11 @@ async function loadFences() {
   $('fences').innerHTML = fences.map((f) => {
     L.circle([f.lat, f.lon], { radius:f.radius_m, color:f.inside ? '#3ddc97' : '#76aaff', weight:2, fillOpacity:.12 }).bindTooltip(esc(f.name)).addTo(fenceLayer);
     const now = f.inside === 1 ? '<span class="badge b-ok">안</span>' : f.inside === 0 ? '<span class="badge b-mut">밖</span>' : '';
-    return `<div class="fl"><span><b>${esc(f.name)} ${now}</b><span class="mut">${Math.round(f.radius_m)}m · ${f.on_enter ? '진입' : ''}${f.on_enter && f.on_exit ? '/' : ''}${f.on_exit ? '이탈' : ''} 알림</span></span><button class="btn sm danger" data-del="${+f.id}" aria-label="${esc(f.name)} 삭제">삭제</button></div>`;
+    return `<div class="fl"><span><b>${esc(f.name)} ${now}</b><span class="mut">${Math.round(f.radius_m)}m · ${f.on_enter ? '진입' : ''}${f.on_enter && f.on_exit ? '/' : ''}${f.on_exit ? '이탈' : ''} 알림</span></span><span><button class="btn sm" data-prof="${+f.id}">프로필${f.profile ? ' ✓' : ''}</button> <button class="btn sm danger" data-del="${+f.id}" aria-label="${esc(f.name)} 삭제">삭제</button></span></div>
+      <div class="rep" id="prof-${+f.id}" hidden></div>`;
   }).join('') || '<div class="mut">등록된 지오펜스가 없습니다</div>';
-  document.querySelectorAll('[data-del]').forEach((b) => b.onclick = async (e) => { e.stopPropagation(); if (!confirm('이 지오펜스를 삭제할까요?')) return; await api('/api/geofences?id=' + b.dataset.del, { method:'DELETE' }); loadFences(); });
+  $('fences').querySelectorAll('[data-prof]').forEach((b) => b.onclick = () => openProfile(fences.find((x) => x.id === +b.dataset.prof)));
+  $('fences').querySelectorAll('[data-del]').forEach((b) => b.onclick = async (e) => { e.stopPropagation(); if (!confirm('이 지오펜스를 삭제할까요?')) return; await api('/api/geofences?id=' + b.dataset.del, { method:'DELETE' }); loadFences(); });
   const clipsBy = Object.fromEntries((stats.clips || []).map((c) => [c.kind, c]));
   $('srv').innerHTML = kv([['서버 클립', ['EV', 'PA', 'NO'].map((k) => `${KIND[k]} ${+clipsBy[k]?.n || 0}`).join(' · ')], ['클립 용량', mb((stats.clips || []).reduce((a, c) => a + (+c.bytes || 0), 0))]]);
 }

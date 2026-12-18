@@ -48,9 +48,16 @@ const DEFAULTS = {
       motionRoi: 'bottom',                  // M2 감시 영역: all | bottom | center | left | right
       loiterSec: 60,                        // M4 배회 기준(초)
       motionClips: true,                    // M5 모션 앞뒤 영상 확보
+      // 4차
+      mediaKeys: true,                      // 1 블루투스 리모컨·미디어 버튼(두 번=지금 보존, 길게=스냅샷)
+      liteUpload: true,                     // 2 충격·주차·보존 클립은 720p 경량본 먼저
+      homeBackup: false,                    // 3 집 지오펜스·주차·충전 중이면 주행 클립 전체를 받아 올림(LTE 한도 무시)
+      sos: false, sosMinKmh: 30, sosStopSec: 120,   // 4 사고 후 안전 확인
+      timelapseAuto: false, tlEverySec: 5,  // 타임랩스: 집 백업 때 자동, 몇 초마다 한 장
     },
   },
   scoreSpeedKmh: 110,   // 6 운전 점수의 과속 기준
+  sosNtfyUrl: '', sosNtfyToken: '', sosWebhookUrl: '',   // 4차 4 사고 후 비상 연락(받는 사람이 직접 구독하는 ntfy 주제)
   // 업데이트
   autoUpdate: true,
   updateBranch: 'main',
@@ -122,10 +129,14 @@ function validate(s) {
           motion: !!f.motion, motionSec: int(f.motionSec, 15, 600, '모션 주기(초)'), motionPct: int(f.motionPct, 1, 50, '모션 기준(%)'),
           motionRoi: ['all', 'bottom', 'center', 'left', 'right'].includes(f.motionRoi) ? f.motionRoi : 'bottom',
           loiterSec: int(f.loiterSec, 20, 600, '배회 기준(초)'), motionClips: !!f.motionClips,
+          mediaKeys: !!f.mediaKeys, liteUpload: !!f.liteUpload, homeBackup: !!f.homeBackup,
+          sos: !!f.sos, sosMinKmh: int(f.sosMinKmh, 10, 120, '안전 확인 속도(km/h)'), sosStopSec: int(f.sosStopSec, 60, 900, '안전 확인 정지(초)'),
+          timelapseAuto: !!f.timelapseAuto, tlEverySec: int(f.tlEverySec, 2, 60, '타임랩스 간격(초)'),
         };
       })(),
     },
     scoreSpeedKmh: int(s.scoreSpeedKmh, 60, 200, '운전 점수 과속 기준(km/h)'),
+    sosNtfyUrl: url(s.sosNtfyUrl, '비상 연락 ntfy 주소'), sosNtfyToken: String(s.sosNtfyToken || '').trim(), sosWebhookUrl: url(s.sosWebhookUrl, '비상 연락 웹훅'),
     autoUpdate: !!s.autoUpdate,
     updateBranch: /^[\w./-]{1,60}$/.test(s.updateBranch || '') ? s.updateBranch : 'main',
   };

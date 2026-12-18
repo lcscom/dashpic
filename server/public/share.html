@@ -38,7 +38,8 @@
   const p = j.pkg;
   const KIND = { EV:['충격', 'ev'], PA:['주차', 'pa'], NO:['주행', ''] };
   const f = (n) => `/share/${encodeURIComponent(tok)}/c/${encodeURIComponent(n)}`;
-  const vid = (x, label) => x && x.server ? `<div class="v"><span class="mut">${label}</span><video controls preload="metadata" playsinline src="${f(x.name)}"${x.poster ? ` poster="/share/${encodeURIComponent(tok)}/poster/${encodeURIComponent(x.name)}"` : ''}></video><a class="mut" href="${f(x.name)}" download>${esc(x.name)} 내려받기</a></div>` : '';
+  const vid = (x, label) => x && x.server && p.blur && !x.blurReady ? `<div class="v"><span class="mut">${label}</span><div class="mut" style="aspect-ratio:16/9;display:grid;place-items:center;background:rgba(127,127,127,.12);border-radius:10px">개인정보 가림 처리 중 — 잠시 뒤 새로고침</div></div>`
+    : x && x.server ? `<div class="v"><span class="mut">${label}</span><video controls preload="metadata" playsinline src="${f(x.name)}"${x.poster && !p.blur ? ` poster="/share/${encodeURIComponent(tok)}/poster/${encodeURIComponent(x.name)}"` : ''}></video><a class="mut" href="${f(x.name)}" download>${esc(x.name)} 내려받기</a></div>` : '';
   const clips = j.clips.slice().sort((a, b) => a.ts - b.ts);
   app.innerHTML = `
     <div><h1>${esc(p.title)}</h1><div class="mut">기준 시각 ${esc(kst(p.center, true))} · 구간 ${esc(kst(p.from))} ~ ${esc(kst(p.to))}${p.expires ? ` · 링크 만료 ${esc(kst(p.expires, true))}` : ''}</div></div>

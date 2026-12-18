@@ -262,6 +262,50 @@ internal fun FeaturesScreen(st: UiState, prefs: Prefs, pad: PaddingValues) {
             }
         }
 
+        // 4차 1·10 버튼·위젯
+        item {
+            Panel("운전 중 버튼 · 위젯") {
+                FSwitch(prefs, "블루투스 리모컨·미디어 버튼", { prefs.fMediaKeys }, "두 번 = 지금 보존, 세 번(또는 미디어 버튼 길게) = 스냅샷. 켜 두면 음악이 재생되지 않을 때 폰 볼륨 버튼도 대시픽 버튼으로 쓰입니다") { prefs.fMediaKeys = it }
+                Hint("홈 화면을 길게 눌러 위젯 → '대시픽'을 추가하면 상태와 '지금 보존' 버튼이 홈 화면에 생깁니다. 테슬라 화면에서는 차량 브라우저로 웹의 /car 주소를 여세요.")
+            }
+        }
+
+        // 4차 2·3 전송
+        item {
+            Panel("LTE 경량본 · 집 백업") {
+                FSwitch(prefs, "충격·주차·보존 클립은 720p 경량본 먼저", { prefs.fLiteUpload }, "약 1/17 크기로 먼저 올리고 원본은 이어서") { prefs.fLiteUpload = it }
+                f.lite?.let { Kv("경량본", it) }
+                FSwitch(prefs, "집 도착 일괄 백업", { prefs.fHomeBackup }, "집 지오펜스 안·주차·충전 중이면 그날 주행 클립을 모두 받아 올림(LTE 한도 무시)") { prefs.fHomeBackup = it }
+                Kv("집 구역", if (FeatLogic.parseZones(prefs.fHomeZones).isEmpty()) "없음(웹 지오펜스에 '집')" else "${FeatLogic.parseZones(prefs.fHomeZones).size}곳")
+                f.home?.let { Kv("집 백업", it) }
+                Act("지금 백업", enabled = ready) { exec("집 백업") { it.homeBackup("직접") } }
+            }
+        }
+
+        // 4차 4 안전 확인
+        item {
+            Panel("사고 후 안전 확인", trailing = { if (prefs.fSos) Tag("켜짐", c.ok) }) {
+                FSwitch(prefs, "큰 충격 뒤 멈춰 있으면 확인", { prefs.fSos }, "60초 안에 '괜찮아요'를 누르지 않으면 웹에 등록한 비상 연락처에 위치·영상 링크") { prefs.fSos = it }
+                FNum(prefs, "충격 직전 속도", { prefs.fSosMinKmh }, "km/h 이상") { prefs.fSosMinKmh = it.coerceIn(10, 120) }
+                FNum(prefs, "충격 뒤 정지", { prefs.fSosStopSec }, "초") { prefs.fSosStopSec = it.coerceIn(60, 900) }
+                f.sos?.let { Kv("상태", it) }
+                Act("시험하기") { exec("안전 확인 시험") { it.sosTest() } }
+                Hint("비상 연락처(ntfy 주제)는 웹 관리 → 기능에서 정하고, 받는 사람이 직접 구독해야 합니다. 119 자동 신고는 하지 않습니다.")
+            }
+        }
+
+        // 4차 6 장소 프로필 · 타임랩스
+        item {
+            Panel("장소 프로필 · 타임랩스") {
+                Kv("장소 프로필", f.profile ?: if (prefs.fProfileOn.isNotEmpty()) prefs.fProfileOn else "적용 중 아님")
+                Hint("지오펜스마다 주차 감도·음량·단속 안내·모션 감지를 다르게(웹 관리 → 지오펜스 → 프로필). 그 장소에 주차하면 적용, 출발하면 되돌립니다.")
+                FSwitch(prefs, "집 백업 때 그날 타임랩스 자동", { prefs.fTimelapseAuto }) { prefs.fTimelapseAuto = it }
+                FNum(prefs, "타임랩스 간격", { prefs.fTlEverySec }, "초마다 한 장") { prefs.fTlEverySec = it.coerceIn(2, 60) }
+                f.tl?.let { Kv("타임랩스", it) }
+                Act("오늘 타임랩스 만들기") { exec("타임랩스") { it.timelapse(java.time.LocalDate.now().toString()) } }
+            }
+        }
+
         // 2차 8 배터리 보호
         item {
             Panel("차 배터리 보호", trailing = { if (f.voltWarn) Tag("전압 낮음", c.warn) }) {

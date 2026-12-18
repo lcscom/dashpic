@@ -40,6 +40,16 @@ function create({ db, env, cfg, log, broadcast }) {
 
   const fileOf = (name) => { const c = parseClip(name); return c && path.join(clipsDir, c.day, name); };
   const posterOf = (name) => path.join(postersDir, name.replace(/\.MP4$/, '.jpg'));
+  /** 4차 2 LTE 경량본(720p), 5 공유 가림본 */
+  const liteOf = (name) => { const f = fileOf(name); return f && f.replace(/\.MP4$/, '.lite.mp4'); };
+  const blurOf = (name) => { const f = fileOf(name); return f && f.replace(/\.MP4$/, '.blur.mp4'); };
+  /** 원본이 있으면 원본, 없으면 경량본 */
+  const playable = (name) => [fileOf(name), liteOf(name)].find((f) => f && fs.existsSync(f)) || null;
+  function registerLite(name, size) {
+    const c = register(name, {}); if (!c) return null;
+    db.prepare('UPDATE clips SET lite = 1, size = CASE WHEN on_server = 1 THEN size ELSE ? END WHERE name = ?').run(size, name);
+    return c;
+  }
 
   function register(name, { size = 0, onPhone = 0, onServer = 0 } = {}) {
     const c = parseClip(name); if (!c) return null;
@@ -51,14 +61,14 @@ function create({ db, env, cfg, log, broadcast }) {
   let ffmpegOk = null, running = 0;
   const queue = [];
   function makePoster(name) {
-    const src = fileOf(name), out = posterOf(name);
+    const src = playable(name), out = posterOf(name);
     if (ffmpegOk === false || !src || fs.existsSync(out) || queue.includes(name)) return;
     if (queue.length > 500) return;
     queue.push(name); pump();
   }
   function pump() {
     while (running < 2 && queue.length) {
-      const name = queue.shift(), src = fileOf(name), out = posterOf(name);
+      const name = queue.shift(), src = playable(name), out = posterOf(name);
       running++;
       let done = false;
       const fin = () => { if (done) return; done = true; running--; clearTimeout(t); setImmediate(pump); };
@@ -97,7 +107,7 @@ function create({ db, env, cfg, log, broadcast }) {
     const cap = s.maxClipsGb * 1e9;
     const del = (row, why) => {
       if (kept(row.name)) return;   // 증거 패키지에 묶인 클립은 보존 기간·용량 정리에서 뺀다
-      for (const f of [fileOf(row.name), fileOf(row.name) + '.part', posterOf(row.name)]) if (f) rm(f);
+      for (const f of [fileOf(row.name), fileOf(row.name) + '.part', posterOf(row.name), liteOf(row.name), liteOf(row.name) + '.part', blurOf(row.name)]) if (f) rm(f);
       db.prepare('DELETE FROM clips WHERE name = ?').run(row.name);
       log('정리', row.name, why);
     };
@@ -136,7 +146,7 @@ function create({ db, env, cfg, log, broadcast }) {
     return { clipsBytes: diskCache.clipsBytes, freeBytes: freeBytes() };
   }
 
-  return { register, setPhone, syncInventory, fileOf, posterOf, makePoster, retention, setProtect, diskInfo, freeBytes, clipsDir };
+  return { register, registerLite, setPhone, syncInventory, fileOf, liteOf, blurOf, playable, posterOf, makePoster, retention, setProtect, diskInfo, freeBytes, clipsDir };
 }
 
 module.exports = { create };

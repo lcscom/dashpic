@@ -45,6 +45,7 @@ class RelayService : Service() {
         @Volatile var instance: RelayService? = null; private set
         private const val NOTIF_ID = 1
         const val ACTION_PRESERVE = "app.withpic.dashpic.PRESERVE"
+        const val ACTION_SOS_OK = "app.withpic.dashpic.SOS_OK"
         private const val WAKE_MS = 30 * 60_000L
     }
 
@@ -109,6 +110,10 @@ class RelayService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // 알림의 '지금 보존'(운전 중 한 번 누르기). 이미 실행 중일 때만
+        if (intent?.action == ACTION_SOS_OK) {
+            if (started) runCatching { features.sosOk() }
+            return START_STICKY
+        }
         if (intent?.action == ACTION_PRESERVE) {
             if (started) scope.launch { runCatching { features.preserve("알림") }.onFailure { Bus.log("지금 보존 오류: ${it.message}") } }
             else stopSelf()
@@ -144,6 +149,8 @@ class RelayService : Service() {
         keep("로그 전송") { logLoop() }
         keep("알림") { notifyLoop() }
         keep("기능") { features.loop() }
+        keep("경량본·타임랩스 업로드") { clips.sideLoop() }
+        syncMediaKeys()
         if (loc && prefs.phoneGps) startPhoneGps()
         scope.launch { runCatching { clips.resumeBacklog() }.onFailure { Bus.log("업로드 대기열 복구 오류: ${it.message}") } }
         return START_STICKY
@@ -205,7 +212,21 @@ class RelayService : Service() {
         stopSelf()
     }
 
+    // ---------- 4차 1: 블루투스 리모컨·미디어 버튼 ----------
+    private var keys: MediaKeys? = null
+    private fun beep() = runCatching { android.media.ToneGenerator(android.media.AudioManager.STREAM_NOTIFICATION, 90).startTone(android.media.ToneGenerator.TONE_PROP_ACK, 250) }
+    /** 설정에 맞춰 켜고 끈다(메인 스레드) */
+    private fun syncMediaKeys() {
+        android.os.Handler(mainLooper).post {
+            if (prefs.fMediaKeys && keys == null) {
+                keys = runCatching { MediaKeys(this, { beep(); scope.launch { features.preserve("버튼") } }, { beep(); scope.launch { features.snapshot("버튼") } }).also { it.active = true } }
+                    .onFailure { Bus.log("미디어 버튼 세션 실패: ${it.message}") }.getOrNull()
+            } else if (!prefs.fMediaKeys && keys != null) { keys?.release(); keys = null }
+        }
+    }
+
     override fun onDestroy() {
+        keys?.release(); keys = null
         if (started) Bus.set { it.copy(running = false, camLinked = false, cellLinked = false, tunnel = "끊김") }
         started = false
         Bus.log("중계 중지")
@@ -371,6 +392,7 @@ class RelayService : Service() {
         while (scope.isActive) {
             meter.persist()
             holdWake()   // 웨이크락 제한 시간 갱신
+            syncMediaKeys()
             // 서버 설정(phoneGps)이 바뀌면 다시 시작하지 않아도 반영
             if (prefs.phoneGps && locAllowed && locCb == null) startPhoneGps()
             else if (!prefs.phoneGps && locCb != null) stopPhoneGps()
@@ -433,7 +455,8 @@ class RelayService : Service() {
                 return JSONObject().put("ok", n > 0).put("queued", n).apply { if (n == 0) put("error", "폰에 해당 클립이 없습니다(공간 정리로 삭제됐을 수 있음)") }
             }
             "inventory" -> { tunnel.send(clips.inventory()); return JSONObject().put("ok", true) }
-            "snapshot", "live", "clock", "adas", "parking", "quiet", "preserve", "record", "edog", "restore", "cfgbackup" ->
+            "snapshot", "live", "clock", "adas", "parking", "quiet", "preserve", "record", "edog", "restore", "cfgbackup",
+            "sostest", "homebackup", "timelapse", "blurscan" ->
                 return kotlinx.coroutines.runBlocking { features.onRemote(o.optString("op"), o) } ?: JSONObject().put("ok", false)
         }
         val cgi = o.optString("cgi")
@@ -476,6 +499,8 @@ class RelayService : Service() {
             if (ServiceLogic.shouldRefresh(last, key, lastAt, now)) {
                 last = key; lastAt = now
                 runCatching { nm.notify(NOTIF_ID, notification(title, text)) }   // 알림 권한이 없으면 표시되지 않을 뿐 오류 아님
+                val f = Bus.state.value.feat
+                DashWidget.refresh(this, title.removePrefix("대시픽 · ") + " · " + text + (f.rec?.let { "\n$it" } ?: ""))
             }
         }
     }

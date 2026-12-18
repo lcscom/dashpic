@@ -32,9 +32,10 @@ function create({ db, cfg, alerts, log }) {
   }
   const getPkg = (id) => packages().find((p) => p.id === id) || null;
   function updatePkg(id, f) { const l = packages(); const i = l.findIndex((p) => p.id === id); if (i < 0) return null; l[i] = f({ ...l[i] }); savePkgs(l); return l[i]; }
-  function share(id, days) {
+  /** blur: 공유 링크로는 가림본(사람 흐리게·소리 없음)만 보인다 */
+  function share(id, days, opts = {}) {
     days = [1, 7, 30].includes(+days) ? +days : 7;
-    return updatePkg(id, (p) => ({ ...p, share: { token: crypto.randomBytes(32).toString('hex'), expires: now() + days * 86400, days } }));
+    return updatePkg(id, (p) => ({ ...p, share: { token: crypto.randomBytes(32).toString('hex'), expires: now() + days * 86400, days, blur: !!opts.blur } }));
   }
   const unshare = (id) => updatePkg(id, (p) => ({ ...p, share: null }));
   const removePkg = (id) => { const l = packages(); const n = l.filter((p) => p.id !== id); savePkgs(n); return n.length !== l.length; };

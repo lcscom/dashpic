@@ -11,6 +11,7 @@ const hhmm = (ts) => new Date((ts + KST) * 1000).toISOString().slice(11, 16);
 
 function create({ db, alerts, broadcast, log }) {
   const kv = (k, d) => db.kv.get(k) ?? d;
+  const hooks = {};   // end(sess): 주차 세션이 끝났을 때(하이라이트 영상 등)
 
   // ---------------- 주차 위치·메모 ----------------
   function setSpotPhoto(file, ts) { const s = { photo: file, ts, note: '' }; db.kv.set('parkSpot', s); broadcast({ t: 'parkspot', spot: s }); return s; }
@@ -42,6 +43,7 @@ function create({ db, alerts, broadcast, log }) {
     const dur = ts - cur.from, durTxt = dur >= 3600 ? `${Math.floor(dur / 3600)}시간 ${Math.round(dur % 3600 / 60)}분` : `${Math.round(dur / 60)}분`;
     if (rows.length) alerts.raise({ type: 'parksum', level: sum.impact || sum.person ? 'warn' : 'info', title: `주차 중 사건 ${rows.length}건 (${durTxt})`, detail: `${hhmm(cur.from)}~${hhmm(ts)} · ${parts.join(' · ')}`, lat: cur.lat, lon: cur.lon, dedupe: 60 });
     broadcast({ t: 'parksession', session: sess });
+    try { hooks.end?.(sess); } catch (e) { log('주차 종료 처리 오류', e.message); }
     return sess;
   }
   const sessions = (limit = 30) => kv('parkSessions', []).slice(0, limit);
@@ -151,7 +153,7 @@ function create({ db, alerts, broadcast, log }) {
     return { day: day ? stops.filter((s) => kstDay(s.from) === day) : [], top: clusters.sort((a, b) => b.visits - a.visits || b.stayS - a.stayS).slice(0, 10) };
   }
 
-  return { TAGS, setSpotPhoto, setSpotNote, spot, parkStart, parkEnd, sessions, current, setTimer, cancelTimer, timer, tick,
+  return { hooks, TAGS, setSpotPhoto, setSpotNote, spot, parkStart, parkEnd, sessions, current, setTimer, cancelTimer, timer, tick,
     decorate, setTag, monthly, exportCsv, places, placeAt };
 }
 

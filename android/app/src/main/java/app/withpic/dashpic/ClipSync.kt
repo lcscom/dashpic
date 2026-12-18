@@ -332,7 +332,9 @@ class ClipSync(
     private fun afterDownload(f: File) {
         runCatching { onDownloaded(f) }
         send(JSONObject().put("t", "clip").put("name", f.name).put("kind", f.name.take(2)).put("size", f.length()).put("status", "phone"))
-        if (wantsUpload(f) && !ClipStore.markerOf(f).exists()) queueUpload(f)
+        if (wantsUpload(f) && !ClipStore.markerOf(f).exists()) {
+            if (prefs.fLiteUpload && f.name.take(2) != "NO") liteThenUpload(f, false) else queueUpload(f)
+        }
     }
 
     private enum class Up { DONE, DROP, AUTH, FAIL }
@@ -396,13 +398,15 @@ class ClipSync(
         }
     }
 
-    private fun upload(cell: OkHttpClient, f: File): Up {
+    private fun upload(cell: OkHttpClient, f: File, name: String = f.name, kind: String = ""): Up {
         val http = uploadClient(cell)
+        val kq = if (kind.isEmpty()) "" else "&kind=$kind"
+        val original = kind.isEmpty()
         val base = prefs.serverUrl.trimEnd('/')
         val auth = "Bearer ${prefs.agentToken}"
         val len = f.length()
         if (len <= 0L) return Up.DROP
-        val st = http.newCall(Request.Builder().url("$base/api/upload/status?name=${f.name}").header("Authorization", auth).build())
+        val st = http.newCall(Request.Builder().url("$base/api/upload/status?name=$name$kq").header("Authorization", auth).build())
             .execute().use { r ->
                 when (ServiceLogic.uploadAction(r.code)) {
                     ServiceLogic.UpAction.OK -> JSONObject(r.body?.string() ?: "{}")
@@ -411,7 +415,7 @@ class ClipSync(
                     else -> throw IOException("상태 확인 HTTP ${r.code}")
                 }
             }
-        if (st.optBoolean("done")) { finished(f, "이미 서버에 있음"); return Up.DONE }
+        if (st.optBoolean("done")) { if (original) finished(f, "이미 서버에 있음") else Bus.log("이미 서버에 있음($kind) $name"); return Up.DONE }
         var off = st.optLong("size", 0)
         if (off < 0 || off > len) throw IOException("서버 쪽 크기(${off})가 폰 파일(${len})과 맞지 않음")
         val type = "application/octet-stream".toMediaType()
@@ -423,7 +427,7 @@ class ClipSync(
                 raf.seek(off)
                 raf.readFully(buf, 0, want)
                 val body = buf.toRequestBody(type, 0, want)
-                http.newCall(Request.Builder().url("$base/api/upload?name=${f.name}&offset=$off&total=$len")
+                http.newCall(Request.Builder().url("$base/api/upload?name=$name$kq&offset=$off&total=$len")
                     .header("Authorization", auth).post(body).build()).execute().use { r ->
                     val text = r.body?.string().orEmpty()
                     when (ServiceLogic.uploadAction(r.code)) {
@@ -448,8 +452,50 @@ class ClipSync(
                 }
             }
         }
-        finished(f, "업로드 완료")
+        if (original) finished(f, "업로드 완료") else Bus.log("업로드 완료($kind) $name ${len / 1_000_000}MB")
         return Up.DONE
+    }
+
+    // ---------- 4차: 경량본·타임랩스 업로드(원본 대기열과 따로) ----------
+    private data class Side(val file: File, val name: String, val kind: String, val then: (() -> Unit)? = null)
+    private val side = Channel<Side>(Channel.UNLIMITED)
+    private val liteSeen: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    /** 다 받은 클립의 720p 경량본을 먼저 올리고, 끝나면 원본을 대기열에(force = 정책·한도 무시) */
+    fun liteThenUpload(f: File, force: Boolean) {
+        if (!liteSeen.add(f.name)) { if (force) queueUpload(f, true); return }
+        val dst = File(File(ctx.cacheDir, "lite"), f.name.replace(".MP4", ".lite.mp4"))
+        side.trySend(Side(f, f.name, "lite-make") { queueUpload(f, force) })
+            .also { if (it.isFailure) queueUpload(f, force) }
+        Bus.set { it.copy(feat = it.feat.copy(lite = "경량본 대기 ${f.name}")) }
+        if (dst.exists()) dst.delete()
+    }
+    /** 다른 파일(타임랩스 등) 올리기 */
+    fun uploadSide(file: File, name: String, kind: String) { side.trySend(Side(file, name, kind)) }
+
+    suspend fun sideLoop() {
+        while (true) {
+            val it = side.receive()
+            var file = it.file; var kind = it.kind
+            if (kind == "lite-make") {
+                val dst = File(File(ctx.cacheDir, "lite"), it.name.replace(".MP4", ".lite.mp4"))
+                Bus.set { s -> s.copy(feat = s.feat.copy(lite = "경량본 만드는 중 ${it.name}")) }
+                val t0 = System.currentTimeMillis()
+                val ok = runCatching { Lite.transcode(ctx, it.file, dst) }.getOrDefault(false)
+                if (!ok) { it.then?.invoke(); Bus.set { s -> s.copy(feat = s.feat.copy(lite = "경량본 실패 — 원본으로 ${it.name}")) }; continue }
+                Bus.log("경량본 ${it.name}: ${it.file.length() / 1_000_000}MB → ${dst.length() / 1_000_000}MB (${(System.currentTimeMillis() - t0) / 1000}초)")
+                file = dst; kind = "lite"
+            }
+            var tries = 0
+            while (true) {
+                val http = links.cellHttp
+                if (http == null || prefs.agentToken.isEmpty()) { delay(5000); continue }
+                val r = try { upload(http, file, it.name, kind) } catch (e: CancellationException) { throw e } catch (e: Exception) { Bus.log("업로드 오류($kind) ${it.name}: ${e.message}"); Up.FAIL }
+                if (r == Up.FAIL && ++tries < 6) { delay(ServiceLogic.backoffMs(tries)); continue }
+                break
+            }
+            if (kind == "lite") { file.delete(); Bus.set { s -> s.copy(feat = s.feat.copy(lite = "경량본 올림 ${it.name}")) } }
+            it.then?.invoke()
+        }
     }
 
     private fun finished(f: File, msg: String) {

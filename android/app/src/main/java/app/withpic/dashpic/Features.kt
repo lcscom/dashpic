@@ -66,6 +66,17 @@ class Features(
     private val seenPeople = ArrayList<FeatLogic.Seen>()
     @Volatile private var lastHitAt = 0L
     private var lastImpactSnap = 0L
+    // 4차
+    private val speedHist = ArrayDeque<Pair<Long, Double>>()
+    @Volatile private var sosStage = ""        // "" | wait(충격 뒤 정지 대기) | check(60초 확인) | alert(연락함)
+    private var sosImpactAt = 0L
+    private var sosSpeed = 0.0
+    private var sosCheckAt = 0L
+    private var sosLat: Double? = null
+    private var sosLon: Double? = null
+    private val homeSet: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    @Volatile private var homeRunning = false
+    @Volatile private var tlRunning = false
 
     private fun set(f: (FeatState) -> FeatState) = Bus.set { it.copy(feat = f(it.feat)) }
     private val camOk get() = links.camHttp != null && prefs.camToken.isNotEmpty()
@@ -102,6 +113,8 @@ class Features(
     private suspend fun tick() {
         val now = System.currentTimeMillis()
         val (kmh, lat, lon) = motion()
+        if (kmh != null) synchronized(speedHist) { speedHist.addLast(now to kmh); while (speedHist.size > 20) speedHist.removeFirst() }
+        sosTick(now, kmh, lat, lon)
         val stoppedMs = park.feed(kmh, now)
         val parked = stoppedMs != null && stoppedMs >= 180_000
         val st = Bus.state.value.feat
@@ -111,6 +124,9 @@ class Features(
             else if (camOk) bg.launch { runCatching { onParked() }.onFailure { Bus.log("주차 직후 확인 오류: ${it.message}") } }
         }
         if (!camOk) { lastCamLink = null; return }
+        // 4차 6: 출발하면 장소 프로필 되돌리기 / 3: 집 백업
+        if (!parked && prefs.fProfileOn.isNotEmpty()) restoreProfile()
+        homeTick(parked, lat, lon)
 
         // 6 시계: 대시캠이 새로 연결될 때 + 6시간마다
         if (prefs.fAutoTime && (links.cam != lastCamLink || now - lastClock > 6 * 3600_000L)) {
@@ -167,6 +183,11 @@ class Features(
         val tel = Bus.state.value.telemetryFull
         val cnt = FeatLogic.counts(tel["getfilecount"]).let { m -> listOf("1", "2", "6").sumOf { m[it] ?: 0 } }
         if (lastEventCount in 0 until cnt) {
+            // 4차 4: 주행 중 큰 충격 → 안전 확인 대기
+            if (!parked && prefs.fSos && sosStage.isEmpty()) {
+                val vmax = synchronized(speedHist) { speedHist.filter { now - it.first <= 30_000 }.maxOfOrNull { it.second } } ?: 0.0
+                if (vmax >= prefs.fSosMinKmh) { sosStage = "wait"; sosImpactAt = now; sosSpeed = vmax; set { it.copy(sos = "충격 감지(직전 ${vmax.toInt()}km/h) — 정지가 이어지면 확인") } }
+            }
             event("impact", "새 충격·주차 녹화 감지", "대시캠에서 바로 받기 시작")
             runCatching { clips().sweepWithList() }
             // P4 주차 중 충격 → 순간 사진(1분에 한 번)
@@ -543,6 +564,8 @@ class Features(
 
     // ======================= 3차 P1·P3 주차 직후 =======================
     private suspend fun onParked() {
+        val (_, plat, plon) = motion()
+        applyProfileAt(plat, plon)
         if (prefs.fParkSpot) snapshot("주차 위치")
         if (prefs.fParkCheck) {
             val attr = api.call("getparkingattr.cgi")
@@ -695,7 +718,8 @@ class Features(
 
     /** 1·11 충격·주차 클립을 받은 직후: 영상에서 사람 찾기 → 있으면 장면을 서버로(알림) */
     fun onClipDownloaded(f: File) {
-        if (f.name in evidence) clips().requestUpload(listOf(f.name))
+        if (f.name in evidence) { if (prefs.fLiteUpload) clips().liteThenUpload(f, true) else clips().requestUpload(listOf(f.name)) }
+        if (homeSet.remove(f.name)) clips().requestUpload(listOf(f.name))   // 집 백업: 한도와 상관없이 원본
         val k = f.name.take(2)
         // 2 충격(전방)을 받으면 같은 시각 앞뒤 주행 클립도 바로 받아 증거로 묶는다(루프 녹화로 지워지기 전에)
         if (k == "EV" && f.name.endsWith("F.MP4") && camOk) {
@@ -742,6 +766,232 @@ class Features(
         return msg
     }
 
+    // ======================= 4차 4 사고 후 안전 확인 =======================
+    private val nm get() = ctx.getSystemService(android.app.NotificationManager::class.java)
+    private fun sosNotify(title: String, text: String, okLabel: String, okAction: String) {
+        runCatching {
+            nm.createNotificationChannel(android.app.NotificationChannel("sos", "사고 후 안전 확인", android.app.NotificationManager.IMPORTANCE_HIGH).apply {
+                enableVibration(true); vibrationPattern = longArrayOf(0, 600, 300, 600, 300, 600)
+            })
+            val pi = android.app.PendingIntent.getService(ctx, 6, android.content.Intent(ctx, RelayService::class.java).setAction(okAction), android.app.PendingIntent.FLAG_IMMUTABLE)
+            val n = android.app.Notification.Builder(ctx, "sos").setContentTitle(title).setContentText(text)
+                .setStyle(android.app.Notification.BigTextStyle().bigText(text))
+                .setSmallIcon(android.R.drawable.stat_sys_warning).setCategory(android.app.Notification.CATEGORY_ALARM)
+                .addAction(android.app.Notification.Action.Builder(null, okLabel, pi).build())
+                .setContentIntent(pi).setAutoCancel(true).build()
+            nm.notify(9, n)
+        }
+        runCatching { android.media.ToneGenerator(android.media.AudioManager.STREAM_ALARM, 100).startTone(android.media.ToneGenerator.TONE_CDMA_EMERGENCY_RINGBACK, 3000) }
+    }
+
+    private fun sosTick(now: Long, kmh: Double?, lat: Double?, lon: Double?) {
+        when (sosStage) {
+            "wait" -> {
+                if ((kmh ?: 0.0) >= 10) { sosStage = ""; set { it.copy(sos = "충격 뒤 다시 움직여 확인 안 함") }; return }
+                if (now - sosImpactAt >= prefs.fSosStopSec * 1000 && kmh != null && kmh < 3) startSosCheck(lat, lon, test = false)
+            }
+            "check" -> if (now - sosCheckAt >= 60_000) {
+                sosStage = "alert"
+                send(JSONObject().put("t", "sos").put("stage", "alert").put("ts", sosImpactAt / 1000).put("lat", sosLat ?: JSONObject.NULL).put("lon", sosLon ?: JSONObject.NULL)
+                    .put("kmh", sosSpeed).put("stopS", (now - sosImpactAt) / 1000))
+                sosNotify("비상 연락을 보냈습니다", "60초 동안 응답이 없어 등록된 연락처에 위치와 영상 링크를 보냈습니다. 괜찮다면 눌러서 정정하세요.", "괜찮아요(정정)", RelayService.ACTION_SOS_OK)
+                set { it.copy(sos = "응답 없음 → 비상 연락 보냄") }
+                Bus.log("안전 확인: 응답 없음 → 비상 연락")
+            }
+        }
+    }
+
+    private fun startSosCheck(lat: Double?, lon: Double?, test: Boolean) {
+        sosStage = "check"; sosCheckAt = System.currentTimeMillis(); sosLat = lat; sosLon = lon
+        if (test) { sosImpactAt = sosCheckAt; sosSpeed = 0.0 }
+        send(JSONObject().put("t", "sos").put("stage", "check").put("ts", sosImpactAt / 1000).put("lat", lat ?: JSONObject.NULL).put("lon", lon ?: JSONObject.NULL).put("kmh", sosSpeed))
+        sosNotify(if (test) "안전 확인 시험" else "괜찮으세요?", "60초 안에 '괜찮아요'를 누르지 않으면 등록된 연락처에 위치와 사고 영상 링크를 보냅니다.", "괜찮아요", RelayService.ACTION_SOS_OK)
+        set { it.copy(sos = "확인 중 — 60초 안에 '괜찮아요'") }
+        Bus.log("안전 확인 시작${if (test) "(시험)" else ""}")
+    }
+
+    /** 알림의 '괜찮아요' */
+    fun sosOk() {
+        when (sosStage) {
+            "check" -> { send(JSONObject().put("t", "sos").put("stage", "cancel")); set { it.copy(sos = "괜찮다고 응답함") } }
+            "alert" -> { send(JSONObject().put("t", "sos").put("stage", "false")); set { it.copy(sos = "정정 알림 보냄") } }
+        }
+        sosStage = ""
+        runCatching { nm.cancel(9) }
+    }
+
+    fun sosTest(): String {
+        if (sosStage == "check" || sosStage == "alert") return "이미 진행 중"
+        val (_, lat, lon) = motion()
+        startSosCheck(lat, lon, test = true)
+        return "시험 시작 — 60초 안에 폰 알림의 '괜찮아요'를 누르면 연락하지 않습니다"
+    }
+
+    // ======================= 4차 6 장소별 프로필 =======================
+    private suspend fun applyProfileAt(lat: Double?, lon: Double?) {
+        if (lat == null || lon == null || prefs.fProfileOn.isNotEmpty()) return
+        val arr = runCatching { JSONArray(prefs.fProfiles) }.getOrNull() ?: return
+        var hit: JSONObject? = null
+        for (i in 0 until arr.length()) {
+            val z = arr.optJSONObject(i) ?: continue
+            if (FeatLogic.distM(lat, lon, z.optDouble("lat"), z.optDouble("lon")) <= z.optDouble("r")) { hit = z; break }
+        }
+        val z = hit ?: return
+        val pr = z.optJSONObject("profile") ?: return
+        val orig = LinkedHashMap<String, String>()
+        val notes = ArrayList<String>()
+        val parking = api.call("getparkingattr.cgi") ?: ""
+        val menu = Bus.state.value.telemetryFull["getAllMenu"] ?: api.call("getAllMenu.cgi") ?: ""
+        val edog = api.call("getedogattr.cgi") ?: ""
+        fun camSet(key: String, cgi: String, param: String, cur: String) {
+            val v = pr.optString(key).takeIf { it.isNotEmpty() } ?: return
+            if (cur.isNotEmpty()) orig[key] = cur
+            val r = api.call(cgi, listOf(param to v))
+            notes += "$key=$v ${if (ok(r)) "OK" else Proto.rcText(Proto.resultCode(r))}"
+        }
+        camSet("parkSens", "setparkingsens.cgi", "collision_detection_sens", Proto.jsonField(parking, "collision_detection_sens"))
+        camSet("volume", "setspeakervolume.cgi", "volume_level", Proto.jsonField(menu, "volume_level"))
+        camSet("mute", "setspeakermute.cgi", "volum_mute_enable", Proto.jsonField(menu, "volum_mute_enable"))
+        camSet("edog", "setedogattr.cgi", "edog_on", Proto.jsonField(edog, "edog_on"))
+        pr.optString("motion").takeIf { it.isNotEmpty() }?.let { orig["motion"] = if (prefs.fMotion) "1" else "0"; prefs.fMotion = it == "1"; notes += "모션 ${if (it == "1") "켬" else "끔"}" }
+        pr.optString("motionRoi").takeIf { it.isNotEmpty() }?.let { orig["motionRoi"] = prefs.fMotionRoi; prefs.fMotionRoi = it; notes += "모션 영역 $it" }
+        pr.optString("parkSpot").takeIf { it.isNotEmpty() }?.let { orig["parkSpot"] = if (prefs.fParkSpot) "1" else "0"; prefs.fParkSpot = it == "1" }
+        prefs.fProfileOn = z.optString("name")
+        prefs.fProfileOrig = orig.entries.joinToString(",") { "${it.key}=${it.value}" }
+        touched()
+        val msg = "${z.optString("name")} 프로필: ${notes.joinToString(", ")}"
+        set { it.copy(profile = msg) }
+        event("profile", "장소 프로필 적용 · ${z.optString("name")}", notes.joinToString(", "))
+    }
+
+    private fun restoreProfile() {
+        val orig = prefs.fProfileOrig.split(',').mapNotNull { p -> p.split('=', limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap()
+        val notes = ArrayList<String>()
+        var fail = false
+        for ((k, v) in orig) {
+            val (cgi, param) = when (k) {
+                "parkSens" -> "setparkingsens.cgi" to "collision_detection_sens"
+                "volume" -> "setspeakervolume.cgi" to "volume_level"
+                "mute" -> "setspeakermute.cgi" to "volum_mute_enable"
+                "edog" -> "setedogattr.cgi" to "edog_on"
+                "motion" -> { prefs.fMotion = v == "1"; continue }
+                "motionRoi" -> { prefs.fMotionRoi = v; continue }
+                "parkSpot" -> { prefs.fParkSpot = v == "1"; continue }
+                else -> continue
+            }
+            val r = api.call(cgi, listOf(param to v))
+            if (!ok(r)) fail = true
+            notes += "$k=$v ${if (ok(r)) "OK" else Proto.rcText(Proto.resultCode(r))}"
+        }
+        if (fail && orig.isNotEmpty()) { Bus.log("장소 프로필 되돌리기 일부 실패 — 다음에 다시: ${notes.joinToString()}"); return }
+        val name = prefs.fProfileOn
+        prefs.fProfileOn = ""; prefs.fProfileOrig = ""
+        touched()
+        set { it.copy(profile = null) }
+        event("profile", "장소 프로필 해제 · $name", notes.joinToString(", "))
+    }
+
+    // ======================= 4차 3 집 도착 일괄 백업 =======================
+    private fun charging() = runCatching { ctx.getSystemService(android.os.BatteryManager::class.java).isCharging }.getOrDefault(false)
+    private fun today() = java.time.LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
+
+    private fun homeTick(parked: Boolean, lat: Double?, lon: Double?) {
+        if (!prefs.fHomeBackup || homeRunning || !parked || prefs.fHomeDone == today()) return
+        if (!FeatLogic.inZones(lat, lon, FeatLogic.parseZones(prefs.fHomeZones)) || !charging()) return
+        bg.launch { homeBackup("집 도착") }
+    }
+
+    /** 오늘(아직 안 했으면 어제도) 주행 클립을 모두 받아 서버로(한도 무시). 끝나면 타임랩스(설정 시) */
+    suspend fun homeBackup(why: String): String {
+        if (!camOk) return "대시캠 미연결"
+        if (homeRunning) return "이미 진행 중"
+        homeRunning = true
+        try {
+            val days = setOf(today(), java.time.LocalDate.now().minusDays(1).format(DateTimeFormatter.BASIC_ISO_DATE)).filter { it > prefs.fHomeDone }
+            set { it.copy(home = "목록 확인 중") }
+            val all = listOf("4", "8").flatMap { code -> runCatching { api.fileList(code, 60) }.getOrDefault(emptyList()) }
+                .filter { it.name.length > 10 && it.name.substring(2, 10) in days && it.name.startsWith("NO") }
+            var fetch = 0; var up = 0
+            val uploaded = ClipStore.list(ctx, 20_000).filter { it.uploaded }.map { it.file.name }.toHashSet()
+            for (f in all) {
+                if (f.name in uploaded) continue
+                val local = clips().localFile(f.name)
+                if (local.exists() && (f.size == null || local.length() == f.size)) { clips().requestUpload(listOf(f.name)); up++ }
+                else { homeSet.add(f.name); clips().fetchNow(f); fetch++ }
+            }
+            prefs.fHomeDone = today()
+            val msg = "$why: 받기 ${fetch}개 · 올리기 ${up}개(${days.joinToString()})"
+            set { it.copy(home = msg) }
+            event("home", "집 백업 시작", msg)
+            if (prefs.fTimelapseAuto) bg.launch { delay(5_000); timelapse(java.time.LocalDate.now().toString()) }
+            return msg
+        } finally { homeRunning = false }
+    }
+
+    // ======================= 타임랩스 =======================
+    /** day: yyyy-MM-dd. 그날 전방 주행 클립(폰에 있으면 파일, 없으면 대시캠)으로 만들어 서버에 올린다 */
+    fun timelapse(day: String): String {
+        if (tlRunning) return "이미 만드는 중"
+        val d = day.replace("-", "")
+        if (!Regex("^\\d{8}$").matches(d)) return "날짜 형식 오류"
+        tlRunning = true
+        bg.launch {
+            try {
+                set { it.copy(tl = "$day 클립 찾는 중") }
+                val cam = if (camOk) runCatching { api.fileList("4", 60) }.getOrDefault(emptyList()).filter { it.name.startsWith("NO") && it.name.substring(2, 10) == d } else emptyList()
+                val localOnly = ClipStore.list(ctx, 20_000).filter { it.kind == "NO" && it.cam == "F" && it.file.name.substring(2, 10) == d }.map { it.file }
+                val byName = LinkedHashMap<String, Timelapse.Source>()
+                for (f in cam) byName[f.name] = Timelapse.Source(f.name, clips().localFile(f.name).takeIf { it.exists() && (f.size == null || it.length() == f.size) }, f.url, f.size)
+                for (f in localOnly) if (f.name !in byName) byName[f.name] = Timelapse.Source(f.name, f, null, f.length())
+                val list = byName.values.sortedBy { it.name.substring(2) }
+                if (list.isEmpty()) { set { it.copy(tl = "$day 주행 클립 없음(대시캠 연결 필요)") }; return@launch }
+                val out = Timelapse(ctx, api).build(list, prefs.fTlEverySec.toInt()) { i, n, name ->
+                    set { it.copy(tl = "$day 만드는 중 ${i + 1}/$n · ${name.substring(11, 17)}") }
+                }
+                if (out == null) { set { it.copy(tl = "$day 만들기 실패") }; return@launch }
+                clips().uploadSide(out, out.name, "tl")
+                set { it.copy(tl = "$day 완성 ${out.length() / 1_000_000}MB · 서버로 올리는 중") }
+                event("timelapse", "타임랩스 완성", "$day · 클립 ${list.size}개 · ${out.length() / 1_000_000}MB")
+            } catch (e: Exception) {
+                set { it.copy(tl = "타임랩스 오류: ${e.message}") }
+            } finally { tlRunning = false }
+        }
+        return "$day 타임랩스 만드는 중(클립 수에 따라 수 분)"
+    }
+
+    // ======================= 4차 5 가림본용 사람 상자 =======================
+    /** 폰에 있는 클립에서 1초마다 사람 상자를 찾아 서버로({t:boxes}). 서버가 그 자리를 흐리게 한 720p 사본을 만든다 */
+    fun blurScan(names: List<String>): String {
+        val have = names.filter { clips().localFile(it).exists() }
+        bg.launch {
+            for (n in have) {
+                val f = clips().localFile(n)
+                val boxes = JSONArray()
+                val mmr = android.media.MediaMetadataRetriever()
+                try {
+                    mmr.setDataSource(f.absolutePath)
+                    val dur = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 60_000L
+                    var t = 0L
+                    while (t < dur && t < 120_000) {
+                        val bmp = runCatching { mmr.getScaledFrameAtTime(t * 1000, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 960, 540) }.getOrNull()
+                        if (bmp != null) {
+                            for (h in detector.detect(bmp, 0.35f).filter { it.isPerson }) {
+                                val pw = h.box.width() * .15f; val ph = h.box.height() * .1f   // 여유를 두고 넉넉히
+                                boxes.put(JSONArray().put(t / 1000.0).put(((h.box.left - pw) / bmp.width).coerceIn(0f, 1f)).put(((h.box.top - ph) / bmp.height).coerceIn(0f, 1f))
+                                    .put(((h.box.width() + 2 * pw) / bmp.width).coerceIn(0f, 1f)).put(((h.box.height() + 2 * ph) / bmp.height).coerceIn(0f, 1f)))
+                            }
+                            bmp.recycle()
+                        }
+                        t += 1000
+                    }
+                } catch (e: Exception) { Bus.log("가림 분석 실패 $n: ${e.message}") } finally { runCatching { mmr.release() } }
+                send(JSONObject().put("t", "boxes").put("name", n).put("boxes", boxes))
+                Bus.log("가림 분석 $n: 사람 상자 ${boxes.length()}개")
+            }
+        }
+        return "폰에 있는 ${have.size}/${names.size}개 분석"
+    }
+
     // ======================= 서버 원격 명령 =======================
     suspend fun onRemote(op: String, o: JSONObject): JSONObject? = when (op) {
         "snapshot" -> snapshot("원격")
@@ -769,6 +1019,13 @@ class Features(
         "edog" -> if (!camOk) err() else JSONObject().put("ok", true).put("result", setEdog(o.optString("key"), o.optBoolean("on")))
         "restore" -> if (!camOk) err() else JSONObject().put("ok", true).put("result", restore(o.optJSONArray("items") ?: JSONArray()))
         "cfgbackup" -> if (!camOk) err() else JSONObject().put("ok", true).put("result", cfgBackup("manual"))
+        "sostest" -> JSONObject().put("ok", true).put("result", sosTest())
+        "homebackup" -> if (!camOk) err() else JSONObject().put("ok", true).put("result", homeBackup("원격"))
+        "timelapse" -> JSONObject().put("ok", true).put("result", timelapse(o.optString("day")))
+        "blurscan" -> {
+            val a = o.optJSONArray("names") ?: JSONArray()
+            JSONObject().put("ok", true).put("result", blurScan((0 until a.length()).map { a.getString(it) }.filter { Proto.clipEpochSec(it) != null }.take(12)))
+        }
         else -> null
     }
 

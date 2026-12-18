@@ -101,6 +101,24 @@ class Prefs(ctx: Context) {
     var fMotionRoi by str("fMotionRoi", "bottom")
     var fLoiterSec by long("fLoiterSec", 60L)
     var fMotionClips by bool("fMotionClips", true)
+    // ---------- 4차 ----------
+    var fMediaKeys by bool("fMediaKeys", true)
+    var fLiteUpload by bool("fLiteUpload", true)
+    var fHomeBackup by bool("fHomeBackup", false)
+    var fSos by bool("fSos", false)
+    var fSosMinKmh by long("fSosMinKmh", 30L)
+    var fSosStopSec by long("fSosStopSec", 120L)
+    var fTimelapseAuto by bool("fTimelapseAuto", false)
+    var fTlEverySec by long("fTlEverySec", 5L)
+    /** 장소별 프로필(JSON 배열: name, lat, lon, r, profile) */
+    var fProfiles by str("fProfiles", "[]")
+    /** 집 구역(lat,lon,반경;…) — 이름에 '집'이 들어간 지오펜스 */
+    var fHomeZones by str("fHomeZones", "")
+    /** 적용 중인 장소 프로필 이름과 되돌릴 원래 값(k=v,…) */
+    var fProfileOn by str("fProfileOn", "")
+    var fProfileOrig by str("fProfileOrig", "")
+    /** 집 백업을 마친 날(yyyyMMdd) */
+    var fHomeDone by str("fHomeDone", "")
     /** 증거로 받아 서버에 올릴 클립 이름(쉼표) — 정책·한도와 상관없이 올린다 */
     var fEvidence by str("fEvidence", "")
 
@@ -190,6 +208,11 @@ data class FeatState(
     val edogVer: String? = null,
     val cfgBackup: String? = null,
     val motion: String? = null,
+    val profile: String? = null,
+    val home: String? = null,
+    val sos: String? = null,
+    val tl: String? = null,
+    val lite: String? = null,
     val parkCheck: String? = null,
     val preserve: String? = null,
 )

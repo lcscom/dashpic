@@ -235,6 +235,16 @@ class Tunnel(
         s("motionRoi") { prefs.fMotionRoi = if (it in setOf("all", "bottom", "center", "left", "right")) it else "bottom" }
         l("loiterSec", 20, 600) { prefs.fLoiterSec = it }
         b("motionClips") { prefs.fMotionClips = it }
+        b("mediaKeys") { prefs.fMediaKeys = it }
+        b("liteUpload") { prefs.fLiteUpload = it }
+        b("homeBackup") { prefs.fHomeBackup = it }
+        b("sos") { prefs.fSos = it }
+        l("sosMinKmh", 10, 120) { prefs.fSosMinKmh = it }
+        l("sosStopSec", 60, 900) { prefs.fSosStopSec = it }
+        b("timelapseAuto") { prefs.fTimelapseAuto = it }
+        l("tlEverySec", 2, 60) { prefs.fTlEverySec = it }
+        if (f.has("profiles")) prefs.fProfiles = f.optString("profiles").take(20_000)
+        s("homeZones") { prefs.fHomeZones = it }
     }
 
     private fun closeStreams(pred: (Stream) -> Boolean) {
