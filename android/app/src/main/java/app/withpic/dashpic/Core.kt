@@ -31,6 +31,8 @@ class Prefs(ctx: Context) {
     var gpsPollMs by long("gpsPollMs", 1000L)
     var telemetrySec by long("telemetrySec", 10L)
     var phoneGps by bool("phoneGps", true)
+    /** 앨범에서 받을 때 같은 시각의 후방도 함께 받기 */
+    var fetchRearToo by bool("fetchRearToo", true)
     var maxLocalGb by long("maxLocalGb", 20L)
     /** 하루 LTE 업로드 한도(MB). 넘으면 일반 주행 클립은 폰에만 두고, 충격·주차 클립은 계속 올린다. 0 = 무제한 */
     var dailyCapMb by long("dailyCapMb", 2000L)

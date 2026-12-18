@@ -81,10 +81,21 @@ private data class CamPair(val key: String, val front: Proto.CamFile?, val rear:
 }
 
 /** 파일명 끝 "F.MP4"/"R.MP4"를 떼어 같은 녹화끼리 묶는다(예: EV20261218-100608-000301) */
-private fun pairUp(list: List<Proto.CamFile>): List<CamPair> =
-    list.groupBy { it.name.dropLast(5) }
-        .map { (k, fs) -> CamPair(k, fs.firstOrNull { it.name.endsWith("F.MP4") }, fs.firstOrNull { it.name.endsWith("R.MP4") }) }
+private fun pairUp(list: List<Proto.CamFile>): List<CamPair> {
+    val fronts = list.filter { it.name.endsWith("F.MP4") }
+    val rears = list.filter { it.name.endsWith("R.MP4") }
+    val byName = rears.associateBy { it.name }
+    val match = Proto.matchRear(fronts.map { it.name }, rears.map { it.name })
+    val used = match.values.toSet()
+    return (fronts.map { f -> CamPair(f.name.dropLast(5), f, match[f.name]?.let { byName[it] }) } +
+        rears.filter { it.name !in used }.map { r -> CamPair(r.name.dropLast(5), null, r) })
+        .distinctBy { it.key }
         .sortedByDescending { it.key.substring(2) }
+}
+
+/** 받을 파일: 전방(+설정에 따라 같은 시각 후방) */
+private fun toFetch(p: CamPair, rearToo: Boolean): List<Proto.CamFile> =
+    if (p.front == null) listOfNotNull(p.rear) else listOfNotNull(p.front, if (rearToo) p.rear else null)
 
 @kotlin.OptIn(ExperimentalFoundationApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
@@ -108,6 +119,7 @@ internal fun CamAlbum(st: UiState, prefs: Prefs, pad: PaddingValues) {
     val allPairs = remember(shown) { pairUp(shown?.first.orEmpty()) }
     val pairs = remember(allPairs, kind) { allPairs.filter { it.kind == kind } }
     var albumMode by remember { mutableStateOf(false) }
+    var rearToo by remember { mutableStateOf(prefs.fetchRearToo) }
     DisposableEffect(Unit) {
         onDispose { if (albumMode) Thread { runCatching { RelayService.instance?.clips?.albumMode(false) } }.start() }
     }
@@ -123,6 +135,8 @@ internal fun CamAlbum(st: UiState, prefs: Prefs, pad: PaddingValues) {
                 val n = allPairs.count { it.kind == k }
                 FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(if (shown == null) l else "$l ${n}") }, modifier = Modifier.heightIn(min = 48.dp))
             }
+            FilterChip(selected = rearToo, onClick = { rearToo = !rearToo; prefs.fetchRearToo = rearToo },
+                label = { Text("후방도 같이 받기") }, modifier = Modifier.heightIn(min = 48.dp))
             FilterChip(selected = albumMode, enabled = ready, onClick = {
                 val want = !albumMode; albumMode = want
                 Thread { val r = RelayService.instance?.clips?.albumMode(want); Bus.set { it.copy(toast = "앨범 모드 ${if (want) "켬" else "끔"}: ${r ?: "-"}") } }.start()
@@ -151,7 +165,7 @@ internal fun CamAlbum(st: UiState, prefs: Prefs, pad: PaddingValues) {
                             Text(dayLabel(date) + "  ${list.size}건", color = c.muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.fillMaxWidth().background(c.bg).padding(top = 10.dp, bottom = 6.dp, start = 4.dp))
                         }
-                        items(list, key = { it.key }) { p -> AlbumRow(p, prefs.camHost, st.dl, local, onPlay = { playing = p }) }
+                        items(list, key = { it.key }) { p -> AlbumRow(p, prefs.camHost, st.dl, local, rearToo, onPlay = { playing = p }) }
                     }
                 }
                 }
@@ -175,7 +189,7 @@ private fun AlbumEmpty(msg: String, loading: Boolean = false) {
 }
 
 @Composable
-private fun AlbumRow(p: CamPair, host: String, dl: DlProgress?, local: Set<String>, onPlay: () -> Unit) {
+private fun AlbumRow(p: CamPair, host: String, dl: DlProgress?, local: Set<String>, rearToo: Boolean, onPlay: () -> Unit) {
     val c = dc
     var asked by remember(p.key) { mutableStateOf(false) }
     Row(
@@ -209,9 +223,10 @@ private fun AlbumRow(p: CamPair, host: String, dl: DlProgress?, local: Set<Strin
         IconButton(onClick = onPlay, modifier = Modifier.size(48.dp)) { Icon(Icons.Filled.PlayArrow, "재생", tint = c.accent) }
         IconButton(onClick = {
             val svc = RelayService.instance ?: return@IconButton
-            p.files.forEach { svc.clips.fetchNow(it) }
+            val list = toFetch(p, rearToo)
+            list.forEach { svc.clips.fetchNow(it) }
             asked = true
-            Bus.set { it.copy(toast = "${p.files.size}개 파일을 폰으로 받는 중 — 폰 보관함에 쌓입니다") }
+            Bus.set { it.copy(toast = "${list.size}개 파일 받기 요청" + (if (list.size == 2) "(전방+같은 시각 후방)" else "") + " — 폰 보관함에 쌓입니다") }
         }, enabled = !asked, modifier = Modifier.size(48.dp)) {
             Icon(Icons.Filled.KeyboardArrowDown, "폰으로 받기", tint = if (asked) c.muted else c.txt)
         }
@@ -274,8 +289,9 @@ private fun CamStreamPlayer(p: CamPair, prefs: Prefs, onClose: () -> Unit) {
                 Spacer(Modifier.width(8.dp))
                 val st by Bus.state.collectAsState()
                 var asked by remember(p.key) { mutableStateOf(false) }
+                var rearTooP by remember { mutableStateOf(prefs.fetchRearToo) }
                 val names = p.files.map { it.name }
-                val haveAll = p.files.all { f -> RelayService.instance?.clips?.localFile(f.name)?.let { it.exists() && (f.size == null || it.length() == f.size) } == true }
+                val haveAll = toFetch(p, rearTooP).all { f -> RelayService.instance?.clips?.localFile(f.name)?.let { it.exists() && (f.size == null || it.length() == f.size) } == true }
                 val mine = st.dl?.takeIf { it.name in names }
                 val qPos = st.dlQueue.indexOfFirst { it in names }
                 val label = when {
@@ -285,10 +301,12 @@ private fun CamStreamPlayer(p: CamPair, prefs: Prefs, onClose: () -> Unit) {
                     asked -> "요청함"
                     else -> "폰으로 받기"
                 }
+                if (p.front != null && p.rear != null) FilterChip(selected = rearTooP, onClick = { rearTooP = !rearTooP; prefs.fetchRearToo = rearTooP },
+                    label = { Text("후방도") }, modifier = Modifier.heightIn(min = 48.dp))
                 TextButton(enabled = !haveAll && mine == null && qPos < 0, onClick = {
                     val svc = RelayService.instance
                     if (svc == null) { Bus.set { it.copy(toast = "중계가 꺼져 있어 받을 수 없습니다") }; return@TextButton }
-                    p.files.forEach { svc.clips.fetchNow(it) }
+                    toFetch(p, rearTooP).forEach { svc.clips.fetchNow(it) }
                     asked = true
                 }, modifier = Modifier.heightIn(min = 48.dp)) { Text(label, color = Color.White) }
             }

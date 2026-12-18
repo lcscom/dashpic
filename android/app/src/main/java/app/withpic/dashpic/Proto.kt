@@ -277,4 +277,25 @@ object Proto {
     /** 폰 공간 정리 순서: 올린 일반(0) → 안 올린 일반(1) → 올린 이벤트(2) → 안 올린 이벤트(3), 같은 등급은 오래된 것부터 */
     fun pruneOrder(name: String, uploaded: Boolean): String =
         ((if (name.startsWith("NO")) 0 else 2) + (if (uploaded) 0 else 1)).toString() + name.drop(2)
+
+    /** 클립 이름의 녹화 시작 시각(초). 예: NO20261218-165016-054150F.MP4 → 2026-12-18 16:50:16 */
+    fun clipEpochSec(name: String): Long? = runCatching {
+        java.time.LocalDateTime.parse(name.substring(2, 17), java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
+            .toEpochSecond(java.time.ZoneOffset.UTC)
+    }.getOrNull()
+
+    /**
+     * 같은 시각의 전방·후방 짝짓기. A810은 전방·후방 파일의 번호·초가 조금씩 달라 이름으로는 안 맞는다(실기기)
+     * → 같은 종류(NO/EV/PA)에서 시작 시각이 가장 가까운(±tolSec) 후방을 고른다. 한 후방은 한 번만 쓴다.
+     */
+    fun matchRear(fronts: List<String>, rears: List<String>, tolSec: Long = 30): Map<String, String> {
+        val free = rears.mapNotNull { r -> clipEpochSec(r)?.let { r to it } }.toMutableList()
+        val out = HashMap<String, String>()
+        for (f in fronts.sortedBy { it.substring(2) }) {
+            val t = clipEpochSec(f) ?: continue
+            val best = free.filter { it.first.take(2) == f.take(2) }.minByOrNull { kotlin.math.abs(it.second - t) } ?: continue
+            if (kotlin.math.abs(best.second - t) <= tolSec) { out[f] = best.first; free.remove(best) }
+        }
+        return out
+    }
 }

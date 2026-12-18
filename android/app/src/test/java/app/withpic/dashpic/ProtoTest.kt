@@ -85,4 +85,13 @@ class ProtoTest {
         val f = Proto.CamFile("NO20260304-210826-000196F.MP4", "//mnt/sd/Normal/Front", 1L, "4", "", false)
         assertEquals("//mnt/sd/Normal/.s_Front/NO20260304-210826-000196F.THM", Proto.thumbUrl(f))
     }
+
+    @Test fun rearMatchedByNearestTimeNotName() {
+        val fronts = listOf("NO20261218-165016-054150F.MP4", "NO20261218-165116-054151F.MP4", "EV20261218-165020-000010F.MP4")
+        val rears = listOf("NO20261218-165017-054170R.MP4", "NO20261218-165118-054171R.MP4", "NO20261218-170000-054200R.MP4")
+        val m = Proto.matchRear(fronts, rears)
+        assertEquals("NO20261218-165017-054170R.MP4", m["NO20261218-165016-054150F.MP4"])
+        assertEquals("NO20261218-165118-054171R.MP4", m["NO20261218-165116-054151F.MP4"])
+        assertEquals(null, m["EV20261218-165020-000010F.MP4"])   // 종류가 다르면 짝 안 함
+    }
 }
