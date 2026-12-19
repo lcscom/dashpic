@@ -26,6 +26,7 @@ mkdir -p "$T/rt" && run retention node --no-warnings test/retention.js "$T/rt"
 mkdir -p "$T/vu" && run vision-unit node --no-warnings test/vision-unit.js "$T/vu"   # 인식 결과: 경계 중복·내 차·따라오는 차·충격 알림·보존
 mkdir -p "$T/fu" && run frames-unit node --no-warnings test/frames-unit.js "$T/fu"   # 1초 사진: 원래 크기·1초 간격·폴더·보존·재연결
 mkdir -p "$T/su" && run scene-unit node --no-warnings test/scene-unit.js "$T/su"   # 장면 분석(헤이홈 방식): 이벤트·확정·AI·요약·타임랩스
+run guard-unit node --no-warnings test/guard-unit.js   # 안정화: 디스크 비상 정리·파이프라인 점검 알림
 [ $FAIL = 0 ] || { echo "---- 실패한 묶음의 서버 로그(끝부분) ----"; tail -n 40 "$T"/*.log; }
 rm -rf "$T"
 exit $FAIL

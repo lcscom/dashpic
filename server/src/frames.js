@@ -10,7 +10,9 @@ function create({ env, cfg, log, now = () => Math.floor(Date.now() / 1000), spaw
   const root = path.join(env.DATA_DIR, 'frames');
   fs.mkdirSync(root, { recursive: true });
   const src = env.FRAME_SRC || 'rtsp://mediamtx:8554/cam';
-  let proc = null, want = false, timer = null, backoff = 2000, startedAt = 0, lastErr = '';
+  let stalled = false;
+  let proc = null, want = false, timer = null, backoff = 2000, startedAt = 0, lastErr = '', lastWrite = 0, stalls = 0, restarts = 0;
+  const stallSec = +(env.FRAME_STALL_SEC || 30);
 
   const kst = (ts) => new Date((ts + 9 * 3600) * 1000).toISOString();
   const dirOf = (ts) => { const k = kst(ts); return path.join(root, k.slice(0, 10), k.slice(11, 13)); };
@@ -33,7 +35,13 @@ function create({ env, cfg, log, now = () => Math.floor(Date.now() / 1000), spaw
       const ts = +m[1];
       if (t - ts < 1) continue;   // 지금 쓰는 중일 수 있음
       const d = dirOf(ts);
-      try { fs.mkdirSync(d, { recursive: true }); fs.renameSync(path.join(cur, n), path.join(d, n)); } catch {}
+      try { fs.mkdirSync(d, { recursive: true }); fs.renameSync(path.join(cur, n), path.join(d, n)); lastWrite = Date.now(); } catch {}
+    }
+    // 멈춤 감시: ffmpeg가 살아 있는데 사진이 안 나오면(라이브가 끊기지 않고 멈춤) 죽이고 다시 붙는다
+    if (proc && want && Date.now() - Math.max(lastWrite, startedAt) > stallSec * 1000) {
+      stalls++; stalled = true; lastErr = `${stallSec}초 동안 사진 없음 — 다시 연결`;
+      log('1초 사진 멈춤 감지', lastErr);
+      try { proc.kill('SIGKILL'); } catch {}
     }
   }
 
@@ -42,14 +50,15 @@ function create({ env, cfg, log, now = () => Math.floor(Date.now() / 1000), spaw
     fs.mkdirSync(path.join(root, 'cur'), { recursive: true });
     lastErr = '';
     proc = spawn('ffmpeg', args(), { stdio: ['ignore', 'ignore', 'pipe'] });
-    startedAt = Date.now();
+    startedAt = Date.now(); restarts++;
     let err = '';
     proc.stderr.on('data', (d) => { err = (err + d).slice(-500); });
     proc.on('close', (code) => {
       proc = null;
       if (err) lastErr = err.trim().split('\n').pop();
       if (!want) return;
-      if (Date.now() - startedAt > 60000) backoff = 2000; else backoff = Math.min(60000, backoff * 2);
+      if (Date.now() - startedAt > 60000 || stalled) backoff = 2000; else backoff = Math.min(60000, backoff * 2);   // 멈춤으로 끊은 건 바로 다시
+      stalled = false;
       log('1초 사진: 라이브가 끊겨 다시 연결', `${Math.round(backoff / 1000)}초 뒤`, lastErr.slice(0, 120));
       timer = setTimeout(start, backoff);
     });
@@ -124,6 +133,20 @@ function create({ env, cfg, log, now = () => Math.floor(Date.now() / 1000), spaw
     }
     return { bytes, hours, first };
   }
+  /** 디스크 비상 정리용: 가장 오래된 시간 폴더 하나를 지운다(지금 쓰는 시간은 빼고). 반환: 지운 바이트 */
+  function dropOldestHour() {
+    const curKey = kst(now()).slice(0, 10) + '/' + kst(now()).slice(11, 13);
+    for (const d of safeList(root).filter((x) => DAY_RE.test(x)).sort()) {
+      const hs = safeList(path.join(root, d)).filter((x) => HOUR_RE.test(x)).sort();
+      if (!hs.length) { try { fs.rmdirSync(path.join(root, d)); } catch {} continue; }
+      const h = hs[0]; if (`${d}/${h}` === curKey) return 0;
+      const b = hourSize(d, h); sizeCache.delete(`${d}/${h}`);
+      try { fs.rmSync(path.join(root, d, h), { recursive: true, force: true }); } catch {}
+      if (hs.length === 1) { try { fs.rmdirSync(path.join(root, d)); } catch {} }
+      return Math.max(1, b);
+    }
+    return 0;
+  }
   /** 보존: 날수 지난 날짜 폴더, 용량 넘으면 오래된 시간 폴더부터 */
   function retention() {
     const c = cfg(); let removed = 0;
@@ -146,10 +169,10 @@ function create({ env, cfg, log, now = () => Math.floor(Date.now() / 1000), spaw
   }
   function status() {
     const last = (() => { const t = now(); for (let s = 0; s < 120; s++) if (fs.existsSync(fileOf(t - s)) || fs.existsSync(path.join(root, 'cur', `${t - s}.jpg`))) return s; return null; })();
-    return { active: want, running: !!proc, lastAgo: last, error: lastErr, ...usage() };
+    return { active: want, running: !!proc, lastAgo: last, error: lastErr, stalls, restarts, ...usage() };
   }
 
-  return { signedPath, verifySigned, setActive, list, fileOf, urlOf, resolve, day, retention, status, moveCur, stop: () => { want = false; stop(); clearInterval(mover); } };
+  return { dropOldestHour, signedPath, verifySigned, setActive, list, fileOf, urlOf, resolve, day, retention, status, moveCur, stop: () => { want = false; stop(); clearInterval(mover); } };
 }
 
 module.exports = { create };

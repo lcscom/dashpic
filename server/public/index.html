@@ -28,6 +28,11 @@
 .lpl b { font-variant-numeric:tabular-nums; }
 .lpl small { color:var(--tx-2); font-size:11px; }
 .lpl.new { border-color:var(--acc); }
+/* 파이프라인 점검 */
+.pipe { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:6px; margin-bottom:12px; }
+.pst { border:1px solid var(--line); border-radius:10px; padding:6px 8px; display:grid; gap:2px; font-size:13px; }
+.pst b { font-size:14px; } .pst small { color:var(--tx-2); font-size:11px; line-height:1.3; }
+.pst.ok b { color:#22c55e; } .pst.bad { border-color:#f43f5e; } .pst.bad b { color:#f43f5e; } .pst.na { opacity:.55; }
 /* 장면(주차 중 움직임) */
 .scn { margin-bottom:16px; }
 .scn .card-h { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; }
@@ -1996,10 +2001,11 @@ document.addEventListener('click', async (e) => {
   $('aiTestMsg').textContent = r.ok ? `응답: ${r.reply} (${(r.ms / 1000).toFixed(1)}초)` : `실패: ${r.error}`;
 });
 async function loadRecStat() {
-  const st = await api('/api/vision/status').catch(() => null); if (!st || !st.recs) return;
+  const [st, pl] = await Promise.all([api('/api/vision/status').catch(() => null), api('/api/pipeline').catch(() => null)]); if (!st || !st.recs) return;
+  const plHtml = pl?.stages ? `<div class="pipe">${pl.stages.map((s) => `<div class="pst ${s.ok === null ? 'na' : s.ok ? 'ok' : 'bad'}" title="${esc(s.detail)}"><b>${s.ok === null ? '–' : s.ok ? '✓' : '!'}</b>${esc(s.label)}<small>${esc(s.detail)}</small></div>`).join('')}</div>` : '';
   const gb = (b) => (b / 1e9).toFixed(1) + 'GB';
   const kv = (k, v) => `<div class="kv"><span class="mut">${k}</span><b>${v}</b></div>`;
-  $('recStat').innerHTML = (st.why?.length ? `<div class="kv"><span class="mut">확인할 것</span><b style="color:#f59e0b">${st.why.map(esc).join('<br>')}</b></div>` : kv('상태', '<span style="color:#22c55e">정상</span>'))
+  $('recStat').innerHTML = plHtml + (st.why?.length ? `<div class="kv"><span class="mut">확인할 것</span><b style="color:#f59e0b">${st.why.map(esc).join('<br>')}</b></div>` : kv('상태', '<span style="color:#22c55e">정상</span>'))
     + kv('지금', st.recording ? `● 녹화 중${st.mtx?.ready ? ` · 라이브 받는 중(${(st.mtx.bytes / 1e6).toFixed(0)}MB)` : ''}` : '대기(폰이 대시캠에 붙으면 시작)')
     + kv('서버 녹화', `${st.recs.n}개 · ${gb(st.recs.bytes)}${st.recs.first ? ` · ${esc(KST(st.recs.first, true))} ~ ${esc(KST(st.recs.last, true))}` : ''}`)
     + kv('인식 작업자', st.workerAlive ? `동작 중 · 대기 ${st.recs.queued || 0}개${st.recs.failed ? ` · 실패 ${st.recs.failed}개` : ''}` : '응답 없음(vision 컨테이너 확인)')
@@ -2694,6 +2700,8 @@ const SECTIONS = {
   ],
   secRec: [
     ['liveRec', '서버 상시 녹화', 'bool', null, '켜면 폰은 녹화 파일을 올리지 않고, 서버가 라이브 화면을 그대로 1분씩 녹화합니다(LTE로 라이브가 계속 흐름). 원본이 필요하면 클립에서 \'폰에서 가져오기\'.'],
+    ['diskMinFreeGb', '최소 남길 디스크 (GB)', 'number', null, '남은 공간이 이보다 적으면 가장 오래된 1초 사진 → 보관 안 한 서버 녹화 순으로 지웁니다(충격·주차 클립과 보관한 녹화는 남김).', { min:1, max:10000 }],
+    ['pipelineAlert', '파이프라인 점검 알림', 'bool', null, '폰·대시캠이 붙어 있는데 라이브·녹화·1초 사진·인식·디스크 중 하나가 2분 넘게 이상하면 알립니다.'],
     ['frameGrab', '1초 사진 쌓기', 'bool', null, '라이브가 서버로 오는 동안 화면을 원래 크기 그대로 1초에 한 장씩 JPEG로 저장합니다(영상 녹화와 별도).'],
     ['frameQuality', '1초 사진 화질 (2=최고 ~ 15)', 'number', null, '2~3이면 거의 원본. 숫자가 클수록 작고 흐려집니다. 1080p 기준 화질 3이면 장당 약 0.3~0.5MB(시간당 1~2GB).', { min:2, max:15 }],
     ['frameDays', '1초 사진 보존 (일)', 'number', null, null, { min:1, max:3650 }],

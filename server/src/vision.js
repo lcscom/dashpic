@@ -325,6 +325,13 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
     run('pedestrian', (r, k) => (k != null && k >= 10 && r.ph >= c.pedestrianRatio / 100 ? r.ph : 0), 1, (p, v) => `보행자 근접 ${Math.round(v)}km/h`);
     return out.sort((a, b) => a[0] - b[0]);
   }
+  /** 디스크 비상 정리용: 보관 안 한 가장 오래된 녹화 조각 하나. 반환: 지운 바이트 */
+  function dropOldestRec() {
+    const r = db.prepare('SELECT file, size FROM recs WHERE keep = 0 ORDER BY ts LIMIT 1').get(); if (!r) return 0;
+    const f = recPath(r.file); if (f) try { fs.unlinkSync(f); } catch {}
+    db.prepare('DELETE FROM recs WHERE file = ?').run(r.file);
+    return Math.max(1, r.size);
+  }
   /** 보관: 이 구간 녹화는 보존 기간·용량과 상관없이 남긴다(충격 앞뒤는 자동) */
   function setKeep(from, to, on) {
     return db.prepare('UPDATE recs SET keep = ? WHERE ts < ? AND ts + dur > ?').run(on ? 1 : 0, to, from).changes;
@@ -371,7 +378,7 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
     return { clips: cj, recs: r, plates: p, worker: status.worker, workerAlive: !!status.worker && now() - status.worker < 120, lastDone: status.lastDone, lastError: status.lastError };
   }
 
-  return { queueClip, applyOsd, boxRange, hazards, setKeep, day, filesFor, lastWriteAge, scan, next, done, list, plateList, objsRange, removePlate, retention, stats, checkToken, imgPath, recPath, setSideHint: (f) => { sideHint = f; }, token: () => token };
+  return { dropOldestRec, queueClip, applyOsd, boxRange, hazards, setKeep, day, filesFor, lastWriteAge, scan, next, done, list, plateList, objsRange, removePlate, retention, stats, checkToken, imgPath, recPath, setSideHint: (f) => { sideHint = f; }, token: () => token };
 }
 
 function normPlate(v) { const t = String(v || '').replace(/[\s-]/g, ''); return /^[가-힣]{0,2}\d{2,3}[가-힣]\d{4}$/.test(t) ? t : ''; }

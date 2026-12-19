@@ -60,6 +60,7 @@ const garage = env.BASE_PATH ? null : require('./src/garage').create({ db, env, 
 const mediamtx = require('./src/mediamtx').create({ env, log });
 const frames = require('./src/frames').create({ env, cfg, log });
 const scene = require('./src/scene').create({ db, env, cfg, log, frames, alerts, broadcast, imageUrl: (ts) => (ts ? frames.signedPath(ts) : null) });
+const guard = { pending: true };
 const vision = require('./src/vision').create({ frameJobs: scene, db, env, cfg, log, alerts, broadcast,
   clipFile: (n) => { const c = db.prepare('SELECT on_server FROM clips WHERE name = ?').get(n); const f = c?.on_server ? media.fileOf(n) : null; return f && fs.existsSync(f) ? f : null; } });
 const snaps = require('./src/snaps').create({ db, env, log });
@@ -664,7 +665,7 @@ function accessLog(user, p) {
 
 // ---------- 라우터 ----------
 const { NEXT } = require('./src/routes/next');
-const routeCtx = () => ({ scene, frames, vision, telehist, track, tier, garage, PKG, accessLog, alerts, auth, body, cfg, clipGroups, control, dayParam, db, decode, env, evidence, extras, fs, handoffToken, hostOf, http, journal, json, kstDay, log, logs, media, mediamtx, now, num, ops, parseClip, path, pending, pipeline, pkgDetail, readJson, sendCmd, sendConfig, serveFile, settings, snaps, snapshot, sse, state, tunnel, uploading, wpush });
+const routeCtx = () => ({ guard, scene, frames, vision, telehist, track, tier, garage, PKG, accessLog, alerts, auth, body, cfg, clipGroups, control, dayParam, db, decode, env, evidence, extras, fs, handoffToken, hostOf, http, journal, json, kstDay, log, logs, media, mediamtx, now, num, ops, parseClip, path, pending, pipeline, pkgDetail, readJson, sendCmd, sendConfig, serveFile, settings, snaps, snapshot, sse, state, tunnel, uploading, wpush });
 let routes = [];
 const STATE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const server = http.createServer(async (req, res) => {
@@ -987,6 +988,7 @@ function health() {
   };
 }
 
+Object.assign(guard, require('./src/guard').create({ cfg, log, alerts, frames, vision, scene, mediamtx, state, freeBytes: () => media.freeBytes() }));
 // ---------- 주기 작업 ----------
 const safe = (name, f) => () => { try { f(); } catch (e) { log(`${name} 오류`, e.message); } };
 const timers = [
@@ -1001,6 +1003,9 @@ const timers = [
   setInterval(safe('서버 녹화 정리', () => vision.retention()), 3600e3),
   setInterval(safe('1초 사진 정리', () => { frames.retention(); scene.retention(); }), 3600e3),
   setInterval(safe('장면 분석 대기열', () => scene.enqueue()), 5e3),
+  setInterval(safe('라이브 설정 맞추기', () => { mediamtx.reconcile().catch(() => {}); }), +(process.env.RECONCILE_MS || 30e3)),
+  setInterval(safe('디스크 비상 정리', () => guard.disk()), 60e3),
+  setInterval(safe('파이프라인 점검', () => { guard.watch().catch((e) => log('점검 오류', e.message)); }), 30e3),
   setInterval(safe('하루 요약', () => { scene.tick().catch((e) => log('하루 요약 오류', e.message)); }), 300e3),
   setInterval(safe('서버 녹화 상태', () => syncRec()), 30e3),
   setTimeout(safe('정리', () => { media.retention(); db.maintain(); }), 10000),

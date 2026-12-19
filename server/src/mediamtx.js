@@ -50,6 +50,25 @@ function create({ env, log }) {
     log(rec ? '서버 녹화 시작(라이브를 그대로 1분 조각으로 저장)' : '서버 녹화 멈춤');
     return true;
   }
+  /**
+   * 맞추기: MediaMTX가 다시 시작되면(배포·오류) API로 넣은 경로 설정(녹화 켬)이 사라지고 기본 파일 설정으로 돌아간다.
+   * 30초마다 실제 설정을 읽어 원하는 것과 다르면 다시 넣는다. 되돌린 횟수를 센다.
+   */
+  let fixes = 0, lastFix = null;
+  async function reconcile() {
+    if (!last) return null;
+    try {
+      const r = await fetch(`${api}/v3/config/paths/get/cam`, { signal: AbortSignal.timeout(4000) });
+      const want = { record: rec, sourceOnDemand: !rec };
+      if (r.ok) {
+        const j = await r.json();
+        if (!!j.record === want.record && !!j.sourceOnDemand === want.sourceOnDemand && j.source === `rtsp://${tunnelHost}:${env.RTSP_TUNNEL_PORT}${last.livePath}`) return false;
+      } else if (r.status !== 404) return null;
+      await apply(last); fixes++; lastFix = Date.now();
+      log('라이브 변환기 설정이 바뀌어 있어 다시 적용(재시작된 듯)', rec ? '녹화 켬' : '녹화 끔');
+      return true;
+    } catch { return null; }   // MediaMTX가 아직 안 떴음 — 다음 차례에
+  }
   /** 녹화 경로 상태(진단용): 소스가 붙었는지·받은 바이트 */
   async function pathInfo(name = 'cam') {
     try {
@@ -59,6 +78,6 @@ function create({ env, log }) {
       return { ok: true, ready: !!j.ready, bytes: j.bytesReceived || 0, readers: (j.readers || []).length, source: j.source?.type || null };
     } catch (e) { return { ok: false, error: '라이브 변환기(MediaMTX) 응답 없음' }; }
   }
-  return { pathInfo, apply, setRecording, recording: () => rec, setWebrtcHosts, stop: () => { clearTimeout(pendingTimer); clearTimeout(hostTimer); } };
+  return { reconcile, fixes: () => ({ fixes, lastFix }), pathInfo, apply, setRecording, recording: () => rec, setWebrtcHosts, stop: () => { clearTimeout(pendingTimer); clearTimeout(hostTimer); } };
 }
 module.exports = { create };

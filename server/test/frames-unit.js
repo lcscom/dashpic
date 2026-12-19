@@ -36,6 +36,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // 끊겨도 다시 붙음: 없는 소스 → 실패 후 다시 시도 기록
   const bad = require('../src/frames').create({ env: { DATA_DIR: dir + '/b', FRAME_SRC: '/nope.mp4' }, cfg: () => C, log: (...a) => logs.push(a.join(' ')) });
   bad.setActive(true); await sleep(1500); assert(logs.some((l) => l.includes('다시 연결')), '끊기면 다시 연결'); assert(bad.status().error, '오류 내용'); bad.stop();
+  // 멈춤 감시: ffmpeg가 살아 있는데 사진이 안 나오면 죽이고 다시 붙는다
+  const { EventEmitter } = require('events'); let spawned = 0, killed = 0;
+  const fakeSpawn = () => { spawned++; const p = new EventEmitter(); p.stderr = new EventEmitter(); p.kill = () => { killed++; setTimeout(() => p.emit('close', 137), 10); }; return p; };
+  const hung = require('../src/frames').create({ env: { DATA_DIR: dir + '/h', FRAME_SRC: 'rtsp://x/cam', FRAME_STALL_SEC: '1' }, cfg: () => C, log: (...a) => logs.push(a.join(' ')), spawn: fakeSpawn });
+  hung.setActive(true); await sleep(5000);
+  assert(killed >= 1 && spawned >= 2, `멈춤 감지 후 다시 연결: kill ${killed} spawn ${spawned}`);
+  assert(hung.status().stalls >= 1 && logs.some((l) => l.includes('멈춤 감지')));
+  hung.stop();
   fr.stop();
   console.log('FRAMES UNIT PASS'); process.exit(0);
 })().catch((e) => { console.error('FRAMES UNIT FAIL', e); process.exit(1); });

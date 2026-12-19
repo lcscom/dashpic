@@ -56,7 +56,12 @@ const TILEURL = `http://127.0.0.1:${tilesrv.address().port}/{z}/{x}/{y}.png`;
 
 // 가짜 MediaMTX API: 경로 설정(녹화 켜고 끄기)을 기록
 const mtxLog = [];
-const mtx = http.createServer((q, s) => { let b = ''; q.on('data', (d) => b += d); q.on('end', () => { try { mtxLog.push({ url: q.url, body: JSON.parse(b || '{}') }); } catch {} s.writeHead(200); s.end('{}'); }); }).listen(0);
+const mtxPaths = {};   // 가짜 MediaMTX의 경로 설정(재시작 흉내: 비우기)
+const mtx = http.createServer((q, s) => { let b = ''; q.on('data', (d) => b += d); q.on('end', () => {
+  const g = /\/v3\/config\/paths\/get\/(\w+)/.exec(q.url);
+  if (g) { s.writeHead(200); return s.end(JSON.stringify(mtxPaths[g[1]] || { name: g[1], record: false, sourceOnDemand: true, source: 'rtsp://hub:18554/livestream/12' })); }
+  try { const body = JSON.parse(b || '{}'); mtxLog.push({ url: q.url, body }); const p = /paths\/(?:patch|add)\/(\w+)/.exec(q.url); if (p) mtxPaths[p[1]] = { ...(mtxPaths[p[1]] || {}), ...body }; } catch {}
+  s.writeHead(200); s.end('{}'); }); }).listen(0);
 const procs = [];
 function start(name, extra) {
   const dir = path.join(DATA, name); fs.mkdirSync(dir, { recursive: true });
@@ -68,7 +73,7 @@ const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch 
 
 (async () => {
   try {
-    const DA = start('gw', { FRAME_SRC: path.join(__dirname, 'sample.mp4'), MEDIAMTX_API: `http://127.0.0.1:${mtx.address().port}`, TILE_UPSTREAM: TILEURL, PORT: String(PA), RTSP_TUNNEL_PORT: '18754', HTTP_TUNNEL_PORT: '18380', GATEWAY_SECRET: SECRET, CAR_HUBS: JSON.stringify({ c2: B }) });
+    const DA = start('gw', { RECONCILE_MS: '1000', FRAME_SRC: path.join(__dirname, 'sample.mp4'), MEDIAMTX_API: `http://127.0.0.1:${mtx.address().port}`, TILE_UPSTREAM: TILEURL, PORT: String(PA), RTSP_TUNNEL_PORT: '18754', HTTP_TUNNEL_PORT: '18380', GATEWAY_SECRET: SECRET, CAR_HUBS: JSON.stringify({ c2: B }) });
     const DB = start('c2', { PORT: String(PB), RTSP_TUNNEL_PORT: '18755', HTTP_TUNNEL_PORT: '18381', GATEWAY_SECRET: SECRET, CAR_ID: 'c2', BASE_PATH: '/car/c2', PUBLIC_URL: 'https://dashpic.example/car/c2' });
     assert(await until(async () => (await req(A, 'GET', '/healthz', { ck: '' }).catch(() => ({}))).code === 200 && (await req(B, 'GET', '/healthz', { ck: '' }).catch(() => ({}))).code === 200), '서버 시작');
     const code = fs.readFileSync(path.join(DA, 'control/setup-code.txt'), 'utf8').trim();
@@ -197,6 +202,11 @@ const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch 
     assert.strictEqual(recBody.recordFormat, 'fmp4'); assert.strictEqual(recBody.recordSegmentDuration, '60s'); assert(recBody.recordPath.startsWith('/recordings/%path/'));
     assert(mtxLog.filter((x) => /cam2$/.test(x.url)).every((x) => !x.body.record), '후방 경로는 녹화 안 함(A810은 한 화면)');
     r = await req(A, 'GET', '/api/vision/status'); assert.strictEqual(r.json.recording, true);
+    // MediaMTX가 다시 시작돼 녹화 설정을 잃으면(기본 설정으로 돌아감) 몇 초 안에 다시 넣는다
+    const nPatch = mtxLog.length; delete mtxPaths.cam;
+    assert(await until(async () => mtxPaths.cam?.record === true && mtxLog.length > nPatch, 8000), '라이브 설정 자동 복구');
+    r = await req(A, 'GET', '/api/pipeline'); assert(r.json.stages.find((s) => s.key === 'mtxfix').detail.match(/[1-9]\d*번/), JSON.stringify(r.json.stages.find((s) => s.key === 'mtxfix')));
+    assert(r.json.stages.find((s) => s.key === 'phone').ok && r.json.stages.find((s) => s.key === 'cam').ok, '점검: 폰·대시캠');
     // 1초 사진: 라이브가 오는 동안 원래 크기로 1초마다 쌓임
     const fNow = Math.floor(Date.now() / 1000);
     const frs = await until(async () => { const x = await req(A, 'GET', `/api/frames?from=${fNow - 10}&to=${fNow + 60}`); return x.json.length >= 3 ? x.json : null; }, 15000);

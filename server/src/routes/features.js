@@ -157,6 +157,7 @@ function create(ctx) {
       return json(res, 200, { ok: true, name: r.name });
     }
     if ((m = /^\/api\/plates\/(\d+)$/.exec(p)) && req.method === 'DELETE') return json(res, 200, { ok: vision.removePlate(+m[1]) > 0 });
+    if (p === '/api/pipeline' && req.method === 'GET') return json(res, 200, await ctx.guard.pipeline());
     if (p === '/api/vision/status') {
       const st = vision.stats(), recording = !!ctx.mediamtx?.recording?.(), fr = ctx.frames.status();
       const mtx = recording ? await ctx.mediamtx.pathInfo('cam') : null;
