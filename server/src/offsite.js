@@ -2,7 +2,7 @@
 // 5차 5 백업 외부 사본: VM 디스크와 다른 곳(S3 호환 저장소 또는 마운트한 NAS 폴더)에 암호화 사본을 둔다.
 //   암호화: AES-256-GCM, 키 = scrypt(관리자가 정한 암호, 파일마다 새 소금). 형식: "DPBK1" + 소금16 + IV12 + 암호문 + 태그16
 //   S3: AWS Signature V4를 직접 계산(AWS S3·Cloudflare R2·Backblaze B2·MinIO 등 S3 호환이면 동작). 업로드는 스트리밍(UNSIGNED-PAYLOAD)
-//   암호를 잃으면 외부 사본은 풀 수 없다 → 관리 화면에서 경고하고, 풀 때는 tools/decrypt-backup.js
+//   암호를 잃으면 외부 사본은 풀 수 없다 → 관리 화면에서 경고하고, 풀 때는 src/tools/decrypt-backup.js(VM: sudo dashpic decrypt)
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
