@@ -228,6 +228,26 @@ const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch 
     r = await req(A, 'GET', '/rec/cam/x.mp4', { ck: '' }); assert.strictEqual(r.code, 401);
     r = await req(A, 'DELETE', '/api/plates/' + pl.id); assert(r.json.ok);
     r = await req(A, 'GET', '/api/plates'); assert.strictEqual(r.json.length, 0, '잘못 읽은 것 지우기');
+    // 충격(서버 녹화 중): 원본 4K 전방+후방 자동 요청 · 앞뒤 서버 녹화 보관
+    const evName = kstName('EV', job.ts + 30, 901);
+    send({ t: 'clip', name: evName, kind: 'EV', size: 1000, status: 'phone' });
+    assert(await until(async () => msgs.some((m) => m.t === 'cmd' && m.op === 'upload' && m.names?.includes(evName) && m.names.includes(evName.replace('F.MP4', 'R.MP4'))), 8000), '충격 원본 자동 요청');
+    const dayStr = new Date((job.ts + 9 * 3600) * 1000).toISOString().slice(0, 10);
+    r = await req(A, 'GET', '/api/recs/day?day=' + dayStr); const dseg = r.json.find((x) => x.ts === job.ts);
+    assert(dseg && dseg.keep === true && dseg.dur === 4, '충격 앞뒤 보관·하루 목록: ' + JSON.stringify(r.json));
+    r = await req(A, 'GET', '/api/recs/day?day=bad'); assert.strictEqual(r.code, 400);
+    r = await req(A, 'POST', '/api/recs/keep', jsonb({ from: job.ts - 5, to: job.ts + 5, on: false })); assert(r.json.ok && r.json.changed >= 1);
+    r = await req(A, 'GET', '/api/recs/day?day=' + dayStr); assert.strictEqual(r.json.find((x) => x.ts === job.ts).keep, false, '보관 풀기');
+    r = await req(A, 'POST', '/api/recs/keep', jsonb({ from: 10, to: 5 })); assert.strictEqual(r.code, 400);
+    // 구간 내보내기(다시 인코딩 없이 이어 붙인 MP4)
+    r = await req(A, 'GET', `/api/recs/export?from=${job.ts}&to=${job.ts + 3}&side=front`);
+    assert.strictEqual(r.code, 200); assert(/attachment; filename="dashpic_\d{8}_\d{6}_F\.mp4"/.test(r.h['content-disposition']), r.h['content-disposition']);
+    assert(r.raw.length > 1000 && r.raw.subarray(4, 8).toString() === 'ftyp', '재생 가능한 MP4: ' + r.raw.length);
+    const expF = path.join(DATA, 'exp.mp4'); fs.writeFileSync(expF, r.raw);
+    const expDur = +cp.execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', expF]).toString();
+    assert(expDur > 2 && expDur < 4.5, '구간 길이: ' + expDur);
+    r = await req(A, 'GET', `/api/recs/export?from=${job.ts}&to=${job.ts + 3}&side=rear`); assert.strictEqual(r.code, 404, '후방 녹화 없음');
+    console.log('OK 충격 원본 자동 요청·앞뒤 보관·하루 타임라인·구간 내보내기');
     // 실패 보고 → 다시 시도 대기열
     const job2 = await until(async () => { const x = await req(A, 'GET', '/internal/vision/next', { ck: '', headers: V }); return x.code === 200 ? x.json : null; }, 30000);
     if (job2) { r = await req(A, 'POST', '/internal/vision/done', { ck: '', ...jsonb({ id: job2.id, error: '테스트 실패' }), headers: { ...V, 'content-type': 'application/json' } }); assert(r.json.ok); r = await req(A, 'GET', '/api/vision/status'); assert.strictEqual(r.json.lastError.error, '테스트 실패'); }

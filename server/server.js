@@ -270,6 +270,13 @@ function onAgent(o, replay = false) {
           detail: new Date((c.ts + 9 * 3600) * 1000).toISOString().slice(11, 19) + ' (KST)',
           lat: car?.lat, lon: car?.lon, clip: c.front, key: `clip:${c.counter}`, dedupe: 86400,
         });
+        // 서버 상시 녹화 중엔 폰이 파일을 안 올리므로: 충격(·주차) 원본(4K, 전방+후방)은 바로 받아 오고, 앞뒤 서버 녹화는 보관
+        const sc = cfg();
+        if (sc.liveRec && (sc.liveRecFetch === 'events' || (sc.liveRecFetch === 'impact' && c.kind === 'EV'))) {
+          const names = [c.front, c.front.replace(/F\.MP4$/, 'R.MP4')];
+          sendCmd('', {}, 'upload', 15000, { names }).then((r) => log('이벤트 원본 자동 요청', c.front, r.ok ? '성공' : r.error || '실패'));
+        }
+        if (sc.liveRec && sc.liveRecKeepImpactS > 0) vision.setKeep(c.ts - sc.liveRecKeepImpactS, c.ts + sc.liveRecKeepImpactS, true);
         if (c.kind === 'EV') { const pk = evidence.makePackage({ kind: 'impact', ts: c.ts, title: '충격 ' + new Date((c.ts + 9 * 3600) * 1000).toISOString().slice(5, 16).replace('T', ' '), source: '충격 감지' }); broadcast({ t: 'package', pkg: pk }); }
       }
       break;

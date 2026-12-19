@@ -14,6 +14,11 @@
 <script src="/vendor/hls.min.js"></script>
 <style>
 
+/* 클립 탭: 하루 서버 녹화 타임라인 */
+.rtl { margin-bottom:14px; }
+.rtl .card-h { display:flex; justify-content:space-between; align-items:center; gap:10px; }
+.rtlbar { width:100%; height:44px; display:block; cursor:pointer; border-radius:8px; background:var(--s2); }
+.rtlax { display:flex; justify-content:space-between; font-size:11px; margin-top:4px; }
 /* 실시간 탭: 최근 인식 번호판 */
 .lplates { margin-top:12px; display:flex; gap:10px; align-items:center; min-width:0; }
 .lpl-h { flex:none; font-size:12px; }
@@ -164,7 +169,7 @@ code { font-family:var(--mono); font-size:.9em; background:var(--s3); padding:1p
 .btn.icon { width:44px; padding:0; }
 .btn .ic { width:18px; height:18px; }
 @media (pointer:coarse) { .btn.sm { min-height:44px; } }
-input[type=text], input[type=number], input[type=password], input[type=search], input:not([type]), select {
+input[type=text], input[type=number], input[type=password], input[type=search], input[type=date], input:not([type]), select {
   min-height:44px; padding:0 12px; border-radius:11px; border:1px solid var(--line-2); background:var(--bg-2); color:var(--tx); font:inherit; font-size:14.5px; min-width:0;
 }
 select { padding-right:30px; appearance:none; -webkit-appearance:none; background-image:linear-gradient(45deg, transparent 50%, var(--mut) 50%), linear-gradient(135deg, var(--mut) 50%, transparent 50%); background-position:calc(100% - 16px) 19px, calc(100% - 11px) 19px; background-size:5px 5px; background-repeat:no-repeat; }
@@ -737,6 +742,11 @@ body.saving main { padding-bottom:120px; }
       <span class="sp"></span>
       <select id="clipDay" aria-label="날짜"><option value="">최근</option></select>
     </div>
+    <div class="card rtl" id="recDayCard" hidden>
+      <div class="card-h"><h2><i data-ic="scan"></i>서버 녹화 <small class="mut" id="recDaySum"></small></h2><input type="date" id="recDay" aria-label="서버 녹화 날짜"></div>
+      <svg class="rtlbar" id="recDayBar" viewBox="0 0 1440 44" preserveAspectRatio="none" role="img" aria-label="하루 서버 녹화(눌러서 그 시각 재생)"></svg>
+      <div class="rtlax mut"><span>0시</span><span>6시</span><span>12시</span><span>18시</span><span>24시</span></div>
+    </div>
     <div class="mut" id="clipCount" style="margin:-4px 0 12px 2px"></div>
     <div class="clips" id="clips"></div>
     <div class="more" id="clipMore" hidden><button class="btn" id="clipMoreBtn">더 보기</button></div>
@@ -758,6 +768,7 @@ body.saving main { padding-bottom:120px; }
       <input id="plQ" type="search" placeholder="번호 검색 (예: 3456, 12가)" aria-label="번호판 검색" style="flex:1; min-width:160px; max-width:280px" inputmode="search" autocomplete="off">
       <select id="plRange" aria-label="기간"><option value="1">오늘</option><option value="7" selected>7일</option><option value="30">30일</option><option value="0">전체</option></select>
       <button class="btn" id="plGroup" aria-pressed="false">차별로 묶기</button>
+      <button class="btn" id="plFuzzy" aria-pressed="false" title="한 글자 잘못 읽힌 번호판까지 찾기(4글자 이상)">비슷한 번호도</button>
       <span class="sp"></span>
       <span class="mut" id="plStat"></span>
     </div>
@@ -1052,7 +1063,11 @@ body.saving main { padding-bottom:120px; }
   <div class="sheet sim">
     <div class="sheet-h">
       <div class="ptitle" id="sTitle">주행 시뮬레이터</div>
-      <div class="pacts"><button class="btn sm" id="sFollow" aria-pressed="true">지도 따라가기</button></div>
+      <div class="pacts">
+        <button class="btn sm" id="sKeep" aria-pressed="false" title="이 구간 서버 녹화를 보존 기간이 지나도 남김">보관</button>
+        <button class="btn sm" id="sExport" title="이 구간 서버 녹화를 MP4 한 파일로(최대 30분)"><i data-ic="download"></i>내보내기</button>
+        <button class="btn sm" id="sFollow" aria-pressed="true">지도 따라가기</button>
+      </div>
       <button class="btn icon" id="sClose" aria-label="닫기 (Esc)"><i data-ic="x"></i></button>
     </div>
     <div class="simvids" id="sVid">
@@ -1222,7 +1237,7 @@ function show(t) {
   document.querySelectorAll('.tab').forEach((s) => s.classList.toggle('on', s.id === 'tab-' + t));
   setTimeout(() => { for (const m of [liveMap, tripMap, fenceMap]) m && m.invalidateSize(); }, 50);
   if (t === 'trips') loadTrips();
-  if (t === 'clips') loadClips();
+  if (t === 'clips') { loadClips(); loadRecDay().catch(() => {}); }
   if (t === 'alerts') loadAlerts();
   if (t === 'plates') loadPlates();
   if (t === 'settings') loadSettings(); else clearTimeout(sysTimer);
@@ -1780,6 +1795,27 @@ async function loadReport(id) {
   box.querySelectorAll('[data-rclip]').forEach((b) => b.onclick = () => { const c = r.clips.find((x) => (x.front || x.rear).name === b.dataset.rclip); if (c) openClip(c); });
 }
 
+// ======================= 클립 탭: 하루 서버 녹화 =======================
+async function loadRecDay() {
+  if (!$('recDay').value) $('recDay').value = kstDay(Math.floor(Date.now() / 1000));
+  const day = $('recDay').value, list = await api('/api/recs/day?day=' + encodeURIComponent(day));
+  if (!Array.isArray(list)) return;
+  const t0 = Date.parse(day + 'T00:00:00+09:00') / 1000;
+  $('recDayCard').hidden = false;
+  const mins = Math.round(list.reduce((s, r) => s + r.dur, 0) / 60), pl = list.reduce((s, r) => s + r.plates, 0);
+  $('recDaySum').textContent = list.length ? `${Math.floor(mins / 60)}시간 ${mins % 60}분 · 번호판 ${pl}` : '이날 녹화 없음';
+  $('recDayBar').innerHTML = [0, 360, 720, 1080].map((x) => `<line x1="${x}" x2="${x}" y1="0" y2="44" stroke="var(--line)"/>`).join('')
+    + list.map((r) => `<rect x="${((r.ts - t0) / 60).toFixed(1)}" y="${r.side === 'rear' ? 24 : 6}" width="${Math.max(1, r.dur / 60).toFixed(1)}" height="14" fill="${r.keep ? '#f59e0b' : 'var(--acc)'}" opacity=".9"><title>${esc(KST(r.ts))} ${r.side === 'rear' ? '후방' : '전방'}${r.plates ? ` · 번호판 ${r.plates}` : ''}${r.keep ? ' · 보관' : ''}</title></rect>`).join('')
+    + list.filter((r) => r.plates).map((r) => `<circle cx="${((r.ts - t0) / 60 + r.dur / 120).toFixed(1)}" cy="40" r="2.5" fill="#22d3ee"/>`).join('');
+  $('recDayBar').onclick = (e) => {
+    const rc = $('recDayBar').getBoundingClientRect(), t = t0 + ((e.clientX - rc.left) / rc.width) * 86400;
+    const hit = list.find((r) => t >= r.ts - 120 && t <= r.ts + r.dur + 120) || list.reduce((b, r) => (!b || Math.abs(r.ts - t) < Math.abs(b.ts - t) ? r : b), null);
+    if (!hit) return; const at = Math.max(hit.ts, Math.min(t, hit.ts + hit.dur - 1));
+    openSim({ from:Math.floor(at - 300), to:Math.ceil(at + 900), at:Math.floor(at) }, `서버 녹화 · ${KST(at, true)}`);
+  };
+}
+$('recDay').onchange = loadRecDay;
+
 // ======================= 번호판·차 인식 =======================
 let livePl = [];
 function addLivePlates(list, fresh) {
@@ -1790,12 +1826,12 @@ function addLivePlates(list, fresh) {
   $('livePlateRow').querySelectorAll('[data-t]').forEach((b) => b.onclick = () => { const t = +b.dataset.t; openSim({ from:t - 90, to:t + 90, at:t - 4 }, `번호판 앞뒤 · ${KST(t, true)}`); });
 }
 api('/api/plates?limit=12&from=' + (Math.floor(Date.now() / 1000) - 86400)).then((l) => Array.isArray(l) && addLivePlates(l, false)).catch(() => {});
-let plGroup = false, plTimer = 0;
+let plGroup = false, plTimer = 0, plFuzzy = false;
 const plDays = () => +$('plRange').value;
 async function loadPlates() {
   const q = $('plQ').value.trim(), d = plDays();
   const from = d ? Math.floor(Date.now() / 1000) - d * 86400 : 0;
-  const qs = new URLSearchParams({ q, limit:'300', ...(from ? { from:String(from) } : {}), ...(plGroup ? { group:'1' } : {}) });
+  const qs = new URLSearchParams({ q, limit:'300', ...(from ? { from:String(from) } : {}), ...(plGroup ? { group:'1' } : {}), ...(plFuzzy ? { fuzzy:'1' } : {}) });
   const [rows, st] = await Promise.all([api('/api/plates?' + qs), api('/api/vision/status').catch(() => null)]);
   if (st && st.recs) $('plStat').textContent = `${st.recording ? '● 서버 녹화 중 · ' : ''}번호판 ${st.plates.n}건(${st.plates.uniq}대)${st.recs.queued ? ` · 분석 대기 ${st.recs.queued}개` : ''}${st.workerAlive ? '' : ' · 인식 작업자 응답 없음'}`;
   if (!Array.isArray(rows)) { $('plList').innerHTML = `<div class="mut">${esc(rows?.error || '불러오지 못했습니다')}</div>`; return; }
@@ -1817,6 +1853,7 @@ function plZoom(id) {
 }
 $('plQ').oninput = () => { clearTimeout(plTimer); plTimer = setTimeout(loadPlates, 300); };
 $('plRange').onchange = loadPlates;
+$('plFuzzy').onclick = () => { plFuzzy = !plFuzzy; $('plFuzzy').setAttribute('aria-pressed', String(plFuzzy)); loadPlates(); };
 $('plGroup').onclick = () => { plGroup = !plGroup; $('plGroup').setAttribute('aria-pressed', String(plGroup)); loadPlates(); };
 async function loadRecStat() {
   const st = await api('/api/vision/status').catch(() => null); if (!st || !st.recs) return;
@@ -1978,10 +2015,31 @@ async function openSim(q, title) {
   $('sEvents').innerHTML = SIM.ev.map((e) => `<div class="kv" data-t="${e.ts}"><span><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${e.color};margin-right:6px"></i>${esc(KST(e.ts))}</span><span>${e.plate ? `<img src="/plates-img/${+e.plate.id}.jpg" alt="" loading="lazy" style="height:20px;vertical-align:middle;margin-right:6px;border-radius:3px">` : ''}${esc(e.title)}</span></div>`).join('') || '<div class="mut">이벤트 없음</div>';
   $('sEvents').querySelectorAll('[data-t]').forEach((el) => el.onclick = () => simSeek(+el.dataset.t - 5));
   $('sMsg').textContent = `${d.gps.length ? '' : '위치 기록 없음 · '}${(d.recs || []).length ? `서버 녹화 ${d.recs.length}조각 · ` : ''}영상 전방 ${d.clips.filter((c) => c.front?.server).length} · 후방 ${d.clips.filter((c) => c.rear?.server).length}개 · 번호판 ${(d.plates || []).length} · 이벤트 ${SIM.ev.length}개`;
+  simKeepUi();
   simDrawTl(); simSeek(q.at ? +q.at : SIM.t0);
   cancelAnimationFrame(SIM.raf); SIM.last = 0; SIM.raf = requestAnimationFrame(simTick);
   simPlay(true);
 }
+function simRecRange() {   // 내보내기·보관 범위: 30분 안이면 전체, 길면 지금 시각 앞뒤 5분
+  return SIM.t1 - SIM.t0 <= 1800 ? [SIM.t0, SIM.t1] : [Math.max(SIM.t0, SIM.t - 300), Math.min(SIM.t1, SIM.t + 300)];
+}
+function simKeepUi() {
+  const recs = SIM.d?.recs || [], on = recs.length && recs.every((r) => r.keep);
+  $('sKeep').hidden = $('sExport').hidden = !recs.length;
+  $('sKeep').setAttribute('aria-pressed', String(!!on)); $('sKeep').textContent = on ? '보관됨' : '보관';
+}
+$('sKeep').onclick = async () => {
+  const on = $('sKeep').getAttribute('aria-pressed') !== 'true'; const [a, b] = simRecRange();
+  const r = await api('/api/recs/keep', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ from:Math.floor(a), to:Math.ceil(b), on }) });
+  if (r.ok) { for (const x of SIM.d.recs) if (x.ts < b && x.ts + x.dur > a) x.keep = on; simKeepUi(); toast({ level:'info', title:on ? `서버 녹화 ${r.changed}조각 보관` : '보관 풀림', detail:on ? '보존 기간·용량과 상관없이 남습니다' : '보존 기간이 지나면 지워집니다' }); }
+  else toast({ level:'warn', title:'보관 실패', detail:r.error });
+};
+$('sExport').onclick = () => {
+  const [a, b] = simRecRange(); const recs = SIM.d?.recs || [];
+  const side = $('svR').classList.contains('big') || !recs.some((r) => r.side === 'front') ? 'rear' : 'front';
+  location.href = `/api/recs/export?from=${Math.floor(a)}&to=${Math.ceil(b)}&side=${side}`;
+  toast({ level:'info', title:'내보내기 시작', detail:`${KST(a)} ~ ${KST(b)} · ${side === 'rear' ? '후방' : '전방'}` });
+};
 function closeSim() { $('sVid').classList.remove('zoom'); $('sVid').querySelectorAll('.sv').forEach((x) => x.classList.remove('big')); simPlay(false); cancelAnimationFrame(SIM.raf); for (const id of ['sV', 'sVR']) { $(id).removeAttribute('src'); $(id).load(); } $('sim').classList.remove('on'); }
 $('sClose').onclick = closeSim;
 $('sim').onclick = (e) => { if (e.target.id === 'sim') closeSim(); };
@@ -2469,6 +2527,8 @@ const SECTIONS = {
     ['visionFps', '번호판 분석 장수 (초당)', 'number', null, '높일수록 스쳐 가는 번호판을 더 잡지만 CPU를 더 씁니다. 차·사람 수는 초당 1장.', { min:1, max:10 }],
     ['plateMinConf', '번호판 최소 확신도 (%)', 'number', null, '낮추면 더 많이 남기지만 잘못 읽은 것도 늘어납니다.', { min:5, max:95 }],
     ['plateDays', '번호판 기록 보존 (일)', 'number', null, null, { min:1, max:3650 }],
+    ['liveRecFetch', '이벤트 원본 자동 받기', 'select', [['impact', '충격만(4K 전방+후방)'], ['events', '충격·주차'], ['none', '안 함']], '서버 녹화 중엔 폰이 파일을 올리지 않으므로, 이벤트가 나면 그 원본만 바로 올리게 합니다.'],
+    ['liveRecKeepImpactS', '충격 앞뒤 서버 녹화 보관 (초)', 'number', null, '이 범위의 서버 녹화는 보존 기간·용량과 상관없이 남습니다. 0이면 안 함.', { min:0, max:1800 }],
     ['followAlert', '따라오는 차 알림', 'bool', null, '같은 번호판이 30분 안에 따로 3번 넘게, 10분 넘는 동안, 3km 넘게 떨어진 곳에서 보이면 알립니다. 내 차(운행기록부 번호)는 인식에서 뺍니다.'],
     ['recGapAlert', '서버 녹화 끊김 알림', 'bool', null, '녹화 중인데 3분 넘게 새 녹화가 없으면(폰 LTE·대시캠 라이브 문제) 알립니다.'],
   ],

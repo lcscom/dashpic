@@ -46,6 +46,15 @@ C.followAlert = false;
 // 5 밀리면 최신 먼저
 for (let i = 30; i < 70; i++) seg(i, t0 + 10000 + i * 60);
 let j = v.next(); assert.strictEqual(j.id, `cam/2026-12-19_00-69-00-000000.mp4`, '대기 30개 넘으면 최신부터');
+// 비슷한 번호(한 글자 오인식)도 찾기
+const { nearMatch } = require('../src/vision');
+assert(nearMatch('34나5678', '5678') && nearMatch('34나5678', '5679') && nearMatch('34나5678', '34다5678') && !nearMatch('34나5678', '1111') && !nearMatch('34나5678', '9989'));
+assert.deepStrictEqual(v.plateList({ q: '34다5678', fuzzy: true }).map((x) => x.plate), ['34나5678'], '한 글자 다른 번호도');
+assert.strictEqual(v.plateList({ q: '34다5678' }).length, 0);
+// 보관한 조각은 보존 기간이 지나도 남음
+const kept = seg(90, T - 20 * 86400); seg(91, T - 20 * 86400 + 60); v.setKeep(T - 20 * 86400 - 1, T - 20 * 86400 + 1, true);
+v.retention(); const left = db.prepare('SELECT file FROM recs WHERE ts < ?').all(T - 15 * 86400).map((r) => r.file);
+assert.deepStrictEqual(left, [kept], '보관한 것만 남음');
 // 6 보존: 번호판 날수 지나면 사진과 함께 지움
 const old = rows[0].id; T += 91 * 86400;
 v.retention(); assert(!fs.existsSync(v.imgPath(old) || '/nope'), '사진도 지움'); assert.strictEqual(v.plateList({}).length, 0);

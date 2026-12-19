@@ -27,6 +27,7 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
     CREATE TABLE IF NOT EXISTS objs (ts INTEGER NOT NULL, side TEXT NOT NULL, person INTEGER, car INTEGER, truck INTEGER, bus INTEGER, moto INTEGER, bike INTEGER, PRIMARY KEY (ts, side));
   `);
 
+  try { db.exec('ALTER TABLE recs ADD COLUMN keep INTEGER NOT NULL DEFAULT 0'); } catch {}
   // 인식 작업자가 쓸 비밀 값(데이터 폴더에 두어 vision 컨테이너가 읽는다)
   const tokFile = path.join(ctlDir, 'vision.token');
   let token = '';
@@ -189,12 +190,21 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
   };
 
   function list(from, to) {
-    return db.prepare('SELECT file, side, ts, dur, state FROM recs WHERE ts < ? AND ts + dur > ? AND dur > 0 ORDER BY ts').all(to, from)
-      .map((r) => ({ side: r.side, ts: r.ts, dur: r.dur, url: '/rec/' + r.file, done: r.state === 2 }));
+    return db.prepare('SELECT file, side, ts, dur, state, keep, plates FROM recs WHERE ts < ? AND ts + dur > ? AND dur > 0 ORDER BY ts').all(to, from)
+      .map((r) => ({ side: r.side, ts: r.ts, dur: r.dur, url: '/rec/' + r.file, done: r.state === 2, keep: !!r.keep, plates: r.plates || 0 }));
   }
-  function plateList({ q = '', from = 0, to = 0, limit = 200, group = false } = {}) {
+  function plateList({ q = '', from = 0, to = 0, limit = 200, group = false, fuzzy = false } = {}) {
     const where = []; const args = [];
     const qq = String(q).replace(/\s/g, '');
+    if (fuzzy && qq.length >= 4) {   // 한 글자 잘못 읽힌 것까지(번호판 어디에 있든)
+      const cand = db.prepare(`SELECT DISTINCT plate FROM plates WHERE ts >= ? ${to ? 'AND ts < ?' : ''} LIMIT 50000`).all(from || 0, ...(to ? [to] : [])).map((r) => r.plate).filter((pl) => nearMatch(pl, qq));
+      if (!cand.length) return [];
+      const ph = cand.slice(0, 500).map(() => '?').join(',');
+      const w2 = [`plate IN (${ph})`, ...(from ? ['ts >= ?'] : []), ...(to ? ['ts < ?'] : [])].join(' AND ');
+      const a2 = [...cand.slice(0, 500), ...(from ? [from] : []), ...(to ? [to] : [])];
+      if (group) return db.prepare(`SELECT plate, COUNT(*) AS times, MAX(ts) AS last, MIN(ts) AS first, MAX(id) AS id FROM plates WHERE ${w2} GROUP BY plate ORDER BY last DESC LIMIT ?`).all(...a2, limit);
+      return db.prepare(`SELECT id, ts, plate, conf, n, raw, side, lat, lon, img FROM plates WHERE ${w2} ORDER BY ts DESC LIMIT ?`).all(...a2, limit);
+    }
     if (qq) { where.push('plate LIKE ?'); args.push('%' + qq.replace(/[%_]/g, '') + '%'); }
     if (from) { where.push('ts >= ?'); args.push(from); }
     if (to) { where.push('ts < ?'); args.push(to); }
@@ -204,6 +214,21 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
   }
   function objsRange(from, to) {
     return db.prepare('SELECT * FROM objs WHERE ts >= ? AND ts < ? ORDER BY ts LIMIT 20000').all(from, to).map((o) => [o.ts, o.side, ...OBJ_KEYS.map((k) => o[k] || 0)]);
+  }
+  /** 보관: 이 구간 녹화는 보존 기간·용량과 상관없이 남긴다(충격 앞뒤는 자동) */
+  function setKeep(from, to, on) {
+    return db.prepare('UPDATE recs SET keep = ? WHERE ts < ? AND ts + dur > ?').run(on ? 1 : 0, to, from).changes;
+  }
+  /** 하루 녹화 목록(타임라인용) */
+  function day(dayStr) {
+    const t0 = Date.parse(dayStr + 'T00:00:00+09:00') / 1000; if (!Number.isFinite(t0)) return null;
+    return db.prepare('SELECT ts, dur, side, keep, plates, state FROM recs WHERE ts >= ? AND ts < ? AND dur > 0 ORDER BY ts').all(t0, t0 + 86400)
+      .map((r) => ({ ts: r.ts, dur: Math.round(r.dur), side: r.side, keep: !!r.keep, plates: r.plates || 0, done: r.state === 2 }));
+  }
+  /** 내보내기: 구간에 걸친 조각 파일(시간 순, 한쪽 화면) */
+  function filesFor(from, to, side) {
+    return db.prepare('SELECT file, ts, dur FROM recs WHERE side = ? AND ts < ? AND ts + dur > ? AND dur > 0 ORDER BY ts').all(side, to, from)
+      .map((r) => ({ path: recPath(r.file), ts: r.ts, dur: r.dur })).filter((x) => x.path && fs.existsSync(x.path));
   }
   function removePlate(id) {
     for (const f of [imgPath(id, false), imgPath(id, true)]) if (f) try { fs.unlinkSync(f); } catch {}
@@ -215,11 +240,11 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
     const c = cfg(); const t = now();
     const delRec = (r) => { const f = recPath(r.file); if (f) try { fs.unlinkSync(f); } catch {} db.prepare('DELETE FROM recs WHERE file = ?').run(r.file); };
     let removed = 0;
-    for (const r of db.prepare('SELECT file FROM recs WHERE ts < ?').all(t - c.liveRecDays * 86400)) { delRec(r); removed++; }
+    for (const r of db.prepare('SELECT file FROM recs WHERE ts < ? AND keep = 0').all(t - c.liveRecDays * 86400)) { delRec(r); removed++; }
     if (c.liveRecMaxGb > 0) {
       let total = db.prepare('SELECT COALESCE(SUM(size), 0) AS s FROM recs').get().s;
       const cap = c.liveRecMaxGb * 1e9;
-      if (total > cap) for (const r of db.prepare('SELECT file, size FROM recs ORDER BY ts').all()) { if (total <= cap) break; delRec(r); total -= r.size; removed++; }
+      if (total > cap) for (const r of db.prepare('SELECT file, size FROM recs WHERE keep = 0 ORDER BY ts').all()) { if (total <= cap) break; delRec(r); total -= r.size; removed++; }
     }
     for (const p of db.prepare('SELECT id FROM plates WHERE ts < ?').all(t - c.plateDays * 86400)) removePlate(p.id);
     db.prepare('DELETE FROM objs WHERE ts < ?').run(t - c.liveRecDays * 86400);
@@ -234,10 +259,20 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
     return { recs: r, plates: p, worker: status.worker, workerAlive: !!status.worker && now() - status.worker < 120, lastDone: status.lastDone, lastError: status.lastError };
   }
 
-  return { lastWriteAge, scan, next, done, list, plateList, objsRange, removePlate, retention, stats, checkToken, imgPath, recPath, setSideHint: (f) => { sideHint = f; }, token: () => token };
+  return { setKeep, day, filesFor, lastWriteAge, scan, next, done, list, plateList, objsRange, removePlate, retention, stats, checkToken, imgPath, recPath, setSideHint: (f) => { sideHint = f; }, token: () => token };
 }
 
 function normPlate(v) { const t = String(v || '').replace(/[\s-]/g, ''); return /^[가-힣]{0,2}\d{2,3}[가-힣]\d{4}$/.test(t) ? t : ''; }
+/** 같은 길이 구간과 한 글자까지 다르거나(오인식), 그대로 들어 있으면 */
+function nearMatch(plate, q) {
+  if (plate.includes(q)) return true;
+  if (q.length < 4 || plate.length < q.length) return false;
+  for (let i = 0; i + q.length <= plate.length; i++) {
+    let d = 0; for (let j = 0; j < q.length && d < 2; j++) if (plate[i + j] !== q[j]) d++;
+    if (d <= 1) return true;
+  }
+  return false;
+}
 function distM(a, b) { const R = 6371e3, r = Math.PI / 180; const x = (b.lon - a.lon) * r * Math.cos(((a.lat + b.lat) / 2) * r), y = (b.lat - a.lat) * r; return Math.hypot(x, y) * R; }
 
-module.exports = { create, OBJ_KEYS, normPlate };
+module.exports = { create, OBJ_KEYS, normPlate, nearMatch };

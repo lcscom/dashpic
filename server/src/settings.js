@@ -17,7 +17,7 @@ const DEFAULTS = {
   // 서버 상시 녹화: 폰이 대시캠에 붙어 있는 동안 라이브를 서버가 직접 녹화(폰은 녹화 파일을 올리지 않음)
   liveRec: true, liveRecSide: 'front', liveRecDays: 14, liveRecMaxGb: 200,
   // 인식(서버의 vision 컨테이너): 번호판·차·사람
-  vision: true, visionFps: 2, visionObjects: true, visionPlates: true, plateMinConf: 30, plateDays: 90, followAlert: true, recGapAlert: true,
+  vision: true, visionFps: 2, visionObjects: true, visionPlates: true, plateMinConf: 30, plateDays: 90, followAlert: true, recGapAlert: true, liveRecFetch: 'impact', liveRecKeepImpactS: 120,
   // 폰 앱에 내려보내는 동작 설정
   phone: {
     uploadPolicy: 'events',      // events | all | none
@@ -144,6 +144,8 @@ function validate(s) {
     plateDays: int(s.plateDays ?? 90, 1, 3650, '번호판 기록 보존(일)'),
     followAlert: s.followAlert !== false,
     recGapAlert: s.recGapAlert !== false,
+    liveRecFetch: ['impact', 'events', 'none'].includes(s.liveRecFetch) ? s.liveRecFetch : 'impact',
+    liveRecKeepImpactS: int(s.liveRecKeepImpactS ?? 120, 0, 1800, '충격 앞뒤 보관(초)'),
     phone: {
       uploadPolicy: ['events', 'all', 'none'].includes(s.phone.uploadPolicy) ? s.phone.uploadPolicy : 'events',
       dailyCapMb: int(s.phone.dailyCapMb, 0, 1000000, '하루 업로드 한도(MB)'),

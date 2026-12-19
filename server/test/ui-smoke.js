@@ -106,6 +106,22 @@ const post = (p, body, type) => new Promise((ok, no) => { const r = http.request
     await page.click('#livePlateRow .lpl'); await sleep(900);
     assert(await page.evaluate(() => $('sim').classList.contains('on') && $('sTitle').textContent.includes('번호판')), '띠에서 시뮬레이터로');
     await page.evaluate(() => closeSim());
+    // 클립 탭: 하루 서버 녹화 타임라인 → 누르면 시뮬레이터, 보관·내보내기 버튼
+    await page.evaluate(() => document.querySelector('[data-tab="clips"]').click()); await sleep(700);
+    await page.evaluate((d) => { $('recDay').value = d; return loadRecDay(); }, new Date((t0 + 60 + 9 * 3600) * 1000).toISOString().slice(0, 10)); await sleep(300);
+    if (process.env.UI_SHOT) await page.screenshot({ path: process.env.UI_SHOT.replace('.png', '-recday.png'), clip: { x: 0, y: 0, width: 1280, height: 420 } });
+    assert(await page.$eval('#recDayBar', (e) => e.querySelectorAll('rect').length === 1 && e.querySelectorAll('circle').length === 0), '하루 타임라인');
+    await page.evaluate((t) => { const r = $('recDayBar').getBoundingClientRect(); const t0d = Date.parse($('recDay').value + 'T00:00:00+09:00') / 1000;
+      $('recDayBar').dispatchEvent(new MouseEvent('click', { clientX: r.left + ((t - t0d) / 86400) * r.width, clientY: r.top + 10, bubbles: true })); }, t0 + 61); await sleep(1200);
+    const ks = await page.evaluate(() => ({ on: $('sim').classList.contains('on'), keep: !$('sKeep').hidden, exp: !$('sExport').hidden, title: $('sTitle').textContent }));
+    assert(ks.on && ks.keep && ks.exp && ks.title.includes('서버 녹화'), '타임라인 → 시뮬레이터·보관·내보내기: ' + JSON.stringify(ks));
+    await page.click('#sKeep'); await sleep(500);
+    assert(await page.$eval('#sKeep', (e) => e.textContent === '보관됨'), '보관');
+    await page.evaluate(() => closeSim());
+    await page.evaluate(() => document.querySelector('[data-tab="plates"]').click()); await sleep(500);
+    await page.fill('#plQ', '12나3456'); await page.click('#plFuzzy'); await sleep(800);
+    assert(await page.$eval('#plList', (e) => e.textContent.includes('12가3456')), '비슷한 번호도');
+    await page.click('#plFuzzy'); await page.fill('#plQ', ''); await sleep(500);
     // 인식 탭: 번호판 카드·검색·묶기
     await page.evaluate(() => document.querySelector('[data-tab="plates"]').click()); await sleep(800);
     assert(await page.$eval('#plList', (e) => e.textContent.includes('12가3456') && e.querySelector('[data-sim]')), '번호판 카드');

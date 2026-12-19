@@ -43,7 +43,44 @@ function create(ctx) {
     }
     if (p === '/api/plates' && req.method === 'GET') {
       const q = u.searchParams;
-      return json(res, 200, vision.plateList({ q: q.get('q') || '', from: num(q.get('from')), to: num(q.get('to')), limit: Math.max(1, Math.min(1000, Math.floor(num(q.get('limit')) || 200))), group: q.get('group') === '1' }));
+      return json(res, 200, vision.plateList({ q: q.get('q') || '', from: num(q.get('from')), to: num(q.get('to')), limit: Math.max(1, Math.min(1000, Math.floor(num(q.get('limit')) || 200))), group: q.get('group') === '1', fuzzy: q.get('fuzzy') === '1' }));
+    }
+    if (p === '/api/recs/day' && req.method === 'GET') {
+      const d = vision.day(String(u.searchParams.get('day') || ''));
+      return d ? json(res, 200, d) : json(res, 400, { error: 'day=YYYY-MM-DD' });
+    }
+    if (p === '/api/recs/keep' && req.method === 'POST') {
+      const o = await ctx.readJson(req, 4096); const from = num(o.from), to = num(o.to);
+      if (!from || !to || to <= from || to - from > 86400) return json(res, 400, { error: 'from·to(초, 하루 이내)' });
+      return json(res, 200, { ok: true, changed: vision.setKeep(from, to, o.on !== false) });
+    }
+    // 구간 내보내기: 서버 녹화 조각을 이어 한 파일(MP4)로 — 다시 인코딩하지 않아 빠르고 화질 그대로
+    if (p === '/api/recs/export' && req.method === 'GET') {
+      let from = num(u.searchParams.get('from')), to = num(u.searchParams.get('to'));
+      const side = u.searchParams.get('side') === 'rear' ? 'rear' : 'front';
+      if (!from || !to || to <= from) return json(res, 400, { error: 'from·to(초)' });
+      if (to - from > 1800) to = from + 1800;   // 한 번에 30분까지
+      const files = vision.filesFor(from, to, side);
+      if (!files.length) return json(res, 404, { error: '이 구간에 서버 녹화가 없습니다' });
+      // 자르기는 목록 안의 inpoint/outpoint로(출력 쪽 -ss는 이어 붙이기+복사와 함께 쓰면 빈 파일이 됨). 키프레임 단위로 맞춰진다
+      const dur = Math.min(to, files.at(-1).ts + files.at(-1).dur) - Math.max(from, files[0].ts);
+      const list = path.join(require('os').tmpdir(), `dp-exp-${process.pid}-${Date.now()}.txt`);
+      require('fs').writeFileSync(list, files.map((f) => {
+        let l = `file '${f.path.replace(/'/g, "'\\''")}'`;
+        if (from > f.ts) l += `\ninpoint ${(from - f.ts).toFixed(3)}`;
+        if (to < f.ts + f.dur) l += `\noutpoint ${(to - f.ts).toFixed(3)}`;
+        return l;
+      }).join('\n'));
+      const kst = new Date((from + 9 * 3600) * 1000).toISOString().replace(/[-:]/g, '').replace('T', '_').slice(0, 15);
+      res.writeHead(200, { 'content-type': 'video/mp4', 'content-disposition': `attachment; filename="dashpic_${kst}_${side === 'rear' ? 'R' : 'F'}.mp4"`, 'cache-control': 'no-store' });
+      const ff = require('child_process').spawn('ffmpeg', ['-v', 'error', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', '-f', 'mp4', 'pipe:1'], { stdio: ['ignore', 'pipe', 'pipe'] });
+      ff.stdout.pipe(res);
+      let err = ''; ff.stderr.on('data', (d) => { err += d; });
+      const done = () => { try { require('fs').unlinkSync(list); } catch {} };
+      ff.on('close', (code) => { done(); if (code) log('내보내기 실패', err.slice(0, 200)); res.end(); });
+      req.on('close', () => { try { ff.kill('SIGKILL'); } catch {} });
+      log('서버 녹화 내보내기', side, files.length + '조각', Math.round(dur) + '초');
+      return;
     }
     if ((m = /^\/api\/plates\/(\d+)$/.exec(p)) && req.method === 'DELETE') return json(res, 200, { ok: vision.removePlate(+m[1]) > 0 });
     if (p === '/api/vision/status') return json(res, 200, { ...vision.stats(), recording: !!ctx.mediamtx?.recording?.() });

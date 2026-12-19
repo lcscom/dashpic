@@ -141,6 +141,7 @@ class Engine:
         self.obj = create_detector('rf-detr-nano-384-coco', conf_thresh=0.45) if objects else None
         self.pdet = create_detector('yolo-v9-t-384-license-plate-end2end', conf_thresh=0.35) if plates else None
         self.reader = PlateReader() if plates else None
+        self.clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(4, 8))
 
     @staticmethod
     def _boxes(dets):
@@ -169,5 +170,11 @@ class Engine:
             crop = frame[max(0, y1 - py):min(H, y2 + py), max(0, x1 - px):min(W, x2 + px)]
             if crop.size == 0 or tight.size == 0: continue
             plate, conf, raw = max((self.reader.read_plate(c) for c in (tight, crop)), key=lambda r: (r[0] is not None, r[1]))
+            if not plate or conf < 0.6:   # 밤·역광·번짐: 대비를 살려(CLAHE) 한 번 더
+                g = cv2.cvtColor(tight, cv2.COLOR_BGR2GRAY)
+                if g.shape[0] < 40: g = cv2.resize(g, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+                g = self.clahe.apply(g)
+                p2 = self.reader.read_plate(g)
+                if p2[0] and p2[1] > conf: plate, conf, raw = p2
             if plate and conf >= float(os.environ.get('PLATE_MIN_CONF', '0.3')): out.append((plate, conf * dconf ** 0.25, raw, (x1, y1, x2, y2), crop))
         return out
