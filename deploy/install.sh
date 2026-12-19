@@ -120,7 +120,10 @@ fetch_code() {
 start_server() {
   step "4/5 실행"
   # 먼저 빌드한다. 다시 실행(업데이트)하는 경우 빌드가 실패해도 기존 컨테이너는 계속 동작한다.
-  ( cd "$ROOT/src/server" && docker compose build && docker compose up -d --remove-orphans )
+  # 차 여러 대(관리 → 차량)를 쓰고 있으면 그 차들의 compose도 함께(빠뜨리면 --remove-orphans가 지운다)
+  local files=(-f docker-compose.yml)
+  [ -f "$ROOT/data/control/cars.compose.yml" ] && files+=(-f "$ROOT/data/control/cars.compose.yml")
+  ( cd "$ROOT/src/server" && docker compose "${files[@]}" build && docker compose "${files[@]}" up -d --remove-orphans )
   local i
   for i in $(seq 1 120); do curl -fsS --max-time 3 "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1 && break; sleep 1; done
   curl -fsS --max-time 5 "http://127.0.0.1:$PORT/healthz" >/dev/null || die "서버가 응답하지 않습니다: dashpic logs hub"
