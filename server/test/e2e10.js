@@ -116,6 +116,16 @@ const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch 
     r = await req(A, 'PUT', '/api/admin/settings', jsonb({ watchNtfyUrl: 'https://ntfy.sh/other', watchNtfyToken: 'tk' }));
     cfgMsg = await until(() => msgs.filter((m) => m.t === 'config').at(-1)?.watchNtfy === 'https://ntfy.sh/other' && msgs.filter((m) => m.t === 'config').at(-1));
     assert(cfgMsg && cfgMsg.watchNtfyToken === 'tk');
+    assert.strictEqual(cfgMsg.syncLatest, true, '최신 주행 연속 동기화 기본 켬'); assert.strictEqual(cfgMsg.syncOriginal, false); assert.strictEqual(cfgMsg.syncBacklogHours, 3);
+    // 일반 주행 경량본(720p)이 올라오면 서버 목록에 재생 가능(lite)으로, 원본은 폰에 남음
+    const nLite = kstName('NO', Math.floor(Date.now() / 1000) - 600, 555);
+    send({ t: 'clip', name: nLite, kind: 'NO', size: 260e6, status: 'phone' }); await sleep(200);
+    r = await req(A, 'POST', `/api/upload?name=${nLite}&offset=0&total=${SAMPLE.length}&kind=lite`, { body: SAMPLE, headers: { ...H, 'content-type': 'application/octet-stream' }, ck: '' });
+    assert.strictEqual(r.code, 200, JSON.stringify(r.json));
+    r = await req(A, 'GET', '/api/clips'); const g = r.json.find((c) => c.front?.name === nLite);
+    assert(g && g.front.server && g.front.lite && g.front.phone, '경량본만 서버에: ' + JSON.stringify(g));
+    r = await req(A, 'GET', '/clips/' + nLite); assert.strictEqual(r.code, 200); assert(r.raw.equals(SAMPLE), '경량본 재생');
+    console.log('OK 최신 주행 연속 동기화(기본 켬·경량본 등록·재생)');
     r = await req(A, 'PUT', '/api/admin/settings', jsonb({ watchAfterMin: 1 })); assert.strictEqual(r.code, 400);
     send({ t: 'status', ts: Math.floor(Date.now() / 1000), battery: 80, charging: true, monthBytes: 4.2e9, monthUp: 3e9, monthTun: 1.2e9, monthOs: 4.1e9, monthBudgetMb: 5000, dataStage: 'events' });
     r = await until(async () => { const x = await req(A, 'GET', '/api/admin/status'); return x.json.dataMonth ? x : null; });

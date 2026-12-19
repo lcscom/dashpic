@@ -1907,10 +1907,12 @@ async function openClip(c) {
   vR.onerror = () => { $('pvR').style.display = 'none'; $('pvids').classList.add('one'); $('pDlR').style.display = 'none'; };
   $('pDlF').style.display = f?.server ? '' : 'none'; if (f?.server) $('pDlF').href = '/clips/' + encodeURIComponent(f.name);
   $('pDlR').style.display = r?.server ? '' : 'none'; if (r?.server) $('pDlR').href = '/clips/' + encodeURIComponent(r.name);
-  const missing = [f, r].filter((x) => x && !x.server && x.phone).map((x) => x.name);
+  // 서버에 없거나 경량본(720p)만 있고 폰에 원본이 있으면 가져오기
+  const missing = [f, r].filter((x) => x && (!x.server || x.lite) && x.phone).map((x) => x.name);
+  const liteOnly = [f, r].some((x) => x && x.lite);
   const fb = $('pFetch');
   fb.style.display = missing.length ? '' : 'none';
-  fb.disabled = false; fb.lastChild.textContent = missing.length === 2 ? '폰에서 전·후방 가져오기' : '폰에서 가져오기';
+  fb.disabled = false; fb.lastChild.textContent = liteOnly ? (missing.length === 2 ? '전·후방 원본 가져오기' : '원본 가져오기') : missing.length === 2 ? '폰에서 전·후방 가져오기' : '폰에서 가져오기';
   fb.onclick = async () => {
     fb.disabled = true; fb.lastChild.textContent = '요청 중…';
     const res = await api('/api/clips/fetch', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ names:missing }) });
@@ -1921,6 +1923,7 @@ async function openClip(c) {
   pendingFetch = null; openedClip = c;
   $('pMsg').textContent = (!f?.server && !r?.server)
     ? (missing.length ? '이 클립은 폰에만 있습니다. "폰에서 가져오기"를 누르면 폰이 LTE로 올립니다.' : '이 클립은 서버에도 폰에도 없습니다(폰 저장 공간 정리로 삭제됨).')
+    : main?.lite ? '720p 경량본입니다. 4K 원본은 폰에 있으면 "원본 가져오기"로 올릴 수 있습니다.'
     : 'H.265로 녹화된 클립은 브라우저에 따라 재생되지 않을 수 있습니다. 그 경우 받아서 재생하세요.';
   $('pSeek').value = 0; $('pSeek').max = 0; $('pCur').textContent = '0:00'; $('pDur').textContent = '0:00'; $('pSpd').hidden = true;
   setPlayIcon();
@@ -2055,7 +2058,10 @@ const SECTIONS = {
     ['phone.dailyCapMb', '하루 LTE 업로드 한도 (MB, 0=무제한)', 'number', null, '넘으면 일반 주행 클립은 폰에만 둡니다. 충격·주차 클립은 항상 올립니다.', { min:0, max:1000000 }],
     ['phone.monthBudgetMb', '월 LTE 데이터 예산 (MB, 0=없음)', 'number', null, '80%부터 일반·후방 업로드를 멈추고, 100%를 넘으면 충격·주차도 720p 경량본만 올립니다(원본은 다음 달 1일에). 요금제 데이터보다 조금 낮게.', { min:0, max:10000000 }],
     ['phone.uploadRearOnNormal', '일반 클립 중 후방만 업로드', 'bool'],
-    ['phone.downloadNormal', '일반 주행 클립도 폰에 받기', 'bool'],
+    ['phone.syncLatest', '최신 주행 영상 연속 동기화', 'bool', null, '대시캠에 붙으면 방금 끝난 주행 영상부터 계속 받아 서버로 보냅니다. 일반 주행은 720p 경량본(1분 약 15MB)으로 올리고, 원본은 폰에 두었다가 클립에서 \'원본 가져오기\'를 누르면 올립니다. 충격·주차는 원본까지.'],
+    ['phone.syncOriginal', '일반 주행도 원본까지 올리기', 'bool', null, '4K 원본은 1분 약 260MB라 LTE 데이터를 많이 씁니다(1시간 약 15GB). 월 예산을 꼭 함께 정하세요.'],
+    ['phone.syncBacklogHours', '연결됐을 때 거슬러 받을 시간(시간)', 'number', null, '0이면 연결된 뒤 새로 끝난 주행만.', { min:0, max:48 }],
+    ['phone.downloadNormal', '일반 주행 클립도 폰에 받기(동기화 끔일 때)', 'bool'],
     ['phone.maxLocalGb', '폰 저장 상한 (GB)', 'number', null, '넘으면 오래된 주행 클립부터 지웁니다.', { min:1, max:2000 }],
     ['phone.phoneGps', '폰 GPS도 전송', 'bool'],
     ['phone.telemetrySec', '대시캠 상태 읽기 주기 (초)', 'number', null, null, { min:3, max:600 }],

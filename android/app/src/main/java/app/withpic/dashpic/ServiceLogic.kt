@@ -100,6 +100,25 @@ object ServiceLogic {
     }
 
     /** 클립 목록 정렬 키(최신 먼저, 같은 시각은 전방 먼저): "YYYYMMDD-HHMMSS" + (F=1, R=0) 내림차순 */
+    /**
+     * 다운로드 순서: 사용자가 고른 것 → 충격·주차(최신 먼저) → 주행(최신 먼저). 작을수록 먼저.
+     * 주행이 녹화 속도를 못 따라가도(4K 1분 약 260MB, 대시캠 Wi-Fi 약 3MB/s) 지금 막 끝난 영상이 늘 먼저 나가게.
+     */
+    fun downloadRank(name: String, urgent: Boolean): Pair<Int, String> {
+        val group = when { urgent -> 0; name.startsWith("NO") -> 2; else -> 1 }
+        val key = clipSortKey(name)
+        return group to key.map { (0xFFFF - it.code).toChar() }.joinToString("")   // 시각 내림차순
+    }
+    /** 밀린 주행 클립이 너무 많으면 오래된 것부터 대기열에서 뺀다(대시캠 SD에는 그대로 남아 앨범에서 받을 수 있음) */
+    fun backlogDrop(normalPending: List<String>, keep: Int = 40): List<String> =
+        if (normalPending.size <= keep) emptyList() else normalPending.sortedByDescending { clipSortKey(it) }.drop(keep)
+    /** 연결 직후 거슬러 받을 주행 클립인지: 녹화 시각이 지금부터 hours시간 안 */
+    fun withinBacklog(name: String, nowMs: Long, hours: Long): Boolean {
+        if (name.length < 17) return false
+        val t = runCatching { java.time.LocalDateTime.parse(name.substring(2, 17), java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")).atZone(KST).toInstant().toEpochMilli() }.getOrNull() ?: return false
+        return nowMs - t in 0..(hours * 3_600_000L)
+    }
+
     fun clipSortKey(name: String): String =
         if (name.length >= 17) name.substring(2, 17) + (if (name.endsWith("F.MP4")) "1" else "0") else name
 

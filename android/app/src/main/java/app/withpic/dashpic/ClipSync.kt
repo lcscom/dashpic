@@ -77,7 +77,11 @@ class ClipSync(
             while (it.hasNext()) { val e = it.next().value; if (e.third <= now) { back += e.first to e.second; it.remove() } }
             if (capOpen && capDeferred.isNotEmpty()) { capDeferred.values.forEach { back += it to false }; capDeferred.clear() }
         }
-        for ((f, force) in back) if (f.exists()) queueUpload(f, force)
+        for ((f, force) in back) if (f.exists()) {
+            // 연속 동기화의 일반 주행은 한도가 풀려도 경량본만(원본은 서버가 요청할 때)
+            if (!force && f.name.startsWith("NO") && prefs.syncLatest && !prefs.syncOriginal) side.trySend(Side(f, f.name, "lite-make"))
+            else queueUpload(f, force)
+        }
     }
 
     private fun wantsUpload(f: File): Boolean {
@@ -135,7 +139,7 @@ class ClipSync(
     /** 전방 클립 하나가 끝났다는 신호 → 전·후방 두 파일을 큐에 넣는다. */
     fun onClipFinished(front: String) {
         val m = nameRe.matchEntire(front) ?: return
-        if (m.groupValues[1] == "NO" && !prefs.downloadNormal) return
+        if (m.groupValues[1] == "NO" && !prefs.downloadNormal && !prefs.syncLatest) return
         enqueue(front, null)
         enqueue(front.replace(Regex("F\\.MP4$"), "R.MP4"), null)
     }
@@ -168,8 +172,13 @@ class ClipSync(
             while (true) { pending.add(downloads.tryReceive().getOrNull() ?: break) }
             publishQueue(pending)
             if (links.camHttp == null) { delay(3000); continue }
-            // 사용자가 앨범에서 고른 것(urgent) → 충격·주차 → 주행
-            val next = pending.firstOrNull { it.first in urgent } ?: pending.minByOrNull { if (it.first.startsWith("NO")) 1 else 0 }!!
+            // 사용자가 앨범에서 고른 것(urgent) → 충격·주차 → 주행, 같은 종류 안에서는 최신 먼저
+            ServiceLogic.backlogDrop(pending.map { it.first }.filter { it.startsWith("NO") && it !in urgent }).takeIf { it.isNotEmpty() }?.let { drop ->
+                pending.removeAll { it.first in drop }
+                synchronized(seen) { seen.removeAll(drop.toSet()) }
+                Bus.log("주행 영상이 녹화 속도를 못 따라가 오래된 ${drop.size}개는 건너뜀(대시캠 앨범에 남아 있음)")
+            }
+            val next = pending.minWithOrNull(compareBy<Pair<String, String?>>({ ServiceLogic.downloadRank(it.first, it.first in urgent).first }, { ServiceLogic.downloadRank(it.first, it.first in urgent).second }))!!
             pending.remove(next)
             val ok = try { download(next.first, next.second); true }
                 catch (e: CancellationException) { throw e }
@@ -190,7 +199,7 @@ class ClipSync(
     }
 
     private fun publishQueue(pending: Collection<Pair<String, String?>>) {
-        val names = pending.map { it.first }.sortedBy { if (it in urgent) 0 else if (it.startsWith("NO")) 2 else 1 }
+        val names = pending.map { it.first }.sortedWith(compareBy({ ServiceLogic.downloadRank(it, it in urgent).first }, { ServiceLogic.downloadRank(it, it in urgent).second }))
         Bus.set { it.copy(queue = pending.size, dlQueue = names.take(50)) }
     }
 
@@ -343,6 +352,16 @@ class ClipSync(
     private fun afterDownload(f: File) {
         runCatching { onDownloaded(f) }
         send(JSONObject().put("t", "clip").put("name", f.name).put("kind", f.name.take(2)).put("size", f.length()).put("status", "phone"))
+        // 최신 우선 연속 동기화: 일반 주행은 720p 경량본을 바로 올림(원본은 폰에 두고 서버가 요청하면 올림)
+        if (f.name.take(2) == "NO" && prefs.syncLatest && !ClipStore.markerOf(f).exists()) {
+            when {
+                prefs.dataStage != "normal" -> {}                         // 월 예산 80%↑: 일반 주행은 올리지 않음
+                capReached -> synchronized(upQueue) { capDeferred[f.name] = f }
+                prefs.syncOriginal -> liteThenUpload(f, false)
+                else -> side.trySend(Side(f, f.name, "lite-make"))
+            }
+            return
+        }
         if (wantsUpload(f) && !ClipStore.markerOf(f).exists()) {
             if (prefs.dataStage == "lite" && f.name.take(2) != "NO") {   // 예산 초과: 경량본만, 원본은 미룸
                 budgetDeferred[f.name] = f
@@ -495,7 +514,13 @@ class ClipSync(
                 Bus.set { s -> s.copy(feat = s.feat.copy(lite = "경량본 만드는 중 ${it.name}")) }
                 val t0 = System.currentTimeMillis()
                 val ok = runCatching { Lite.transcode(ctx, it.file, dst) }.getOrDefault(false)
-                if (!ok) { it.then?.invoke(); Bus.set { s -> s.copy(feat = s.feat.copy(lite = "경량본 실패 — 원본으로 ${it.name}")) }; continue }
+                if (!ok) {
+                    it.then?.invoke()
+                    val why = if (it.then != null) "원본으로" else "원본은 폰에 두고 서버가 요청하면 올림"
+                    Bus.log("경량본 실패 ${it.name} — $why")
+                    Bus.set { s -> s.copy(feat = s.feat.copy(lite = "경량본 실패 — $why ${it.name}")) }
+                    continue
+                }
                 Bus.log("경량본 ${it.name}: ${it.file.length() / 1_000_000}MB → ${dst.length() / 1_000_000}MB (${(System.currentTimeMillis() - t0) / 1000}초)")
                 file = dst; kind = "lite"
             }
@@ -602,7 +627,8 @@ class ClipSync(
         val n = sweepN++
         val types = buildList {
             add("Event"); add("Parking")
-            if (prefs.downloadNormal && n % 3 == 0) add("Normal")       // 일반은 30초마다(텔레메트리 10초 주기 기준)
+            if (prefs.syncLatest) add("Normal")                          // 최신 우선 연속 동기화: 매번(약 10초)
+            else if (prefs.downloadNormal && n % 3 == 0) add("Normal")  // 일반은 30초마다(텔레메트리 10초 주기 기준)
         }
         val weekAgo = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US)
             .format(java.util.Date(System.currentTimeMillis() - 7 * 86_400_000L))
@@ -617,7 +643,17 @@ class ClipSync(
                     if (mine.isEmpty()) continue
                     val newest = mine.last().name.substring(2)
                     val base = normalBaseline[side]
-                    if (base == null) { normalBaseline[side] = newest; continue }
+                    if (base == null) {
+                        normalBaseline[side] = newest
+                        // 붙자마자: 최근 몇 시간 안 끝난 주행부터 거슬러 받기(최신 먼저는 다운로드 순서가 맡음)
+                        if (prefs.syncLatest) {
+                            val now = System.currentTimeMillis()
+                            val back = mine.dropLast(1).filter { ServiceLogic.withinBacklog(it.name, now, prefs.syncBacklogHours) && !haveLocal(it) }
+                            for (f in back) enqueue(f.name, f.url)
+                            if (back.isNotEmpty()) Bus.log("대시캠 연결 — 최근 ${prefs.syncBacklogHours}시간 주행 ${back.size}개를 최신부터 받기")
+                        }
+                        continue
+                    }
                     for (f in mine.dropLast(1)) if (f.name.substring(2) > base && !haveLocal(f)) enqueue(f.name, f.url)
                     // 맨 마지막(녹화 중)을 뺀 것까지 처리했으니 기준을 그 직전으로
                     mine.dropLast(1).lastOrNull()?.let { if (it.name.substring(2) > base) normalBaseline[side] = it.name.substring(2) }

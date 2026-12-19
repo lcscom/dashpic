@@ -12,7 +12,7 @@ android {
         minSdk = 29          // WifiNetworkSpecifier(카메라 Wi-Fi 로컬 연결) 최소 API
         targetSdk = 35
         versionCode = (System.getenv("VERSION_CODE") ?: "27").toInt()   // CI가 빌드 번호로 채움
-        versionName = "0.18.0"
+        versionName = "0.19.0"
         // 사람 감지 라이브러리(MediaPipe)가 ABI마다 10~20MB → 실제 폰(64비트 ARM)용만 넣는다
         // 에뮬레이터 전 구간 테스트(5차 7)는 -PdashpicAbis=x86_64 로 x86_64만 넣어 빌드
         ndk { abiFilters += ((project.findProperty("dashpicAbis") as String?) ?: "arm64-v8a").split(",") }

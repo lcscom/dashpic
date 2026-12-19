@@ -21,6 +21,9 @@ const DEFAULTS = {
     monthBudgetMb: 0,            // 5차 2 월 LTE 예산(MB, 0=없음): 80% 일반·후방 멈춤, 100% 경량본만
     uploadRearOnNormal: false,
     downloadNormal: false,
+    syncLatest: true,        // 대시캠에 붙으면 최신 주행부터 계속 받아 서버로(일반 주행은 720p 경량본)
+    syncOriginal: false,     // 일반 주행도 원본까지(LTE 1분 약 260MB)
+    syncBacklogHours: 3,     // 붙었을 때 거슬러 받을 시간
     maxLocalGb: 20,
     phoneGps: true,
     telemetrySec: 10,
@@ -129,6 +132,9 @@ function validate(s) {
       monthBudgetMb: int(s.phone.monthBudgetMb ?? 0, 0, 10000000, '월 데이터 예산(MB)'),
       uploadRearOnNormal: !!s.phone.uploadRearOnNormal,
       downloadNormal: !!s.phone.downloadNormal,
+      syncLatest: s.phone.syncLatest === undefined ? true : !!s.phone.syncLatest,
+      syncOriginal: !!s.phone.syncOriginal,
+      syncBacklogHours: int(s.phone.syncBacklogHours ?? 3, 0, 48, '거슬러 받을 시간'),
       maxLocalGb: int(s.phone.maxLocalGb, 1, 2000, '폰 저장 상한(GB)'),
       phoneGps: !!s.phone.phoneGps,
       telemetrySec: int(s.phone.telemetrySec, 3, 600, '대시캠 상태 주기(초)'),

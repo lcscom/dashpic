@@ -26,7 +26,11 @@ class Prefs(ctx: Context) {
     /** 업로드 정책: events = 이벤트·주차 클립만, all = 전체, none = 폰 저장만 */
     var uploadPolicy by str("uploadPolicy", "events")
     var uploadRearOnNormal by bool("uploadRearOnNormal", false)
-    var downloadNormal by bool("downloadNormal", false)   // A810 주행 클립은 1분 260MB(4K HEVC), 2.4GHz Wi-Fi로는 받는 속도(약 3MB/s)가 녹화를 못 따라감 → 기본은 앨범에서 골라 받기
+    var downloadNormal by bool("downloadNormal", false)
+    // 최신 우선 연속 동기화: 대시캠에 붙으면 최신 주행 영상부터 계속 받아 서버로(일반은 720p 경량본, 원본은 서버가 요청할 때)
+    var syncLatest by bool("syncLatest", true)
+    var syncOriginal by bool("syncOriginal", false)      // 일반 주행도 원본까지 올림(LTE 데이터 많이 씀)
+    var syncBacklogHours by long("syncBacklogHours", 3)  // 붙었을 때 이만큼 지난 주행까지 거슬러 받음   // A810 주행 클립은 1분 260MB(4K HEVC), 2.4GHz Wi-Fi로는 받는 속도(약 3MB/s)가 녹화를 못 따라감 → 기본은 앨범에서 골라 받기
 
     var gpsPollMs by long("gpsPollMs", 1000L)
     var telemetrySec by long("telemetrySec", 10L)

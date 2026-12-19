@@ -95,4 +95,28 @@ class TeamBServiceLogicTest {
         assertEquals("alert", ServiceLogic.watchStep(0, 7 * 60 * m, 10, false, 11 * m))
         assertEquals("recovered", ServiceLogic.watchStep(null, 8 * 60 * m, 10, true, 11 * m))
     }
+
+    // ---------- 최신 우선 연속 동기화 ----------
+    @Test fun latestFirstOrder() {
+        val names = listOf("NO20261219-100000-000001F.MP4", "NO20261219-100200-000003F.MP4", "EV20261219-090000-000009F.MP4",
+            "NO20261219-100100-000002F.MP4", "PA20261219-095000-000010F.MP4", "NO20261219-100200-000003R.MP4")
+        val order = names.sortedWith(compareBy({ ServiceLogic.downloadRank(it, false).first }, { ServiceLogic.downloadRank(it, false).second }))
+        assertEquals(listOf("PA20261219-095000-000010F.MP4", "EV20261219-090000-000009F.MP4",       // 충격·주차 먼저, 그 안에서 최신 먼저
+            "NO20261219-100200-000003F.MP4", "NO20261219-100200-000003R.MP4",                         // 주행은 최신 먼저(같은 시각은 전방 먼저)
+            "NO20261219-100100-000002F.MP4", "NO20261219-100000-000001F.MP4"), order)
+        assertEquals(0, ServiceLogic.downloadRank("NO20261219-100000-000001F.MP4", true).first)          // 고른 것은 맨 앞
+    }
+
+    @Test fun backlogAndWindow() {
+        val l = (1..45).map { "NO20261219-10%02d00-0000%02dF.MP4".format(it % 60, it) }
+        val drop = ServiceLogic.backlogDrop(l)
+        assertEquals(5, drop.size)
+        assertTrue(drop.all { d -> l.sortedByDescending { ServiceLogic.clipSortKey(it) }.take(40).none { it == d } })   // 오래된 것만 뺌
+        assertTrue(ServiceLogic.backlogDrop(l.take(40)).isEmpty())
+        val now = 1797651600000L   // 2026-12-19 12:40 KST
+        assertTrue(ServiceLogic.withinBacklog("NO20261219-103000-000001F.MP4", now, 3))
+        assertFalse(ServiceLogic.withinBacklog("NO20261219-090000-000001F.MP4", now, 3))
+        assertFalse(ServiceLogic.withinBacklog("NO20261219-130000-000001F.MP4", now, 3))   // 미래(시계 어긋남)는 아님
+        assertFalse(ServiceLogic.withinBacklog("bad", now, 3))
+    }
 }
