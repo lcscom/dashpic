@@ -222,7 +222,7 @@ const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch 
     r = await req(A, 'GET', `/plates-img/${pl.id}.jpg`, { ck: '' }); assert.strictEqual(r.code, 401, '번호판 사진은 로그인 필요');
     r = await req(A, 'GET', `/api/replay?from=${job.ts - 10}&to=${job.ts + 100}`);
     assert(r.json.recs.length >= 1 && r.json.recs[0].url === '/rec/cam/2026-12-19_03-00-00-000000.mp4' && r.json.recs[0].side === 'front', JSON.stringify(r.json.recs));
-    assert.strictEqual(r.json.plates[0].plate, '34나5678'); assert.deepStrictEqual(r.json.objs[0].slice(1), ['front', 1, 3, 0, 0, 0, 0]);
+    assert.strictEqual(r.json.plates[0].plate, '34나5678'); assert.deepStrictEqual(r.json.objs[0].slice(1), ['front', 1, 3, 0, 0, 0, 0, 0, 0]); assert(Array.isArray(r.json.boxes) && Array.isArray(r.json.hazards));
     r = await req(A, 'GET', r.json.recs[0].url, { headers: { range: 'bytes=0-99' } }); assert.strictEqual(r.code, 206, '녹화 재생(Range)');
     r = await req(A, 'GET', '/rec/cam/../control/vision.token'); assert.notStrictEqual(r.code, 200, '녹화 경로 밖 접근 막음');
     r = await req(A, 'GET', '/rec/cam/x.mp4', { ck: '' }); assert.strictEqual(r.code, 401);
