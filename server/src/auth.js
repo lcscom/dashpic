@@ -48,6 +48,7 @@ function create({ db, settings, env, log }) {
     const v = role === 'admin' ? 0 : (users().find((x) => x.user === user)?.v || 0);   // 계정 정지·삭제 시 v를 올려 기존 세션 무효화
     const t = Math.floor(Date.now() / 1000), exp = t + DAYS * 86400, sid = crypto.randomBytes(12).toString('base64url');
     saveSess([...sessList(), { id: sid, u: user, r: role, ua: uaShort(req), ip: req ? ip(req) : '', created: t, last: t, exp }]);
+    if (req && api.onLogin) try { api.onLogin({ user, role, ua: req.headers['user-agent'] || '', ip: ip(req) }); } catch {}   // 새 기기 로그인 알림
     const body = Buffer.from(JSON.stringify({ u: user, r: role, v, sid, exp })).toString('base64url');
     return `${body}.${sign(body)}`;
   }
@@ -127,7 +128,7 @@ function create({ db, settings, env, log }) {
   const checkPass = (user, pass) => { const a = db.kv.get('admin'); return !!a && eq(user, a.user) && eq(hash(pass, a.salt), a.hash); };
   const checkFamily = (user, pass) => { const f = users().find((x) => x.user === user && !x.disabled); return f && eq(hash(pass, f.salt), f.hash) ? f : null; };
 
-  return {
+  const api = {
     needsSetup: () => !db.kv.get('admin'),
     setupCode: ensureSetupCode,
     /** 폰 인증: 'cur'(현재 토큰) | 'prev'(재발급 유예 중인 이전 토큰) | false */
@@ -274,6 +275,7 @@ function create({ db, settings, env, log }) {
     resetAdmin() { db.kv.set('admin', null); db.kv.set('admin2fa', { enabled: false }); db.kv.set('setupCode', null); settings.rotateSessionSecret(); saveSess([]); return ensureSetupCode(); },
     logoutCookie: 'dp_s=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
   };
+  return api;
 }
 
 module.exports = { create };

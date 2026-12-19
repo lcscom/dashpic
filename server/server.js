@@ -127,6 +127,7 @@ function agentSend(o) {
 // A810의 라이브는 한 번에 한 화면(전방 또는 후방)만 나온다 → 설정한 쪽으로 맞춰 두고 녹화한다.
 //  누군가 웹에서 반대쪽 라이브를 보면 그동안은 그 화면이 녹화된다(조각마다 어느 쪽인지 기록).
 let more = null;   // 추가 기능(프라이버시·데이터 예산 등) — 아래에서 만든다
+let more2 = null;  // 추가 기능 2(끊긴 구간·보험 영상·자체 점검 등)
 function syncRec() {
   const s = cfg();
   // 대시캠 상태(10초마다, 대시캠에 붙어 있을 때만 옴)가 최근에 왔으면 붙어 있는 것 — '연결' 알림을 놓친 경우(서버 재시작)
@@ -232,7 +233,7 @@ function onAgent(o, replay = false) {
       state.telemetry = o; state.teleAt = now();
       // 대시캠 상태가 오면 대시캠은 붙어 있는 것: 서버가 재시작돼 '대시캠 연결' 알림(변할 때만 옴)을 놓쳐도 녹화가 시작되게
       if (!replay && !mediamtx.recording() && cfg().liveRec) setImmediate(syncRec);
-      if (o.data && typeof o.data === 'object') { try { telehist.record(num(o.ts) || now(), '', o.data); } catch (e) { log('텔레메트리 기록 오류', e.message); } }
+      if (o.data && typeof o.data === 'object') { try { telehist.record(num(o.ts) || now(), '', o.data); } catch (e) { log('텔레메트리 기록 오류', e.message); } try { more2?.selfCheck(o.data); } catch (e) { log('블랙박스 점검 오류', e.message); } }
       const sd = o.data?.getsdstate?.Result?.sdstate ?? null;
       if (sd !== null && lastSd !== null && sd !== lastSd) alerts.raise({ type: 'sd', level: 'warn', title: 'SD 카드 상태 변경', detail: `${lastSd} → ${sd}` });
       lastSd = sd ?? lastSd;
@@ -698,7 +699,7 @@ function accessLog(user, p) {
 
 // ---------- 라우터 ----------
 const { NEXT } = require('./src/routes/next');
-const routeCtx = () => ({ syncRec, more, highlight, guard, scene, frames, vision, telehist, track, tier, garage, PKG, accessLog, alerts, auth, body, cfg, clipGroups, control, dayParam, db, decode, env, evidence, extras, fs, handoffToken, hostOf, http, journal, json, kstDay, log, logs, media, mediamtx, now, num, ops, parseClip, path, pending, pipeline, pkgDetail, readJson, sendCmd, sendConfig, serveFile, settings, snaps, snapshot, sse, state, tunnel, uploading, wpush });
+const routeCtx = () => ({ syncRec, more, more2, highlight, guard, scene, frames, vision, telehist, track, tier, garage, PKG, accessLog, alerts, auth, body, cfg, clipGroups, control, dayParam, db, decode, env, evidence, extras, fs, handoffToken, hostOf, http, journal, json, kstDay, log, logs, media, mediamtx, now, num, ops, parseClip, path, pending, pipeline, pkgDetail, readJson, sendCmd, sendConfig, serveFile, settings, snaps, snapshot, sse, state, tunnel, uploading, wpush });
 let routes = [];
 const STATE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const server = http.createServer(async (req, res) => {
@@ -797,6 +798,10 @@ const server = http.createServer(async (req, res) => {
       if (kind === 'poster' && names.has(name) && !pk.share.blur) return serveFile(req, res, media.posterOf(name), 'private, max-age=3600');
       if (kind === 's' && d.snaps.some((x) => x.file === name)) { const f = snaps.fileOf(name); return f ? serveFile(req, res, f, 'private, max-age=3600') : json(res, 404, {}); }
       if (kind === 'rec' && d.recs.some((r) => r.url.endsWith('/rec/' + encodeURIComponent(name)))) { const f = vision.recPath(name); return f ? serveFile(req, res, f, 'private, max-age=3600') : json(res, 404, {}); }
+      if (kind === 'video' && name === 'report.mp4') {   // 보험 제출용 영상: 번호판 늘 가림, 10분까지
+        try { const r = await more2.insuranceVideo(pk.from, Math.min(pk.to, pk.from + 600), { blur: true }); return serveFile(req, res, r.file, 'private, max-age=3600'); }
+        catch (e) { return json(res, 404, { error: e.message }); }
+      }
       if (kind === 'f' && /^\d{10}$/.test(name) && d.frames.includes(+name)) { const f = frames.keptFile(pk.id, +name); return f ? serveFile(req, res, f, 'private, max-age=3600') : json(res, 404, {}); }
       return json(res, 404, {});
     }
@@ -1025,6 +1030,9 @@ function health() {
 
 const highlight = require('./src/highlight').create({ db, env, cfg, log, vision, scene, frames });
 more = require('./src/more').create({ db, cfg, log, alerts, frames, vision, scene, highlight, mediamtx, journal });
+more2 = require('./src/more2').create({ db, env, cfg, log, alerts, vision, sendCmd, more,
+  clipFile: (n) => { const c = db.prepare('SELECT on_server FROM clips WHERE name = ?').get(n); const f = c?.on_server ? media.fileOf(n) : null; return f && fs.existsSync(f) ? f : null; } });
+auth.onLogin = (d) => more2.onLogin(d);
 scene.setHealthHook((ts, h) => more.onHealth(ts, h));
 Object.assign(guard, require('./src/guard').create({ cfg, log, alerts, frames, vision, scene, mediamtx, state, freeBytes: () => media.freeBytes() }));
 // ---------- 주기 작업 ----------
@@ -1046,6 +1054,7 @@ const timers = [
   setInterval(safe('파이프라인 점검', () => { guard.watch().catch((e) => log('점검 오류', e.message)); }), 30e3),
   setInterval(safe('하루 요약', () => { scene.tick().catch((e) => log('하루 요약 오류', e.message)); }), 300e3),
   setInterval(safe('추가 기능(휴식·주차 사진·데이터·밤 작업)', () => { more.tick().catch((e) => log('추가 기능 오류', e.message)); }), 60e3),
+  setInterval(safe('추가 기능 2(끊긴 구간·재인식·점검·월간)', () => { more2.tick().catch((e) => log('추가 기능 2 오류', e.message)); }), 300e3),
   setInterval(safe('AI 주행 일지', () => { scene.driveTick().catch((e) => log('주행 일지 오류', e.message)); }), 60e3),
   setInterval(safe('서버 녹화 상태', () => syncRec()), 30e3),
   setTimeout(safe('정리', () => { media.retention(); db.maintain(); }), 10000),

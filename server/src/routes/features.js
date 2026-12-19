@@ -189,6 +189,23 @@ function create(ctx) {
       return json(res, 200, { ok: true, name: r.name });
     }
     if ((m = /^\/api\/plates\/(\d+)$/.exec(p)) && req.method === 'DELETE') return json(res, 200, { ok: vision.removePlate(+m[1]) > 0 });
+    // ---- 추가 기능 2 ----
+    const m2 = ctx.more2;
+    if (p === '/api/gaps' && req.method === 'GET') return json(res, 200, m2.gapStatus());
+    if (p === '/api/report-video' && req.method === 'GET') {
+      const from = num(u.searchParams.get('from')), to = num(u.searchParams.get('to'));
+      if (from === null || to === null) return json(res, 400, { error: 'from·to' });
+      try { const r = await m2.insuranceVideo(from, to, { blur: u.searchParams.get('blur') !== '0' }); return sendFile(req, res, r.file, 'private, max-age=600'); }
+      catch (e) { return json(res, 400, { error: e.message }); }
+    }
+    if (p === '/api/selfcheck' && req.method === 'GET') return json(res, 200, m2.selfStatus());
+    if (p === '/api/routes' && req.method === 'GET') return json(res, 200, m2.routes(Math.max(7, Math.min(365, num(u.searchParams.get('days')) || 90))));
+    if (p === '/api/danger' && req.method === 'GET') return json(res, 200, m2.danger(Math.max(7, Math.min(180, num(u.searchParams.get('days')) || 90))));
+    if (p === '/api/maint' && req.method === 'GET') return json(res, 200, m2.maint());
+    if (p === '/api/maint' && req.method === 'PUT') { try { return json(res, 200, m2.setMaint((await readJson(req, 16384)).items)); } catch (e) { return json(res, 400, { error: e.message }); } }
+    if ((m = /^\/api\/maint\/([\w-]{1,30})\/done$/.exec(p)) && req.method === 'POST') { try { return json(res, 200, m2.maintDone(m[1])); } catch (e) { return json(res, 404, { error: e.message }); } }
+    if (p === '/api/monthly' && req.method === 'GET') { try { return json(res, 200, m2.monthly(String(u.searchParams.get('m') || kstDay(now()).slice(0, 7)))); } catch (e) { return json(res, 400, { error: e.message }); } }
+    if (p === '/api/places/suggest' && req.method === 'GET') return json(res, 200, m2.suggestPlaces());
     if (p === '/api/pipeline' && req.method === 'GET') return json(res, 200, await ctx.guard.pipeline());
     if (p === '/api/vision/status') {
       const st = vision.stats(), recording = !!ctx.mediamtx?.recording?.(), fr = ctx.frames.status();

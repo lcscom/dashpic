@@ -5,7 +5,7 @@
 #    (서비스가 멈추는 것보다 낫다). 강제로 root 실행: 환경변수 DASHPIC_RUN_AS_ROOT=1
 FROM node:22-alpine
 
-RUN apk add --no-cache ffmpeg tzdata su-exec \
+RUN apk add --no-cache ffmpeg tzdata su-exec font-dejavu \
  && printf '%s\n' \
     '#!/bin/sh' \
     'set -e' \

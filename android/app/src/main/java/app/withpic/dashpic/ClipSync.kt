@@ -117,29 +117,31 @@ class ClipSync(
     }
 
     /** 서버가 '이 시각 원본'을 달라고 함(번호판 다시 읽기): 대시캠 목록에서 그 시각 클립을 찾아 받아 올린다 */
-    fun requestAt(tsSec: Long, rear: Boolean): String? {
+    fun requestAt(tsSec: Long, rear: Boolean, lite: Boolean = false): String? {
         if (prefs.camToken.isEmpty()) return null
         val names = (api.fileList("Normal") + api.fileList("Event")).map { it.name }
         val name = ServiceLogic.clipAt(names, tsSec, rear) ?: return null
-        requestUpload(listOf(name))
+        requestUpload(listOf(name), lite)
         return name
     }
 
     /** 서버가 원본을 달라고 한 클립(받은 뒤 바로 올림) */
     private val uploadAfterFetch: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private val liteAfterFetch: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     /**
      * 서버(웹)에서 '폰에서 가져오기'·'원본으로 다시 읽기'를 누른 클립: 정책·한도와 상관없이 올린다.
      * 폰에 없으면(서버 녹화 중엔 폰이 받아 두지 않음) 대시캠에서 먼저 받아(맨 앞 순서) 받는 대로 올린다.
      */
-    fun requestUpload(names: List<String>): Int {
+    /** lite = 원본 대신 720p 경량본만(서버의 '끊긴 구간 메우기') */
+    fun requestUpload(names: List<String>, lite: Boolean = false): Int {
         var n = 0; var fetch = 0
         for (name in names) {
             if (!nameRe.matches(name)) continue
             val f = File(File(root, name.substring(2, 10)), name)
-            if (f.exists()) { queueUpload(f, force = true); n++ }
+            if (f.exists()) { if (lite) side.trySend(Side(f, f.name, "lite-make")) else queueUpload(f, force = true); n++ }
             else if (prefs.camToken.isNotEmpty()) {
-                uploadAfterFetch.add(name); urgent.add(name)
+                (if (lite) liteAfterFetch else uploadAfterFetch).add(name); urgent.add(name)
                 synchronized(seen) { seen.remove(name) }
                 enqueue(name, null); fetch++
             }
@@ -374,6 +376,7 @@ class ClipSync(
         runCatching { onDownloaded(f) }
         send(JSONObject().put("t", "clip").put("name", f.name).put("kind", f.name.take(2)).put("size", f.length()).put("status", "phone"))
         if (uploadAfterFetch.remove(f.name)) { queueUpload(f, force = true); return }   // 서버가 달라고 한 원본
+        if (liteAfterFetch.remove(f.name)) { side.trySend(Side(f, f.name, "lite-make")); return }   // 서버가 달라고 한 경량본(끊긴 구간)
         // 최신 우선 연속 동기화: 일반 주행은 720p 경량본을 바로 올림(원본은 폰에 두고 서버가 요청하면 올림)
         if (f.name.take(2) == "NO" && prefs.syncLatest && !ClipStore.markerOf(f).exists() && (if (f.name.endsWith("R.MP4")) prefs.syncRear else prefs.syncFront)) {
             when {

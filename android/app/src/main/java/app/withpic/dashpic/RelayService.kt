@@ -523,7 +523,7 @@ class RelayService : Service() {
             "logs" -> return JSONObject().put("ok", true).put("lines", org.json.JSONArray(Bus.logs.value.take(300)))
             "uploadAt" -> {
                 if (links.camHttp == null) return JSONObject().put("ok", false).put("error", "대시캠 Wi-Fi 미연결")
-                val name = clips.requestAt(o.optLong("ts"), o.optBoolean("rear"))
+                val name = clips.requestAt(o.optLong("ts"), o.optBoolean("rear"), o.optBoolean("lite"))
                 return if (name != null) JSONObject().put("ok", true).put("name", name)
                 else JSONObject().put("ok", false).put("error", "그 시각 원본이 대시캠에 없습니다(루프 녹화로 지워졌을 수 있음)")
             }

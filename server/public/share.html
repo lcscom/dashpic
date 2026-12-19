@@ -58,7 +58,7 @@
       ...(dl ? [['도로·날씨(AI)', `${esc(dl.caption)} · ${esc([dl.road, dl.weather, dl.traffic].filter(Boolean).join(' · '))} (${kst(dl.ts)})`]] : []),
       ...((j.plates || []).length ? [['주변 번호판(자동 인식)', [...new Set(j.plates.map((x) => x.plate))].map(esc).join(', ')]] : []),
       ['자료', `블랙박스 원본 ${j.clips.length}구간 · 서버 녹화 ${(j.recs || []).length}조각 · 1초 사진 ${fr.length}장`]];
-    return `<section class="card rep"><button class="prt" id="prtBtn">인쇄·PDF</button><h2>사고·사건 리포트</h2><table>${rows.map(([k, v]) => `<tr><td>${k}</td><td>${typeof v === 'string' && v.includes('<') ? v : esc(v)}</td></tr>`).join('')}</table>
+    return `<section class="card rep"><button class="prt" id="prtBtn">인쇄·PDF</button>${(j.recs || []).length || j.clips.length ? `<a class="prt" style="text-decoration:none;margin-left:8px" href="/share/${encodeURIComponent(tok)}/video/report.mp4" download="dashpic-report.mp4">제출용 영상(MP4)</a>` : ''}<h2>사고·사건 리포트</h2><table>${rows.map(([k, v]) => `<tr><td>${k}</td><td>${typeof v === 'string' && v.includes('<') ? v : esc(v)}</td></tr>`).join('')}</table>
       ${pick.length ? `<div class="strip">${pick.map((t) => `<figure><img src="/share/${encodeURIComponent(tok)}/f/${t}" alt=""><figcaption>${kst(t)}${t === p.center ? ' (기준)' : ''} · ${sp(t)}</figcaption></figure>`).join('')}</div>` : ''}
       <div class="mut" style="margin-top:8px">자동 인식·AI 설명은 참고용이며 틀릴 수 있습니다. 원본 영상과 사진을 함께 확인하세요.</div></section>`;
   }

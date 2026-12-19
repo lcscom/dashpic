@@ -66,6 +66,11 @@
 .plc .pact { display:flex; gap:6px; flex-wrap:wrap; margin-top:4px; }
 .plc .low { color:#f59e0b; }
 .plc .orig { color:#22c55e; }
+.grid2 { display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:12px; }
+.mt { display:flex; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid var(--line); }
+.mt:last-child { border-bottom:0; } .mt b { flex:1; } .mt .due { color:#f43f5e; } .mt .soon { color:#f59e0b; }
+.rt { padding:8px 0; border-bottom:1px solid var(--line); } .rt:last-child { border-bottom:0; }
+.rt .bars { display:flex; gap:2px; align-items:flex-end; height:28px; margin-top:4px; } .rt .bars i { flex:1; background:var(--acc); opacity:.7; border-radius:2px 2px 0 0; min-height:2px; }
 .plc .pnote { font-size:13px; color:var(--tx); background:var(--s3); border-radius:6px; padding:2px 8px; justify-self:start; }
 .plframe { max-width:100%; border-radius:10px; display:block; margin:0 auto; }
 /* 후방 뒤집어 보기(후방 카메라가 거꾸로 달린 대시캠) · 번호판 상자 */
@@ -745,6 +750,21 @@ body.saving main { padding-bottom:120px; }
       <svg class="schr" id="scoreChart" viewBox="0 0 900 90" preserveAspectRatio="none" role="img" aria-label="최근 30일 운전 점수"></svg>
       <div class="mut" style="font-size:12px">급제동·급가속·과속(위치 기록) + 앞차 근접·보행자 근접(영상)을 주행 거리로 나눠 100점에서 뺍니다. 1km 미만 주행한 날은 빈칸.</div>
     </section>
+    <div class="grid2" style="margin-bottom:12px">
+      <section class="card">
+        <div class="card-h"><h2><i data-ic="activity"></i>월간 리포트</h2><input type="month" id="monM" aria-label="리포트 달"></div>
+        <div class="rep" id="monRep"><span class="mut">불러오는 중…</span></div>
+      </section>
+      <section class="card">
+        <div class="card-h"><h2><i data-ic="car"></i>정기 점검</h2><button class="btn sm" id="mtEdit" data-admin>항목 편집</button></div>
+        <div id="mtList"></div>
+        <div class="mut" style="font-size:12px;margin-top:6px">주행거리(서버가 기록한 주행 합계)·기간이 지나면 알림을 보냅니다. 점검 뒤 "했음"을 누르세요.</div>
+      </section>
+    </div>
+    <section class="card" style="margin-bottom:12px">
+      <div class="card-h"><h2><i data-ic="route"></i>자주 다니는 길 <small class="mut">최근 90일 · 같은 출발·도착 3회 이상</small></h2></div>
+      <div id="rtList"><span class="mut">불러오는 중…</span></div>
+    </section>
     <section class="card" style="margin-bottom:12px">
       <div class="card-h"><h2><i data-ic="route"></i>월간 주행</h2>
         <span class="row"><input type="month" id="expMonth" aria-label="내보낼 달"><button class="btn sm" id="expBtn">주행 CSV</button></span></div>
@@ -768,7 +788,7 @@ body.saving main { padding-bottom:120px; }
           <span class="legend" aria-label="속도 색상"><span><i style="background:#ef4444"></i>막힘 ~20</span><span><i style="background:#fb923c"></i>서행 ~40</span><span><i style="background:#facc15"></i>~70</span><span><i style="background:#22c55e"></i>원활 70+ km/h</span><span><i style="background:#a855f7;width:10px;height:10px;border-radius:50%"></i>충격</span><span><i style="background:#f6b94a;width:10px;height:10px;border-radius:50%"></i>주차</span></span>
         </div>
         <div id="tripMap" class="map" role="region" aria-label="주행 경로 지도"></div>
-        <div class="row" style="margin-top:10px"><button class="btn sm" id="nearBtn" aria-pressed="false">이 장소 지난 영상 찾기</button>
+        <div class="row" style="margin-top:10px"><button class="btn sm" id="dgBtn" aria-pressed="false" title="최근 90일 급제동·급가속·과속·앞차 근접·보행자 근접이 몰린 곳(약 200m 칸)">위험 구간</button><button class="btn sm" id="nearBtn" aria-pressed="false">이 장소 지난 영상 찾기</button>
           <select id="nearR" aria-label="반경"><option value="100">100m</option><option value="200" selected>200m</option><option value="500">500m</option></select>
           <select id="nearDays" aria-label="기간"><option value="30">30일</option><option value="90" selected>90일</option><option value="365">1년</option></select>
           <span class="mut" id="nearMsg"></span></div>
@@ -1060,6 +1080,7 @@ body.saving main { padding-bottom:120px; }
                 <div class="row"><button class="btn" id="fHere"><i data-ic="car"></i>내 차 위치</button><button class="btn pri" id="fAdd"><i data-ic="plus"></i>추가</button></div>
                 <div class="f-e" id="fErr" role="alert"></div>
                 <div class="flist" id="fences"></div>
+                <div id="plSug"></div>
               </div>
             </div>
           </div>
@@ -1149,6 +1170,7 @@ body.saving main { padding-bottom:120px; }
       <div class="pacts">
         <button class="btn sm" id="sKeep" aria-pressed="false" title="이 구간 서버 녹화를 보존 기간이 지나도 남김">보관</button>
         <button class="btn sm" id="sExport" title="이 구간 서버 녹화를 MP4 한 파일로(최대 30분)"><i data-ic="download"></i>내보내기</button>
+        <button class="btn sm" id="sIns" title="보험사·경찰 제출용: 전방 + 후방(작은 창) 한 편, 시각·속도·좌표 글자, 다른 차 번호판 가림(최대 10분)">제출용 영상</button>
         <button class="btn sm" id="sPkg" data-admin title="이 구간을 증거 패키지로 보존(녹화·1초 사진이 지워지지 않음)하고 기한 있는 공유 링크를 만들 수 있게">증거로 보존</button>
         <button class="btn sm" id="sFollow" aria-pressed="true">지도 따라가기</button>
       </div>
@@ -1205,6 +1227,7 @@ const speedColor = (v) => v == null ? '#7a8597' : v < 20 ? '#ef4444' : v < 40 ? 
 const KIND = { EV:'충격', PA:'주차', NO:'주행' };
 const LEVEL = { critical:'긴급', warn:'주의', info:'정보' };
 const kv = (rows) => rows.map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('');
+const kvl = (k, v) => `<div class="kv"><span class="mut">${k}</span><b>${v}</b></div>`;   // 한 줄짜리 이름·값
 const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
 const debounce = (f, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => f(...a), ms); }; };
 
@@ -1329,7 +1352,7 @@ function show(t) {
   document.querySelectorAll('[data-tab]').forEach((b) => { const on = b.dataset.tab === t; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   document.querySelectorAll('.tab').forEach((s) => s.classList.toggle('on', s.id === 'tab-' + t));
   setTimeout(() => { for (const m of [liveMap, tripMap, fenceMap]) m && m.invalidateSize(); }, 50);
-  if (t === 'trips') { loadTrips(); loadScore().catch(() => {}); }
+  if (t === 'trips') { loadTrips(); loadScore().catch(() => {}); loadMonthly().catch(() => {}); loadMaint().catch(() => {}); loadRoutes().catch(() => {}); }
   if (t === 'clips') { loadClips(); loadRecDay().catch(() => {}); }
   if (t === 'alerts') loadAlerts();
   if (t === 'plates') { loadPlates(); loadScenes().catch(() => {}); }
@@ -1958,6 +1981,68 @@ async function loadScore() {
 setInterval(() => { if (tab === 'live') loadPrivacy().catch(() => {}); }, 30000);
 loadPrivacy().catch(() => {});
 
+// ======================= 월간 리포트 · 정기 점검 · 자주 다니는 길 · 위험 구간 · 장소 제안 =======================
+$('monM').value = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 7);
+$('monM').onchange = () => loadMonthly().catch(() => {});
+async function loadMonthly() {
+  const r = await api('/api/monthly?m=' + encodeURIComponent($('monM').value)); if (r.error) { $('monRep').innerHTML = `<span class="mut">${esc(r.error)}</span>`; return; }
+  $('monRep').innerHTML = kvl('주행', `${r.km.toLocaleString()}km · ${r.trips}회 · ${r.hours}시간 · ${r.driveDays}일`) + kvl('운전 점수', r.score == null ? '-' : `평균 ${r.score}점${r.best ? ` · 최고 ${r.best.score}점(${esc(r.best.day.slice(5))})` : ''}`)
+    + kvl('급제동·급가속·과속', `${r.harsh.brake} · ${r.harsh.accel} · ${r.harsh.speed}`) + kvl('앞차·보행자 근접', `${r.harsh.tailgate} · ${r.harsh.pedestrian}`)
+    + kvl('충격 · 주차 중 움직임', `${r.impacts} · ${r.parkScenes}`) + kvl('번호판', `${r.plates}건 · ${r.cars}대`) + kvl('최고 속도 · 라이브 데이터', `${r.vmax}km/h · ${r.liveGb}GB`);
+}
+let MT = [];
+async function loadMaint() {
+  MT = await api('/api/maint'); if (!Array.isArray(MT)) return;
+  const left = (x) => [x.kmLeft != null ? (x.kmLeft <= 0 ? `${(-x.kmLeft).toLocaleString()}km 지남` : `${x.kmLeft.toLocaleString()}km 남음`) : null, x.daysLeft != null ? (x.daysLeft <= 0 ? `${-x.daysLeft}일 지남` : `${x.daysLeft}일 남음`) : null].filter(Boolean).join(' · ');
+  $('mtList').innerHTML = MT.map((x) => `<div class="mt"><b>${esc(x.name)} <small class="mut">${[x.km ? x.km.toLocaleString() + 'km' : '', x.days ? x.days + '일' : ''].filter(Boolean).join(' / ')}마다</small></b><span class="${x.due ? 'due' : x.soon ? 'soon' : 'mut'}">${left(x)}</span>${ROLE === 'admin' ? `<button class="btn sm" data-mdone="${esc(x.id)}">했음</button>` : ''}</div>`).join('') || '<span class="mut">항목 없음</span>';
+  $('mtList').querySelectorAll('[data-mdone]').forEach((b) => b.onclick = async () => { await api(`/api/maint/${encodeURIComponent(b.dataset.mdone)}/done`, { method:'POST' }); loadMaint(); });
+}
+$('mtEdit').onclick = async () => {
+  const cur = MT.map((x) => `${x.name}, ${x.km || 0}, ${x.days || 0}`).join('\n');
+  const v = prompt('한 줄에 하나: 이름, 몇 km마다(0=안 씀), 며칠마다(0=안 씀)\n예) 타이어 위치 교환, 10000, 365', cur); if (v === null) return;
+  const items = v.split('\n').map((l) => l.split(',').map((x) => x.trim())).filter((p) => p[0]).map(([name, km, days]) => { const old = MT.find((x) => x.name === name); return { id:old?.id, name, km:+km || 0, days:+days || 0, lastKm:old?.lastKm, lastTs:old?.lastTs }; });
+  const r = await api('/api/maint', { method:'PUT', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ items }) });
+  if (r.error) toast({ level:'warn', title:'저장 못 함', detail:r.error }); loadMaint();
+};
+const placeName = (p) => p.name || `${p.lat.toFixed(3)}, ${p.lon.toFixed(3)}`;
+async function loadRoutes() {
+  const l = await api('/api/routes?days=90'); if (!Array.isArray(l)) return;
+  $('rtList').innerHTML = l.map((r) => {
+    const mx = Math.max(...r.recent.map((x) => x.min), 1);
+    const hrs = Object.entries(r.byHour).sort((a, b) => a[1].avg - b[1].avg);
+    return `<div class="rt"><div class="kv"><span><b>${esc(placeName(r.from))} → ${esc(placeName(r.to))}</b> <small class="mut">${r.n}회 · 약 ${r.km}km</small></span><b>보통 ${r.med}분 <small class="mut">(${r.min}~${r.max}분)</small></b></div>
+      ${hrs.length > 1 ? `<div class="mut" style="font-size:12px">가장 빨랐던 출발 ${+hrs[0][0]}시대(평균 ${hrs[0][1].avg}분) · 가장 느렸던 ${+hrs.at(-1)[0]}시대(평균 ${hrs.at(-1)[1].avg}분)</div>` : ''}
+      <div class="bars" title="최근 ${r.recent.length}번 소요 시간">${r.recent.map((x) => `<i style="height:${Math.round((x.min / mx) * 100)}%" title="${esc(KST(x.ts, true))} · ${x.min}분"></i>`).join('')}</div></div>`;
+  }).join('') || '<span class="mut">같은 출발·도착을 3번 이상 다닌 길이 아직 없습니다. 집·회사를 장소(관리 → 지오펜스)로 등록하면 더 잘 묶입니다.</span>';
+}
+let dgLayer = null;
+$('dgBtn').onclick = async () => {
+  const on = $('dgBtn').getAttribute('aria-pressed') !== 'true';
+  $('dgBtn').setAttribute('aria-pressed', String(on));
+  if (dgLayer) { dgLayer.remove(); dgLayer = null; }
+  if (!on || !tripMap) return;
+  $('dgBtn').disabled = true;
+  try {
+    const r = await api('/api/danger?days=90'); if (r.error) return;
+    const N = { brake:'급제동', accel:'급가속', speed:'과속', tailgate:'앞차 근접', pedestrian:'보행자 근접' };
+    dgLayer = L.layerGroup().addTo(tripMap);
+    const mx = Math.max(1, ...r.cells.map((c) => c.n));
+    for (const c of r.cells) L.circle([c.lat, c.lon], { radius:60 + 140 * (c.n / mx), color:'#f43f5e', weight:1, fillColor:'#f43f5e', fillOpacity:.15 + .45 * (c.n / mx) })
+      .bindTooltip(`${c.n}번 · ${Object.entries(c.types).map(([k, v]) => `${N[k] || k} ${v}`).join(' · ')}<br>마지막 ${esc(KST(c.last, true))}`).addTo(dgLayer);
+    if (r.cells.length) tripMap.fitBounds(L.latLngBounds(r.cells.map((c) => [c.lat, c.lon])).pad(0.2));
+    toast({ level:'info', title:`위험 구간 ${r.cells.length}곳`, detail:`최근 ${r.days}일 ${r.events}건${r.pending > 0 ? ` · 지난날 ${r.pending}일은 아직 계산 중(다시 누르면 이어서)` : ''}` });
+  } finally { $('dgBtn').disabled = false; }
+};
+async function loadSuggest() {
+  const l = await api('/api/places/suggest'); if (!Array.isArray(l) || !l.length) { $('plSug').innerHTML = ''; return; }
+  $('plSug').innerHTML = `<h3 style="font-size:14px;margin:14px 0 6px">자주 가는 곳 제안 <small class="mut">최근 90일 주차 기준</small></h3>` + l.map((p, i) => `<div class="fl"><span><b>${esc(p.guess)}?</b><span class="mut">${p.days}일 · ${p.n}번 주차${p.stayH != null ? ` · 보통 ${p.stayH}시간 머묾` : ''} · <a href="https://map.kakao.com/link/map/${encodeURIComponent(p.guess)},${p.lat},${p.lon}" target="_blank" rel="noopener">지도</a></span></span><button class="btn sm" data-sug="${i}" data-admin>장소로 추가</button></div>`).join('');
+  $('plSug').querySelectorAll('[data-sug]').forEach((b) => b.onclick = async () => {
+    const p = l[+b.dataset.sug]; const name = prompt('장소 이름', p.guess); if (!name) return;
+    const r = await api('/api/geofences', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ name, lat:p.lat, lon:p.lon, radius_m:150 }) });
+    if (r.error) toast({ level:'warn', title:'추가 못 함', detail:r.error }); loadFences();
+  });
+}
+
 // ======================= 장면(주차 중 움직임 · 하루 요약) =======================
 const OBJKO = { person:'사람', car:'차량', truck:'차량', bus:'차량', moto:'오토바이', bike:'자전거', dog:'강아지', cat:'고양이' };
 async function loadScenes() {
@@ -2096,9 +2181,9 @@ async function loadBle() {
   const ph = b.phone, n = b.steps ? b.steps.split(';').filter((x) => x.trim()).length : 0;
   $('bleBadge').textContent = !b.on ? '꺼짐' : n ? `학습됨 ${n}단계` : '미학습';
   $('bleBadge').className = 'chip' + (b.on && n ? ' ok' : '');
-  $('bleStat').innerHTML = kv('폰 상태', ph ? `${esc(ph.status)}${ph.perm ? '' : ' · <span style="color:#f59e0b">근처 기기 권한 필요</span>'} <span class="mut">(${esc(KST(ph.at))})</span>` : '아직 보고 없음(새 앱 버전에서 표시)')
-    + kv('대시캠 블루투스', ph?.addr ? esc(ph.addr) : '-')
-    + kv('켜는 명령', n ? `${n}단계${b.learned ? ` · ${esc(KST(b.learned.at, true))} 학습(${esc(b.learned.name || b.learned.addr || '')})` : ''}` : '<span class="mut">미학습 — 연결만 유지합니다(연결만으로 켜지는지 확인용)</span>')
+  $('bleStat').innerHTML = kvl('폰 상태', ph ? `${esc(ph.status)}${ph.perm ? '' : ' · <span style="color:#f59e0b">근처 기기 권한 필요</span>'} <span class="mut">(${esc(KST(ph.at))})</span>` : '아직 보고 없음(새 앱 버전에서 표시)')
+    + kvl('대시캠 블루투스', ph?.addr ? esc(ph.addr) : '-')
+    + kvl('켜는 명령', n ? `${n}단계${b.learned ? ` · ${esc(KST(b.learned.at, true))} 학습(${esc(b.learned.name || b.learned.addr || '')})` : ''}` : '<span class="mut">미학습 — 연결만 유지합니다(연결만으로 켜지는지 확인용)</span>')
     + (ph?.gatt?.length ? `<details><summary class="mut">대시캠 GATT 특성 ${ph.gatt.length}개</summary><pre class="mono" style="white-space:pre-wrap;font-size:11px">${ph.gatt.map(esc).join('\n')}</pre></details>` : '')
     + (ph?.notes?.length ? `<details><summary class="mut">대시캠이 보낸 값 ${ph.notes.length}개</summary><pre class="mono" style="white-space:pre-wrap;font-size:11px">${ph.notes.map(esc).join('\n')}</pre></details>` : '');
 }
@@ -2118,7 +2203,7 @@ $('bleTry').onclick = () => bleLearn(false);
 $('bleApply').onclick = () => bleLearn(true);
 
 async function loadRecStat() {
-  const [st, pl, du, ch] = await Promise.all([api('/api/vision/status').catch(() => null), api('/api/pipeline').catch(() => null), api('/api/datausage?days=31').catch(() => null), api('/api/camhealth').catch(() => null)]); if (!st || !st.recs) return;
+  const [st, pl, du, ch, sc, gp] = await Promise.all([api('/api/vision/status').catch(() => null), api('/api/pipeline').catch(() => null), api('/api/datausage?days=31').catch(() => null), api('/api/camhealth').catch(() => null), api('/api/selfcheck').catch(() => null), api('/api/gaps').catch(() => null)]); if (!st || !st.recs) return;
   const plHtml = pl?.stages ? `<div class="pipe">${pl.stages.map((s) => `<div class="pst ${s.ok === null ? 'na' : s.ok ? 'ok' : 'bad'}" title="${esc(s.detail)}"><b>${s.ok === null ? '–' : s.ok ? '✓' : '!'}</b>${esc(s.label)}<small>${esc(s.detail)}</small></div>`).join('')}</div>` : '';
   const gb = (b) => (b / 1e9).toFixed(1) + 'GB';
   const kv = (k, v) => `<div class="kv"><span class="mut">${k}</span><b>${v}</b></div>`;
@@ -2128,6 +2213,8 @@ async function loadRecStat() {
     + kv('인식 작업자', st.workerAlive ? `동작 중 · 대기 ${st.recs.queued || 0}개${st.recs.failed ? ` · 실패 ${st.recs.failed}개` : ''}` : '응답 없음(vision 컨테이너 확인)')
     + kv('번호판', `${st.plates.n}건 · ${st.plates.uniq}대`)
     + kv('1초 사진', st.frames ? `${st.frames.running ? '● 쌓는 중' : st.frames.active ? '라이브 기다리는 중' : '대기'}${st.frames.lastAgo != null ? ` · 마지막 ${st.frames.lastAgo}초 전` : ''} · ${st.frames.hours}시간분 · ${(st.frames.bytes / 1e9).toFixed(1)}GB${st.frames.first ? ` · ${esc(st.frames.first)}부터` : ''}` : '-')
+    + kv('블랙박스 점검', sc && sc.at ? `녹화 ${sc.rec === '0' ? '<span style="color:#f43f5e">멈춤</span>' : sc.rec === '1' ? '중' : '-'} · 후방 ${sc.back === '0' ? '<span style="color:#f59e0b">빠짐</span>' : sc.back === '1' ? '연결' : '-'} · 전원 ${sc.usb === '0' ? '<span style="color:#f59e0b">끊김</span>' : sc.usb === '1' ? '공급' : '-'}${sc.sdPct != null ? ` · SD ${sc.sdPct}%` : ''}${sc.fw ? ` · 펌웨어 ${esc(sc.fw)}` : ''}` : '아직 없음')
+    + kv('끊긴 구간 메우기', gp ? `지금 빈 분 ${gp.gaps} · 오늘 요청 ${gp.today}${gp.recent?.[0] ? ` · 최근 ${esc(KST(gp.recent[0].ts))} ${gp.recent[0].ok ? '요청됨' : esc(gp.recent[0].err || '실패')}` : ''}` : '-')
     + kv('라이브 데이터', du ? `이번 달 ${(du.monthBytes / 1e9).toFixed(1)}GB${du.budgetGb ? ` / 예산 ${du.budgetGb}GB` : ''} · 오늘 ${((du.days.at(-1)?.bytes || 0) / 1e9).toFixed(2)}GB` : '-')
     + kv('카메라 상태', ch && ch.at ? `선명도 ${Math.round(ch.sharp)} · 밝기 ${Math.round(ch.bright)}${ch.frozen ? ' · <span style="color:#f59e0b">화면 멈춤</span>' : ''} (${esc(KST(ch.at))})` : '아직 없음')
     + kv('장면 분석', st.scene ? `대기 ${st.scene.jobs?.queued || 0}분 · 끝남 ${st.scene.jobs?.done || 0}분 · 최근 24시간 이벤트 ${st.scene.events24h}건` : '-')
@@ -2348,6 +2435,11 @@ $('sExport').onclick = () => {
   const side = $('svR').classList.contains('big') || !recs.some((r) => r.side === 'front') ? 'rear' : 'front';
   location.href = `/api/recs/export?from=${Math.floor(a)}&to=${Math.ceil(b)}&side=${side}`;
   toast({ level:'info', title:'내보내기 시작', detail:`${KST(a)} ~ ${KST(b)} · ${side === 'rear' ? '후방' : '전방'}` });
+};
+$('sIns').onclick = () => {
+  const [a0, b0] = simRecRange(); const a = Math.floor(Math.max(a0, SIM.t - 300)), b = Math.ceil(Math.min(b0, a + 600));
+  toast({ level:'info', title:'제출용 영상 만드는 중', detail:`${KST(a)} ~ ${KST(b)} · 길이에 따라 1~3분 걸립니다(다 되면 내려받기 시작)` });
+  location.href = `/api/report-video?from=${a}&to=${b}`;
 };
 function closeSim() { $('sVid').classList.remove('zoom'); $('sVid').querySelectorAll('.sv').forEach((x) => x.classList.remove('big')); simPlay(false); cancelAnimationFrame(SIM.raf); for (const id of ['sV', 'sVR']) { $(id).removeAttribute('src'); $(id).load(); } $('sim').classList.remove('on'); }
 $('sClose').onclick = closeSim;
@@ -2868,6 +2960,15 @@ const SECTIONS = {
     ['visionPlates', '번호판 인식', 'bool'], ['visionObjects', '차·이륜차·사람 수 세기', 'bool'],
     ['visionFps', '번호판 분석 장수 (초당)', 'number', null, '높일수록 스쳐 가는 번호판을 더 잡지만 CPU를 더 씁니다. 차·사람 수는 초당 1장.', { min:1, max:10 }],
     ['plateMinConf', '번호판 최소 확신도 (%)', 'number', null, '낮추면 더 많이 남기지만 잘못 읽은 것도 늘어납니다.', { min:5, max:95 }],
+    ['plateAutoReread', '애매한 번호판은 4K 원본으로 자동 다시 읽기', 'bool', null, '확신도가 아래 기준보다 낮은 번호판은 그 분의 원본(4K)을 폰에서 받아 다시 읽습니다(원본 1분 ≈ 수백 MB, 하루 한도).'],
+    ['plateRereadBelow', '자동 다시 읽기 기준 확신도 (%)', 'number', null, '', { min:10, max:95 }],
+    ['plateRereadDaily', '자동 다시 읽기 하루 한도 (건)', 'number', null, '', { min:0, max:50 }],
+    ['gapFill', '끊긴 구간 메우기', 'bool', null, '주행 중인데 서버 녹화가 빈 분(터널·지하·LTE 끊김)은 폰이 그 분의 전방 원본을 720p 경량본으로 올립니다.'],
+    ['gapFillDaily', '끊긴 구간 메우기 하루 한도 (분)', 'number', null, '경량본 1분 ≈ 10~20MB.', { min:0, max:300 }],
+    ['selfCheck', '블랙박스 자체 점검 알림', 'bool', null, '주행 중 녹화 멈춤(긴급) · 후방 카메라 빠짐 · 전원 끊김 · 펌웨어 바뀜.'],
+    ['maintAlert', '정기 점검 알림', 'bool', null, '주행 탭의 정기 점검 항목이 때가 되면 알립니다.'],
+    ['monthlyAlert', '월간 리포트 알림(매월 1일 9시)', 'bool'],
+    ['loginAlert', '새 기기 로그인 알림', 'bool', null, '처음 보는 브라우저·기기로 로그인하면 알립니다(계정의 첫 기기는 제외).'],
     ['plateOsdBand', '번호판 인식에서 뺄 화면 아래 띠 (%)', 'number', null, '대시캠이 화면 아래에 찍는 로고·날짜·시각·속도 글자를 번호판으로 읽지 않게 이만큼은 보지 않습니다(바꾸면 그 띠에서 읽힌 기존 기록도 지움). 0=끔.', { min:0, max:40 }],
     ['plateDays', '번호판 기록 보존 (일)', 'number', null, null, { min:1, max:3650 }],
     ['liveRecFetch', '이벤트 원본 자동 받기', 'select', [['impact', '충격만(4K 전방+후방)'], ['events', '충격·주차'], ['none', '안 함']], '서버 녹화 중엔 폰이 파일을 올리지 않으므로, 이벤트가 나면 그 원본만 바로 올리게 합니다.'],
@@ -3275,6 +3376,7 @@ async function loadPushSubs() {
 }
 
 async function loadFences() {
+  loadSuggest().catch(() => {});
   const [fences, stats] = await Promise.all([api('/api/geofences'), api('/api/stats')]);
   fenceLayer.clearLayers();
   $('fences').innerHTML = fences.map((f) => {

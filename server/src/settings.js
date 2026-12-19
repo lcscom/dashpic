@@ -17,7 +17,7 @@ const DEFAULTS = {
   // 서버 상시 녹화: 폰이 대시캠에 붙어 있는 동안 라이브를 서버가 직접 녹화(폰은 녹화 파일을 올리지 않음)
   liveRec: true, liveRecSide: 'front', liveRecOtherLite: true, liveRecDays: 14, liveRecMaxGb: 200,
   // 인식(서버의 vision 컨테이너): 번호판·차·사람
-  vision: true, visionFps: 2, visionObjects: true, visionPlates: true, plateMinConf: 30, plateOsdBand: 15, plateDays: 90, followAlert: true, recGapAlert: true, liveRecFetch: 'impact', liveRecKeepImpactS: 120, rearRotate180: true,
+  vision: true, visionFps: 2, visionObjects: true, visionPlates: true, plateMinConf: 30, plateOsdBand: 15, plateAutoReread: true, plateRereadBelow: 55, plateRereadDaily: 5, gapFill: true, gapFillDaily: 30, selfCheck: true, maintAlert: true, monthlyAlert: true, loginAlert: true, plateDays: 90, followAlert: true, recGapAlert: true, liveRecFetch: 'impact', liveRecKeepImpactS: 120, rearRotate180: true,
   // 장면 분석(헤이홈 방식): 1초 사진 움직임 → 주차 중 이벤트 → 사물 확정 → (선택) AI 판독 → 알림·하루 요약
   sceneEnabled: true, motionSens: 1.5, motionMinSec: 2, motionEndSec: 5, motionMaxSec: 300, sceneAlert: true, sceneAlertTargets: 'person,moto,bike',
   sceneMask: '[]', driveCaptionMin: 5,
@@ -153,6 +153,15 @@ function validate(s) {
     visionPlates: s.visionPlates !== false,
     plateMinConf: int(s.plateMinConf ?? 30, 5, 95, '번호판 최소 확신도(%)'),
     plateOsdBand: int(s.plateOsdBand ?? 15, 0, 40, '번호판 인식에서 뺄 화면 아래 띠(%)'),
+    plateAutoReread: s.plateAutoReread !== false,
+    plateRereadBelow: int(s.plateRereadBelow ?? 55, 10, 95, '자동 다시 읽기 기준 확신도(%)'),
+    plateRereadDaily: int(s.plateRereadDaily ?? 5, 0, 50, '자동 다시 읽기 하루 한도'),
+    gapFill: s.gapFill !== false,
+    gapFillDaily: int(s.gapFillDaily ?? 30, 0, 300, '끊긴 구간 메우기 하루 한도(분)'),
+    selfCheck: s.selfCheck !== false,
+    maintAlert: s.maintAlert !== false,
+    monthlyAlert: s.monthlyAlert !== false,
+    loginAlert: s.loginAlert !== false,
     plateDays: int(s.plateDays ?? 90, 1, 3650, '번호판 기록 보존(일)'),
     followAlert: s.followAlert !== false,
     recGapAlert: s.recGapAlert !== false,

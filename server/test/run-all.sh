@@ -30,6 +30,7 @@ run guard-unit node --no-warnings test/guard-unit.js   # 안정화: 디스크 �
 mkdir -p "$T/hu" && run highlight-unit node --no-warnings test/highlight-unit.js "$T/hu"   # 하이라이트: 순간 모으기·조각 이어 붙이기
 mkdir -p "$T/mu" && run more-unit node --no-warnings test/more-unit.js "$T/mu"   # 추가 기능 10종
 run btsnoop-unit node --no-warnings test/btsnoop-unit.js   # 블루투스 켜는 명령 학습기
+mkdir -p "$T/m2u" && run more2-unit node --no-warnings test/more2-unit.js "$T/m2u"   # 추가 기능 10종(2)
 [ $FAIL = 0 ] || { echo "---- 실패한 묶음의 서버 로그(끝부분) ----"; tail -n 40 "$T"/*.log; }
 rm -rf "$T"
 exit $FAIL

@@ -344,6 +344,14 @@ const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch 
     r = await req(A, 'POST', '/api/admin/ble/learn', { body: Buffer.from('not a btsnoop'), headers: { 'content-type': 'application/octet-stream' } }); assert.strictEqual(r.code, 400);
     r = await req(A, 'GET', '/api/admin/ble'); assert.strictEqual(r.json.steps, 'n:fff2; w:fff1:a5 01');
     console.log('OK 블루투스로 Wi-Fi 켜기(상태 보고·켜는 명령 내려보냄·입력 검사)');
+    // 추가 기능 2: 화면용 API
+    for (const q of ['/api/gaps', '/api/selfcheck', '/api/routes', '/api/danger?days=7', '/api/maint', '/api/monthly', '/api/places/suggest']) { r = await req(A, 'GET', q); assert.strictEqual(r.code, 200, q + ' ' + r.code); }
+    r = await req(A, 'GET', '/api/monthly?m=bad'); assert.strictEqual(r.code, 400);
+    r = await req(A, 'GET', '/api/report-video?from=100&to=200'); assert.strictEqual(r.code, 400, '영상 없는 구간');
+    r = await req(A, 'GET', '/api/maint'); r = await req(A, 'POST', `/api/maint/${r.json[0].id}/done`); assert.strictEqual(r.code, 200);
+    send({ t: 'telemetry', data: { getdvrstate: { ResultCode: '0', Result: { rec: '1', backcam: '1' } }, getdeviceattr: { Result: { softversion: '1.0' } } } });
+    assert(await until(async () => (await req(A, 'GET', '/api/selfcheck')).json.fw === '1.0', 5000), '텔레메트리 → 자체 점검 상태');
+    console.log('OK 추가 기능 2 화면용 API');
     // 설정으로 끄면 녹화 멈춤, 대시캠 끊겨도 멈춤
     send({ t: 'cam', online: false });
     assert(await until(async () => mtxLog.filter((x) => /cam$/.test(x.url)).pop().body.record === false, 15000), '대시캠 끊기면 녹화 멈춤');
