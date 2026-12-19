@@ -34,9 +34,15 @@ jobs:
           node --check server.js
           for f in src/*.js src/routes/*.js; do [ -f "$f" ] && node --check "$f"; done
           python3 -c "import ast,sys; ast.parse(open('../deploy/agent.py').read())"
+          python3 -m py_compile vision/engine.py vision/worker.py
       - name: Integration tests
         working-directory: server
         run: bash test/run-all.sh
+      - name: Vision image (번호판 인식 시험 영상으로 확인)
+        run: |
+          docker build -q -t dashpic-vision:ci server/vision
+          docker run --rm -v "$PWD/server/vision:/t:ro" dashpic-vision:ci python worker.py file /t/test-plate-drive.mp4 | tee /tmp/vision.json
+          grep -q '"12가3456"' /tmp/vision.json
       - name: Promote to server-stable
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: git push -f origin HEAD:refs/heads/server-stable

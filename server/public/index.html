@@ -14,6 +14,26 @@
 <script src="/vendor/hls.min.js"></script>
 <style>
 
+/* 실시간 탭: 최근 인식 번호판 */
+.lplates { margin-top:12px; display:flex; gap:10px; align-items:center; min-width:0; }
+.lpl-h { flex:none; font-size:12px; }
+.lpl-row { display:flex; gap:8px; overflow-x:auto; min-width:0; scrollbar-width:thin; }
+.lpl { flex:none; display:flex; gap:8px; align-items:center; background:var(--s2); border:1px solid var(--line); border-radius:10px; padding:4px 10px 4px 4px; cursor:pointer; font:inherit; color:inherit; }
+.lpl img { height:28px; border-radius:5px; background:#0b0f17; }
+.lpl b { font-variant-numeric:tabular-nums; }
+.lpl small { color:var(--tx-2); font-size:11px; }
+.lpl.new { border-color:var(--acc); }
+/* 번호판 인식 */
+.plgrid { display:grid; grid-template-columns:repeat(auto-fill, minmax(240px, 1fr)); gap:12px; }
+.plc { background:var(--s1); border:1px solid var(--line); border-radius:12px; overflow:hidden; display:flex; flex-direction:column; }
+.plc .pshot { background:#0b0f17; height:84px; display:grid; place-items:center; cursor:zoom-in; }
+.plc .pshot img { max-width:100%; max-height:84px; display:block; }
+.plc .pbody { padding:10px 12px; display:grid; gap:4px; }
+.plc .pnum { font-size:22px; font-weight:700; letter-spacing:.5px; font-variant-numeric:tabular-nums; }
+.plc .pmeta { font-size:12px; color:var(--tx-2); }
+.plc .pact { display:flex; gap:6px; flex-wrap:wrap; margin-top:4px; }
+.plc .low { color:#f59e0b; }
+.plframe { max-width:100%; border-radius:10px; display:block; margin:0 auto; }
 /* 주행 시뮬레이터 */
 .sheet.sim { max-width:1320px; }
 .simvids { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:12px 0; }
@@ -144,7 +164,7 @@ code { font-family:var(--mono); font-size:.9em; background:var(--s3); padding:1p
 .btn.icon { width:44px; padding:0; }
 .btn .ic { width:18px; height:18px; }
 @media (pointer:coarse) { .btn.sm { min-height:44px; } }
-input[type=text], input[type=number], input[type=password], input:not([type]), select {
+input[type=text], input[type=number], input[type=password], input[type=search], input:not([type]), select {
   min-height:44px; padding:0 12px; border-radius:11px; border:1px solid var(--line-2); background:var(--bg-2); color:var(--tx); font:inherit; font-size:14.5px; min-width:0;
 }
 select { padding-right:30px; appearance:none; -webkit-appearance:none; background-image:linear-gradient(45deg, transparent 50%, var(--mut) 50%), linear-gradient(135deg, var(--mut) 50%, transparent 50%); background-position:calc(100% - 16px) 19px, calc(100% - 11px) 19px; background-size:5px 5px; background-repeat:no-repeat; }
@@ -513,6 +533,7 @@ body.saving main { padding-bottom:120px; }
       <button data-tab="live" class="on" aria-current="page"><i data-ic="gauge"></i>실시간</button>
       <button data-tab="trips"><i data-ic="route"></i>주행 기록</button>
       <button data-tab="clips"><i data-ic="film"></i>클립</button>
+      <button data-tab="plates"><i data-ic="scan"></i>인식</button>
       <button data-tab="alerts"><i data-ic="bell"></i>알림<span id="alertBadge" class="cnt" style="display:none"></span></button>
       <button data-tab="settings" data-admin><i data-ic="sliders"></i>관리</button>
     </nav>
@@ -626,7 +647,7 @@ body.saving main { padding-bottom:120px; }
             <video id="live" muted playsinline aria-label="라이브 영상"></video>
             <button class="pip" id="pipBox" hidden aria-label="작은 화면과 바꾸기"><video id="live2" muted playsinline></video><span class="vlabel" id="pipLabel">후방</span></button>
             <span class="vlabel" id="vLabel">전방</span><span class="vlive" id="vLive" hidden>LIVE</span>
-            <div class="vover" id="vover"><button class="vplay" id="livePlay" aria-label="라이브 재생"><i data-ic="play"></i></button><div class="vtxt"><span>라이브 보기</span><small>보는 동안만 LTE로 전송합니다</small></div></div>
+            <div class="vover" id="vover"><button class="vplay" id="livePlay" aria-label="라이브 재생"><i data-ic="play"></i></button><div class="vtxt"><span>라이브 보기</span><small>서버 녹화가 켜져 있으면 대시캠에 붙어 있는 동안 계속 전송·녹화합니다</small></div></div>
           </div>
           <div class="vbar">
             <button class="btn pri" id="liveBtn"><i data-ic="play"></i>재생</button>
@@ -635,6 +656,7 @@ body.saving main { padding-bottom:120px; }
             <button class="btn icon" id="liveFs" aria-label="전체 화면"><i data-ic="expand"></i></button>
             <span class="mut" id="liveMsg" aria-live="polite"></span>
           </div>
+          <div class="lplates" id="livePlates" hidden><span class="mut lpl-h">최근 인식</span><div class="lpl-row" id="livePlateRow"></div></div>
         </section>
         <section class="card o-car">
           <div class="card-h"><h2><i data-ic="car"></i>내 차</h2><span class="mut num" id="carAge"></span></div>
@@ -731,6 +753,17 @@ body.saving main { padding-bottom:120px; }
   </section>
 
   <!-- 알림 -->
+  <section class="tab" id="tab-plates" aria-label="번호판·차 인식">
+    <div class="toolbar">
+      <input id="plQ" type="search" placeholder="번호 검색 (예: 3456, 12가)" aria-label="번호판 검색" style="flex:1; min-width:160px; max-width:280px" inputmode="search" autocomplete="off">
+      <select id="plRange" aria-label="기간"><option value="1">오늘</option><option value="7" selected>7일</option><option value="30">30일</option><option value="0">전체</option></select>
+      <button class="btn" id="plGroup" aria-pressed="false">차별로 묶기</button>
+      <span class="sp"></span>
+      <span class="mut" id="plStat"></span>
+    </div>
+    <div class="plgrid" id="plList"></div>
+  </section>
+
   <section class="tab" id="tab-alerts" aria-label="알림">
     <div class="toolbar">
       <div class="fchips" id="alertChips" role="group" aria-label="중요도"><button class="fchip" data-l="" aria-pressed="true">전체</button><button class="fchip" data-l="critical" aria-pressed="false">긴급</button><button class="fchip" data-l="warn" aria-pressed="false">주의</button><button class="fchip" data-l="info" aria-pressed="false">정보</button></div>
@@ -830,6 +863,11 @@ body.saving main { padding-bottom:120px; }
             <div class="row"><button class="btn pri" id="verRun">지금 검증</button><button class="btn" id="verUnblock">자동 중지 모두 풀기</button><span class="mut" id="verMsg"></span></div>
             <div class="rep" id="verList"></div>
           </div>
+        </section>
+
+        <section class="card as" id="secRec" data-ic="scan" data-nav="서버 녹화·인식">
+          <button class="as-h" aria-expanded="false"><span class="as-ic"><i data-ic="scan"></i></span><span class="as-t">서버 녹화·인식<small>폰이 대시캠에 붙어 있는 동안 라이브를 서버가 직접 녹화 · 번호판·차·사람 인식</small></span><span class="as-chev"><i data-ic="chevDown"></i></span></button>
+          <div class="as-b"><div class="rep" id="recStat"></div><div class="form"></div></div>
         </section>
 
         <section class="card as" id="secMap" data-ic="route" data-nav="지도">
@@ -970,6 +1008,7 @@ body.saving main { padding-bottom:120px; }
   <button data-tab="live" class="on" aria-current="page"><i data-ic="gauge"></i>실시간</button>
   <button data-tab="trips"><i data-ic="route"></i>주행</button>
   <button data-tab="clips"><i data-ic="film"></i>클립</button>
+  <button data-tab="plates"><i data-ic="scan"></i>인식</button>
   <button data-tab="alerts"><i data-ic="bell"></i>알림<span id="alertBadge2" class="cnt" style="display:none"></span></button>
   <button data-tab="settings" data-admin><i data-ic="sliders"></i>관리</button>
 </nav>
@@ -1065,6 +1104,7 @@ const debounce = (f, ms) => { let t; return (...a) => { clearTimeout(t); t = set
 const P = {
   gauge:'<path d="M12 14l4-4"/><path d="M3.5 18a9 9 0 1117 0"/>',
   route:'<circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M8 19h8.5a3.5 3.5 0 000-7h-9a3.5 3.5 0 010-7H16"/>',
+  scan:'<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><rect x="7" y="9.5" width="10" height="5" rx="1"/>',
   film:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>',
   bell:'<path d="M6 8a6 6 0 1112 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 003.4 0"/>',
   sliders:'<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
@@ -1174,7 +1214,7 @@ const pill = (id, cls, text, short) => {
 
 // ---------- 탭 ----------
 let tab = 'live';
-const TABS = ['live', 'trips', 'clips', 'alerts', 'settings'];
+const TABS = ['live', 'trips', 'clips', 'plates', 'alerts', 'settings'];
 function show(t) {
   if (!TABS.includes(t)) t = 'live';
   tab = t;
@@ -1184,6 +1224,7 @@ function show(t) {
   if (t === 'trips') loadTrips();
   if (t === 'clips') loadClips();
   if (t === 'alerts') loadAlerts();
+  if (t === 'plates') loadPlates();
   if (t === 'settings') loadSettings(); else clearTimeout(sysTimer);
   updateSaveBar();
   store.set('dp.tab', t);
@@ -1361,6 +1402,7 @@ function connect() {
       case 'gps': onGps(o); break;
       case 'status': st.phoneStatus = o; scheduleLive(); break;
       case 'telemetry': st.tele = o.data; $('tele').textContent = JSON.stringify(o.data, null, 1); scheduleLive(); break;
+      case 'plates': addLivePlates(o.list || [], true); break;
       case 'alert':
         toast(o);
         if (!isRead(o)) { unread++; badge(); }
@@ -1738,14 +1780,63 @@ async function loadReport(id) {
   box.querySelectorAll('[data-rclip]').forEach((b) => b.onclick = () => { const c = r.clips.find((x) => (x.front || x.rear).name === b.dataset.rclip); if (c) openClip(c); });
 }
 
+// ======================= 번호판·차 인식 =======================
+let livePl = [];
+function addLivePlates(list, fresh) {
+  for (const p of list.slice().reverse()) if (!livePl.some((x) => x.id === p.id)) livePl.unshift({ ...p, fresh });
+  livePl = livePl.slice(0, 12);
+  $('livePlates').hidden = !livePl.length;
+  $('livePlateRow').innerHTML = livePl.map((p) => `<button class="lpl${p.fresh ? ' new' : ''}" data-t="${+p.ts}" aria-label="${esc(p.plate)} 그때 영상"><img src="/plates-img/${+p.id}.jpg" alt=""><span><b>${esc(p.plate)}</b><br><small>${esc(hhmm(p.ts))}</small></span></button>`).join('');
+  $('livePlateRow').querySelectorAll('[data-t]').forEach((b) => b.onclick = () => { const t = +b.dataset.t; openSim({ from:t - 90, to:t + 90, at:t - 4 }, `번호판 앞뒤 · ${KST(t, true)}`); });
+}
+api('/api/plates?limit=12&from=' + (Math.floor(Date.now() / 1000) - 86400)).then((l) => Array.isArray(l) && addLivePlates(l, false)).catch(() => {});
+let plGroup = false, plTimer = 0;
+const plDays = () => +$('plRange').value;
+async function loadPlates() {
+  const q = $('plQ').value.trim(), d = plDays();
+  const from = d ? Math.floor(Date.now() / 1000) - d * 86400 : 0;
+  const qs = new URLSearchParams({ q, limit:'300', ...(from ? { from:String(from) } : {}), ...(plGroup ? { group:'1' } : {}) });
+  const [rows, st] = await Promise.all([api('/api/plates?' + qs), api('/api/vision/status').catch(() => null)]);
+  if (st && st.recs) $('plStat').textContent = `${st.recording ? '● 서버 녹화 중 · ' : ''}번호판 ${st.plates.n}건(${st.plates.uniq}대)${st.recs.queued ? ` · 분석 대기 ${st.recs.queued}개` : ''}${st.workerAlive ? '' : ' · 인식 작업자 응답 없음'}`;
+  if (!Array.isArray(rows)) { $('plList').innerHTML = `<div class="mut">${esc(rows?.error || '불러오지 못했습니다')}</div>`; return; }
+  if (!rows.length) { $('plList').innerHTML = `<div class="empty mut">${q ? '찾는 번호판이 없습니다' : '아직 인식한 번호판이 없습니다. 서버 녹화가 켜져 있고 폰이 대시캠에 붙어 있으면 1~2분 뒤부터 쌓입니다.'}</div>`; return; }
+  const place = (r) => r.lat != null ? `<a href="https://www.openstreetmap.org/?mlat=${r.lat}&mlon=${r.lon}#map=17/${r.lat}/${r.lon}" target="_blank" rel="noopener">지도</a>` : '';
+  $('plList').innerHTML = plGroup
+    ? rows.map((r) => `<div class="plc"><div class="pshot" data-zoom="${+r.id}"><img src="/plates-img/${+r.id}.jpg" alt="" loading="lazy"></div><div class="pbody"><div class="pnum">${esc(r.plate)}</div><div class="pmeta">${+r.times}번 · 처음 ${esc(KST(r.first, true))} · 마지막 ${esc(KST(r.last, true))}</div><div class="pact"><button class="btn sm" data-q="${esc(r.plate)}">기록 보기</button></div></div></div>`).join('')
+    : rows.map((r) => `<div class="plc"><div class="pshot" data-zoom="${+r.id}"><img src="/plates-img/${+r.id}.jpg" alt="" loading="lazy"></div><div class="pbody"><div class="pnum">${esc(r.plate)}</div>
+        <div class="pmeta">${esc(KST(r.ts, true))} · ${r.side === 'rear' ? '후방' : '전방'} · ${+r.n}장에서 읽음 · <span class="${r.conf < 0.5 ? 'low' : ''}">확신 ${Math.round(r.conf * 100)}%</span> ${place(r)}</div>
+        <div class="pact"><button class="btn sm pri" data-sim="${+r.ts}">그때 영상</button><button class="btn sm" data-zoom="${+r.id}">장면</button>${ROLE === 'admin' ? `<button class="btn sm" data-del="${+r.id}" aria-label="잘못 읽은 것 지우기">지우기</button>` : ''}</div></div></div>`).join('');
+  $('plList').querySelectorAll('[data-sim]').forEach((b) => b.onclick = () => { const t = +b.dataset.sim; openSim({ from:t - 90, to:t + 90, at:t - 4 }, `번호판 앞뒤 · ${KST(t, true)}`); });
+  $('plList').querySelectorAll('[data-zoom]').forEach((b) => b.onclick = () => plZoom(+b.dataset.zoom));
+  $('plList').querySelectorAll('[data-q]').forEach((b) => b.onclick = () => { $('plQ').value = b.dataset.q; plGroup = false; $('plGroup').setAttribute('aria-pressed', 'false'); loadPlates(); });
+  $('plList').querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => { if (!confirm('이 번호판 기록을 지울까요?')) return; await api('/api/plates/' + b.dataset.del, { method:'DELETE' }); loadPlates(); });
+}
+function plZoom(id) {
+  const w = window.open('', '_blank'); if (!w) return;
+  w.document.title = '번호판 장면'; const im = w.document.createElement('img'); im.src = `/plates-img/${id}f.jpg`; im.style.maxWidth = '100%'; w.document.body.style.margin = '0'; w.document.body.style.background = '#000'; w.document.body.appendChild(im);
+}
+$('plQ').oninput = () => { clearTimeout(plTimer); plTimer = setTimeout(loadPlates, 300); };
+$('plRange').onchange = loadPlates;
+$('plGroup').onclick = () => { plGroup = !plGroup; $('plGroup').setAttribute('aria-pressed', String(plGroup)); loadPlates(); };
+async function loadRecStat() {
+  const st = await api('/api/vision/status').catch(() => null); if (!st || !st.recs) return;
+  const gb = (b) => (b / 1e9).toFixed(1) + 'GB';
+  const kv = (k, v) => `<div class="kv"><span class="mut">${k}</span><b>${v}</b></div>`;
+  $('recStat').innerHTML = kv('지금', st.recording ? '● 녹화 중' : '대기(폰이 대시캠에 붙으면 시작)')
+    + kv('서버 녹화', `${st.recs.n}개 · ${gb(st.recs.bytes)}${st.recs.first ? ` · ${esc(KST(st.recs.first, true))} ~ ${esc(KST(st.recs.last, true))}` : ''}`)
+    + kv('인식 작업자', st.workerAlive ? `동작 중 · 대기 ${st.recs.queued || 0}개${st.recs.failed ? ` · 실패 ${st.recs.failed}개` : ''}` : '응답 없음(vision 컨테이너 확인)')
+    + kv('번호판', `${st.plates.n}건 · ${st.plates.uniq}대`)
+    + (st.lastError ? kv('마지막 오류', esc(st.lastError.error)) : '');
+}
+
 // ======================= 주행 시뮬레이터 =======================
 // 서버의 /api/replay(위치·속도·방향, 대시캠·폰 상태 이력, 이벤트, 클립)를 한 시계에 맞춰 재생한다.
 //  영상이 있는 구간은 영상 시각이 시계가 되고, 없는 구간은 타이머로 진행(지도·상태는 계속 바뀜)
-const SIM = { d:null, t:0, t0:0, t1:0, play:false, rate:1, side:'front', follow:true, map:null, mk:null, clip:null, last:0, raf:0, durs:{} };
+const SIM = { d:null, t:0, t0:0, t1:0, play:false, rate:1, side:'front', follow:true, map:null, mk:null, clip:null, last:0, raf:0, durs:{}, bad:new Set() };
 const TELE_LABEL = { getdvrstate:'녹화', getsdstate:'SD 카드', getgpsstatus:'GPS', getsatelitestatus:'위성', getadasattr:'ADAS 설정', getusbsupplystate:'전원',
   getparkingattr:'주차 감시', getparkingwire:'주차 배선', getbacksensor:'후방 카메라', gettpmsinfo:'TPMS', getedogattr:'단속 안내', getdeviceattr:'기기', getspeedunit:'속도 단위', getAllMenu:'메뉴', phone:'폰 기능' };
 const TELE_ORDER = ['phone', 'getadasattr', 'getdvrstate', 'getgpsstatus', 'getsatelitestatus', 'gettpmsinfo', 'getusbsupplystate', 'getparkingattr', 'getsdstate', 'getbacksensor', 'getedogattr', 'getparkingwire', 'getdeviceattr', 'getspeedunit', 'getAllMenu'];
-const EVCOL = { EV:'#f43f5e', PA:'#f59e0b', brake:'#f43f5e', accel:'#fb923c', speed:'#facc15', person:'#a78bfa', critical:'#f43f5e', warn:'#f59e0b', info:'#60a5fa' };
+const EVCOL = { plate:'#22d3ee', EV:'#f43f5e', PA:'#f59e0b', brake:'#f43f5e', accel:'#fb923c', speed:'#facc15', person:'#a78bfa', critical:'#f43f5e', warn:'#f59e0b', info:'#60a5fa' };
 const bsearch = (arr, t, get) => { let lo = 0, hi = arr.length - 1, r = -1; while (lo <= hi) { const m = (lo + hi) >> 1; if (get(arr[m]) <= t) { r = m; lo = m + 1; } else hi = m - 1; } return r; };
 const dirName = (b) => b == null ? '' : ['북', '북동', '동', '남동', '남', '남서', '서', '북서'][Math.round(((b % 360) + 360) % 360 / 45) % 8];
 function simGps(t) {
@@ -1755,11 +1846,14 @@ function simGps(t) {
   if (b && b[0] - a[0] <= 6) { const f = (t - a[0]) / (b[0] - a[0]); return { lat:a[1] + (b[1] - a[1]) * f, lon:a[2] + (b[2] - a[2]) * f, kmh:a[3] == null || b[3] == null ? a[3] : a[3] + (b[3] - a[3]) * f, b:a[4] ?? b[4] }; }
   return { lat:a[1], lon:a[2], kmh:t - a[0] > 6 ? null : a[3], b:a[4], stale:t - a[0] > 6 };
 }
-const simDur = (c) => SIM.durs[c.ts] || 60;
+const simDur = (c) => c.dur || SIM.durs[c.ts] || 60;
+// 같은 시각에 서버 녹화와 업로드 클립이 둘 다 있으면 서버 녹화(끊김 없이 이어짐)를 쓴다
 function simClipAt(t, side) {
-  for (let i = SIM.d.clips.length - 1; i >= 0; i--) { const c = SIM.d.clips[i]; if (c[side]?.server && c.ts <= t && t < c.ts + simDur(c)) return c; }
-  return null;
+  let hit = null;
+  for (let i = SIM.d.clips.length - 1; i >= 0; i--) { const c = SIM.d.clips[i]; if (c[side]?.server && !SIM.bad.has(c[side].url || c[side].name) && c.ts <= t && t < c.ts + simDur(c)) { if (c[side].rec) return c; hit = hit || c; } }
+  return hit;
 }
+const simKind = (c) => KIND[c.kind] || '서버 녹화';
 const SIMV = { front:'sV', rear:'sVR' };
 function simTeleAt(t) {
   const out = {};
@@ -1779,7 +1873,13 @@ function simRenderState(t) {
   const now = simTeleAt(t), g = simGps(t);
   const groups = {};
   for (const [k, o] of Object.entries(now)) { const [pre, ...rest] = k.split('.'); const name = rest.filter((x) => x !== 'Result').join('.') || pre; (groups[pre] ||= []).push([name, o]); }
-  const rows = [['위치', g ? `${g.lat.toFixed(5)}, ${g.lon.toFixed(5)}${g.stale ? ' <span class="mut">(GPS 끊김)</span>' : ''}` : '기록 없음'], ['속도', g?.kmh == null ? '-' : `${Math.round(g.kmh)} km/h`], ['방향', g?.b == null ? '-' : `${dirName(g.b)} (${g.b}°)`]];
+  const near = (SIM.d.plates || []).filter((p) => Math.abs(p.ts - t) <= 4);
+  const oi = bsearch(SIM.d.objs || [], t, (o) => o[0]); const ob = oi >= 0 && t - SIM.d.objs[oi][0] < 2 ? SIM.d.objs[oi] : null;
+  const OBJN = ['사람', '승용차', '트럭', '버스', '이륜차', '자전거'];
+  const pre = [];
+  if (near.length) pre.push(['보이는 번호판', near.map((p) => `<span class="chg">${esc(p.plate)}</span>`).join(' · ')]);
+  if (SIM.d.objs?.length) pre.push(['주변', ob ? OBJN.map((n, i) => ob[2 + i] ? `${n} ${ob[2 + i]}` : '').filter(Boolean).join(' · ') || '-' : '-']);
+  const rows = [...pre, ['위치', g ? `${g.lat.toFixed(5)}, ${g.lon.toFixed(5)}${g.stale ? ' <span class="mut">(GPS 끊김)</span>' : ''}` : '기록 없음'], ['속도', g?.kmh == null ? '-' : `${Math.round(g.kmh)} km/h`], ['방향', g?.b == null ? '-' : `${dirName(g.b)} (${g.b}°)`]];
   const order = [...TELE_ORDER.filter((x) => groups[x]), ...Object.keys(groups).filter((x) => !TELE_ORDER.includes(x)).sort()];
   for (const pre of order) {
     let items = groups[pre];
@@ -1805,20 +1905,20 @@ function simSetVideo(t, force) {
     const name = c[side].name, want = t - c.ts;
     if (SIM.cur[side]?.name !== name) {
       SIM.cur[side] = { name, c };
-      v.src = '/clips/' + encodeURIComponent(name);
+      v.src = c[side].url || '/clips/' + encodeURIComponent(name);
       v.onloadedmetadata = () => { if (side === 'front' || !simClipAt(SIM.t, 'front')) { if (isFinite(v.duration) && v.duration > 1 && Math.abs((SIM.durs[c.ts] || 0) - v.duration) > 0.5) { SIM.durs[c.ts] = Math.max(SIM.durs[c.ts] || 0, v.duration); simDrawTl(); } } v.currentTime = Math.max(0, SIM.t - c.ts); v.playbackRate = Math.min(16, SIM.rate); if (SIM.play) v.play().catch(() => {}); };
       v.onended = () => { SIM.cur[side] = null; };
-      v.onerror = () => { SIM.cur[side] = { name, c, bad:true }; box.classList.add('nov'); box.querySelector('.svn').textContent = '브라우저에서 재생 안 됨(H.265)'; };
+      v.onerror = () => { SIM.cur[side] = { name, c, bad:true }; if (c[side].rec) { SIM.bad.add(name); SIM.cur[side] = null; return; } box.classList.add('nov'); box.querySelector('.svn').textContent = '브라우저에서 재생 안 됨(H.265)'; };
     } else if (!SIM.cur[side].bad && (force || Math.abs(v.currentTime - want) > (SIM.rate > 2 ? 2.5 : 1.2))) { if (v.readyState >= 1) v.currentTime = Math.max(0, want); }
     if (SIM.cur[side].bad) continue;
     v.playbackRate = Math.min(16, SIM.rate);
     if (SIM.play && v.paused && v.readyState >= 2) v.play().catch(() => {});
     if (!SIM.play && !v.paused) v.pause();
-    msg.push(`${side === 'front' ? '전방' : '후방'}${c[side].lite ? ' 720p' : ''}`);
+    msg.push(`${side === 'front' ? '전방' : '후방'}${c[side].rec ? '' : c[side].lite ? ' 720p' : ''}`);
     if (!SIM.kindMsg) SIM.kindMsg = KIND[c.kind];
   }
   const c0 = simClipAt(t, 'front') || simClipAt(t, 'rear');
-  $('sMsg').textContent = any ? `${KIND[c0.kind]} · ${msg.join(' + ')}` : '이 시각 영상 없음';
+  $('sMsg').textContent = any ? `${simKind(c0)} · ${msg.join(' + ')}` : '이 시각 영상 없음';
 }
 function simMaster() {   // 시계를 맡을 영상: 재생 중인 전방, 없으면 후방
   for (const side of ['front', 'rear']) { const cu = SIM.cur[side], v = $(SIMV[side]); if (cu && !cu.bad && !v.paused && v.readyState >= 2) return cu.c.ts + v.currentTime; }
@@ -1853,11 +1953,15 @@ async function openSim(q, title) {
   $('sim').classList.add('on'); $('sTitle').textContent = title || '주행 시뮬레이터'; $('sMsg').textContent = '불러오는 중…';
   const d = await api('/api/replay?' + new URLSearchParams(q));
   if (!d || !Array.isArray(d.gps)) { $('sMsg').textContent = d?.error || '불러오지 못했습니다'; return; }
-  SIM.d = d; SIM.durs = {}; SIM.cur = { front:null, rear:null }; SIM.lastState = 0;
+  // 서버 녹화 조각을 클립처럼 끼워 넣는다(전방/후방 중 녹화한 쪽)
+  for (const r of d.recs || []) d.clips.push({ ts:r.ts, dur:r.dur, kind:'LV', [r.side]:{ name:r.url, url:r.url, server:true, rec:true } });
+  d.clips.sort((a, b) => a.ts - b.ts);
+  SIM.d = d; SIM.durs = {}; SIM.cur = { front:null, rear:null }; SIM.lastState = 0; SIM.bad = new Set();
   const ts = [...d.gps.map((p) => p[0]), ...d.clips.map((c) => c.ts)];
-  SIM.t0 = ts.length ? Math.max(d.from, Math.min(...ts) - 5) : d.from; SIM.t1 = ts.length ? Math.min(d.to, Math.max(...ts, ...d.clips.map((c) => c.ts + 60)) + 5) : d.to;
+  SIM.t0 = ts.length ? Math.max(d.from, Math.min(...ts) - 5) : d.from; SIM.t1 = ts.length ? Math.min(d.to, Math.max(...ts, ...d.clips.map((c) => c.ts + (c.dur || 60))) + 5) : d.to;
   SIM.ev = [
-    ...d.clips.filter((c) => c.kind !== 'NO').map((c) => ({ ts:c.ts, title:`${KIND[c.kind]} 녹화`, color:EVCOL[c.kind] })),
+    ...d.clips.filter((c) => c.kind === 'EV' || c.kind === 'PA').map((c) => ({ ts:c.ts, title:`${KIND[c.kind]} 녹화`, color:EVCOL[c.kind] })),
+    ...(d.plates || []).map((p) => ({ ts:p.ts, title:`번호판 ${p.plate}`, color:EVCOL.plate, plate:p })),
     ...d.harsh.map(([ts, type, title]) => ({ ts, title, color:EVCOL[type] })),
     ...d.snaps.map((x) => ({ ts:x.ts, title:`사람 ${x.persons}${x.vehicles ? ` · 차 ${x.vehicles}` : ''} 감지`, color:EVCOL.person })),
     ...d.events.filter((e) => !['clip'].includes(e.type)).map((e) => ({ ts:e.ts, title:e.title, color:EVCOL[e.level] || EVCOL.info })),
@@ -1871,9 +1975,9 @@ async function openSim(q, title) {
   if (ll.length) { L.polyline(ll, { color:'#3d8bff', weight:4, opacity:.75 }).addTo(SIM.line); SIM.map.fitBounds(L.latLngBounds(ll).pad(0.15)); }
   for (const e of SIM.ev) { const g = simGps(e.ts); if (g && !g.stale) L.circleMarker([g.lat, g.lon], { radius:5, color:'#fff', weight:1.5, fillColor:e.color, fillOpacity:1 }).bindTooltip(`${KST(e.ts)} ${esc(e.title)}`).addTo(SIM.line); }
   setTimeout(() => SIM.map.invalidateSize(), 50);
-  $('sEvents').innerHTML = SIM.ev.map((e) => `<div class="kv" data-t="${e.ts}"><span><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${e.color};margin-right:6px"></i>${esc(KST(e.ts))}</span><span>${esc(e.title)}</span></div>`).join('') || '<div class="mut">이벤트 없음</div>';
+  $('sEvents').innerHTML = SIM.ev.map((e) => `<div class="kv" data-t="${e.ts}"><span><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${e.color};margin-right:6px"></i>${esc(KST(e.ts))}</span><span>${e.plate ? `<img src="/plates-img/${+e.plate.id}.jpg" alt="" loading="lazy" style="height:20px;vertical-align:middle;margin-right:6px;border-radius:3px">` : ''}${esc(e.title)}</span></div>`).join('') || '<div class="mut">이벤트 없음</div>';
   $('sEvents').querySelectorAll('[data-t]').forEach((el) => el.onclick = () => simSeek(+el.dataset.t - 5));
-  $('sMsg').textContent = `${d.gps.length ? '' : '위치 기록 없음 · '}영상 전방 ${d.clips.filter((c) => c.front?.server).length} · 후방 ${d.clips.filter((c) => c.rear?.server).length}개 · 이벤트 ${SIM.ev.length}개`;
+  $('sMsg').textContent = `${d.gps.length ? '' : '위치 기록 없음 · '}${(d.recs || []).length ? `서버 녹화 ${d.recs.length}조각 · ` : ''}영상 전방 ${d.clips.filter((c) => c.front?.server).length} · 후방 ${d.clips.filter((c) => c.rear?.server).length}개 · 번호판 ${(d.plates || []).length} · 이벤트 ${SIM.ev.length}개`;
   simDrawTl(); simSeek(q.at ? +q.at : SIM.t0);
   cancelAnimationFrame(SIM.raf); SIM.last = 0; SIM.raf = requestAnimationFrame(simTick);
   simPlay(true);
@@ -2355,6 +2459,19 @@ const SECTIONS = {
     ['retainDaysNormal', '일반 클립 보존 (일)', 'number', null, null, { min:1, max:3650 }], ['retainDaysEvent', '충격·주차 클립 보존 (일)', 'number', null, null, { min:1, max:3650 }],
     ['retainDaysGps', '위치 기록 보존 (일)', 'number', null, null, { min:1, max:36500 }], ['maxClipsGb', '클립 전체 용량 상한 (GB, 0=무제한)', 'number', null, null, { min:0, max:100000 }],
   ],
+  secRec: [
+    ['liveRec', '서버 상시 녹화', 'bool', null, '켜면 폰은 녹화 파일을 올리지 않고, 서버가 라이브 화면을 그대로 1분씩 녹화합니다(LTE로 라이브가 계속 흐름). 원본이 필요하면 클립에서 \'폰에서 가져오기\'.'],
+    ['liveRecSide', '녹화할 화면', 'select', [['front', '전방'], ['rear', '후방']], 'A810 라이브는 한 번에 한 화면만 나옵니다. 웹에서 반대쪽 라이브를 보는 동안은 그 화면이 녹화됩니다.'],
+    ['liveRecDays', '서버 녹화 보존 (일)', 'number', null, null, { min:1, max:3650 }],
+    ['liveRecMaxGb', '서버 녹화 용량 상한 (GB, 0=무제한)', 'number', null, '넘으면 오래된 것부터 지웁니다.', { min:0, max:100000 }],
+    ['vision', '인식 켜기', 'bool', null, '서버(vision 컨테이너, CPU 2개까지)가 녹화 조각마다 번호판·차·사람을 찾습니다.'],
+    ['visionPlates', '번호판 인식', 'bool'], ['visionObjects', '차·이륜차·사람 수 세기', 'bool'],
+    ['visionFps', '번호판 분석 장수 (초당)', 'number', null, '높일수록 스쳐 가는 번호판을 더 잡지만 CPU를 더 씁니다. 차·사람 수는 초당 1장.', { min:1, max:10 }],
+    ['plateMinConf', '번호판 최소 확신도 (%)', 'number', null, '낮추면 더 많이 남기지만 잘못 읽은 것도 늘어납니다.', { min:5, max:95 }],
+    ['plateDays', '번호판 기록 보존 (일)', 'number', null, null, { min:1, max:3650 }],
+    ['followAlert', '따라오는 차 알림', 'bool', null, '같은 번호판이 30분 안에 따로 3번 넘게, 10분 넘는 동안, 3km 넘게 떨어진 곳에서 보이면 알립니다. 내 차(운행기록부 번호)는 인식에서 뺍니다.'],
+    ['recGapAlert', '서버 녹화 끊김 알림', 'bool', null, '녹화 중인데 3분 넘게 새 녹화가 없으면(폰 LTE·대시캠 라이브 문제) 알립니다.'],
+  ],
   secMap: [
     ['replaySpeedKmh', '시뮬레이터 과속 표시 (km/h)', 'number', null, '주행 시뮬레이터에서 이 속도를 넘은 구간을 \'과속\' 이벤트로 표시합니다. 0이면 표시 안 함.', { min:0, max:250 }],
     ['mapCacheMb', '지도 캐시 상한 (MB)', 'number', null, 'OpenStreetMap 타일(API 키 없음)을 서버가 받아 7일 이상 보관합니다. 넘으면 오래 안 본 것부터 지웁니다.', { min:50, max:100000 }],
@@ -2621,6 +2738,7 @@ $('pdCopy').onclick = async () => {
 $('pdCrashClear').onclick = async () => { await api('/api/admin/phone/crashes', { method:'DELETE' }); loadPhoneDiag(); };
 
 async function loadSettings() {
+  if (ROLE === 'admin') loadRecStat().catch(() => {});
   if (!fenceMap) {
     fenceMap = makeMap('fenceMap'); fenceLayer = L.layerGroup().addTo(fenceMap);
     pick = L.circle([0, 0], { radius:0, color:'#3b8bff', dashArray:'4 4' }).addTo(fenceMap);

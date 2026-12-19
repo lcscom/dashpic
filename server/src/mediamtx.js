@@ -5,9 +5,12 @@ function create({ env, log }) {
   const api = env.MEDIAMTX_API || 'http://mediamtx:9997';
   const tunnelHost = env.TUNNEL_HOST || 'hub';
   let pendingTimer = null;
+  let rec = false, last = null;   // 서버 상시 녹화 중인지(cam 경로를 늘 당기며 1분 조각으로 녹화)
 
   async function setPath(name, source) {
-    const body = JSON.stringify({ source, rtspTransport: 'tcp', sourceOnDemand: true, sourceOnDemandStartTimeout: '20s', sourceOnDemandCloseAfter: '15s' });
+    const recHere = rec && name === 'cam';
+    const body = JSON.stringify({ source, rtspTransport: 'tcp', sourceOnDemand: !recHere, sourceOnDemandStartTimeout: '20s', sourceOnDemandCloseAfter: '15s',
+      record: recHere, recordPath: '/recordings/%path/%Y-%m-%d_%H-%M-%S-%f', recordFormat: 'fmp4', recordPartDuration: '1s', recordSegmentDuration: '60s', recordDeleteAfter: '0s' });
     let r = await fetch(`${api}/v3/config/paths/patch/${name}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(5000) });
     if (r.status === 404 || r.status === 400) r = await fetch(`${api}/v3/config/paths/add/${name}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(5000) });
     if (!r.ok) throw new Error(`${name}: HTTP ${r.status} ${await r.text().catch(() => '')}`);
@@ -15,7 +18,7 @@ function create({ env, log }) {
 
   /** 설정을 적용. MediaMTX가 아직 안 떠 있으면 10초마다 재시도 */
   async function apply(s) {
-    clearTimeout(pendingTimer);
+    clearTimeout(pendingTimer); last = s;
     const base = `rtsp://${tunnelHost}:${env.RTSP_TUNNEL_PORT}`;
     try {
       await setPath('cam', base + s.livePath);
@@ -37,6 +40,13 @@ function create({ env, log }) {
       if (hosts.length) log('WebRTC 주소 적용', hosts.join(', '));
     } catch { hostTimer = setTimeout(() => setWebrtcHosts(hosts), 15000); }
   }
-  return { apply, setWebrtcHosts, stop: () => { clearTimeout(pendingTimer); clearTimeout(hostTimer); } };
+  /** 서버 녹화 켜고 끄기: 켜면 시청자가 없어도 폰 터널로 계속 당겨 녹화한다 */
+  async function setRecording(on, s) {
+    if (on === rec && s === last) return false;
+    rec = !!on; await apply(s || last);
+    log(rec ? '서버 녹화 시작(라이브를 그대로 1분 조각으로 저장)' : '서버 녹화 멈춤');
+    return true;
+  }
+  return { apply, setRecording, recording: () => rec, setWebrtcHosts, stop: () => { clearTimeout(pendingTimer); clearTimeout(hostTimer); } };
 }
 module.exports = { create };

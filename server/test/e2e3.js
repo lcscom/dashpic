@@ -35,8 +35,8 @@ const jsonb = (o) => ({ body: JSON.stringify(o), headers: { 'content-type': 'app
     const ws = new WebSocket(BASE.replace('http', 'ws') + '/agent', { headers: { authorization: 'Bearer ' + token } });
     ws.on('message', (d, bin) => { if (!bin) msgs.push(JSON.parse(d)); });
     await new Promise((ok) => ws.on('open', ok)); await sleep(200);
-    assert(msgs.some((m) => m.t === 'config' && m.uploadPolicy === 'events')); console.log('OK 연결 시 폰 설정 전달');
-    r = await req('PUT', '/api/admin/settings', jsonb({ phone: { uploadPolicy: 'all', dailyCapMb: 500 } })); assert.strictEqual(r.code, 200);
+    assert(msgs.some((m) => m.t === 'config' && m.uploadPolicy === 'none' && m.serverRec === true), '서버 상시 녹화(기본)면 폰은 올리지 않음'); console.log('OK 연결 시 폰 설정 전달');
+    r = await req('PUT', '/api/admin/settings', jsonb({ liveRec: false, phone: { uploadPolicy: 'all', dailyCapMb: 500 } })); assert.strictEqual(r.code, 200);
     await sleep(200);
     const last = msgs.filter((m) => m.t === 'config').at(-1); assert(last.uploadPolicy === 'all' && last.dailyCapMb === 500 && last.downloadNormal === false);
     console.log('OK 설정 변경 즉시 폰에 반영(나머지 값 유지)');

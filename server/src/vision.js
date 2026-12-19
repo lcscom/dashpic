@@ -1,0 +1,243 @@
+'use strict';
+// 서버 상시 녹화 + 인식
+//  - MediaMTX가 폰이 중계하는 라이브를 1분 조각(fMP4)으로 data/rec/<경로>/ 에 녹화한다(원본 파일 업로드 없음)
+//  - 여기서는 그 조각을 목록(recs)에 올리고, 인식 작업자(vision 컨테이너)에게 하나씩 넘기고,
+//    결과(번호판·사물 수)를 저장하고, 보존 기간·용량을 지킨다.
+const fs = require('fs'), path = require('path'), crypto = require('crypto'), cp = require('child_process');
+
+const SEG_RE = /^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(?:-\d+)?\.mp4$/;
+const OBJ_KEYS = ['person', 'car', 'truck', 'bus', 'moto', 'bike'];
+
+function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), probe, alerts = null, broadcast = () => {} }) {
+  const recDir = path.join(env.DATA_DIR, 'rec');
+  const plateDir = path.join(env.DATA_DIR, 'plates');
+  const ctlDir = path.join(env.DATA_DIR, 'control');
+  for (const d of [recDir, plateDir, ctlDir]) fs.mkdirSync(d, { recursive: true });
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS recs (
+      file TEXT PRIMARY KEY, side TEXT NOT NULL, ts INTEGER NOT NULL, dur REAL NOT NULL, size INTEGER NOT NULL,
+      state INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0, at INTEGER, err TEXT, plates INTEGER, objs TEXT);
+    CREATE INDEX IF NOT EXISTS recs_ts ON recs(ts);
+    CREATE INDEX IF NOT EXISTS recs_state ON recs(state, ts);
+    CREATE TABLE IF NOT EXISTS plates (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, plate TEXT NOT NULL, conf REAL NOT NULL, n INTEGER NOT NULL,
+      raw TEXT, side TEXT, file TEXT, lat REAL, lon REAL, img INTEGER NOT NULL DEFAULT 0);
+    CREATE INDEX IF NOT EXISTS plates_ts ON plates(ts);
+    CREATE INDEX IF NOT EXISTS plates_plate ON plates(plate, ts);
+    CREATE TABLE IF NOT EXISTS objs (ts INTEGER NOT NULL, side TEXT NOT NULL, person INTEGER, car INTEGER, truck INTEGER, bus INTEGER, moto INTEGER, bike INTEGER, PRIMARY KEY (ts, side));
+  `);
+
+  // 인식 작업자가 쓸 비밀 값(데이터 폴더에 두어 vision 컨테이너가 읽는다)
+  const tokFile = path.join(ctlDir, 'vision.token');
+  let token = '';
+  try { token = fs.readFileSync(tokFile, 'utf8').trim(); } catch {}
+  if (!/^[0-9a-f]{64}$/.test(token)) { token = crypto.randomBytes(32).toString('hex'); fs.writeFileSync(tokFile, token + '\n', { mode: 0o644 }); }
+  const checkToken = (t) => typeof t === 'string' && t.length === token.length && crypto.timingSafeEqual(Buffer.from(t), Buffer.from(token));
+
+  const status = { worker: null, lastDone: null, lastError: null };
+  const sideOf = (dir) => (dir === 'cam2' ? 'rear' : 'front');
+  let sideHint = () => 'front';   // 녹화 중인 화면(전방/후방): server.js가 알려 줌
+
+  const probeDur = probe || ((file) => {
+    try {
+      const out = cp.execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file], { timeout: 15000 }).toString().trim();
+      const d = parseFloat(out); return Number.isFinite(d) && d > 0 ? d : null;
+    } catch { return null; }
+  });
+
+  /** 끝난 조각을 목록에 올림. 녹화 중인 맨 마지막 조각은 다음 조각이 생기거나 90초 동안 안 바뀌면 끝난 것으로 본다 */
+  function scan() {
+    const ins = db.prepare('INSERT OR IGNORE INTO recs (file, side, ts, dur, size) VALUES (?, ?, ?, ?, ?)');
+    const has = db.prepare('SELECT 1 FROM recs WHERE file = ?');
+    let added = 0;
+    for (const dir of safeList(recDir)) {
+      const full = path.join(recDir, dir);
+      let names; try { if (!fs.statSync(full).isDirectory()) continue; names = fs.readdirSync(full).filter((n) => SEG_RE.test(n)).sort(); } catch { continue; }
+      names.forEach((n, i) => {
+        const rel = `${dir}/${n}`;
+        if (has.get(rel)) return;
+        let st; try { st = fs.statSync(path.join(full, n)); } catch { return; }
+        const age = Date.now() / 1000 - st.mtimeMs / 1000;
+        const last = i === names.length - 1;
+        if (age < 8 || (last && age < 90)) return;
+        if (st.size < 2048) { if (age > 600) try { fs.unlinkSync(path.join(full, n)); } catch {} return; }
+        const dur = probeDur(path.join(full, n)); if (!dur) { if (age > 600) ins.run(rel, sideOf(dir), Math.floor(st.mtimeMs / 1000 - 60), 0, st.size); return; }
+        // 시작 시각 = 마지막 기록 시각 − 길이 (컨테이너 시간대와 무관)
+        ins.run(rel, dir === 'cam' ? sideHint() : sideOf(dir), Math.round(st.mtimeMs / 1000 - dur), dur, st.size); added++;
+      });
+    }
+    return added;
+  }
+  function safeList(d) { try { return fs.readdirSync(d); } catch { return []; } }
+  /** 가장 최근 녹화 조각이 마지막으로 바뀐 뒤 지난 초(녹화가 끊겼는지) */
+  function lastWriteAge() {
+    let newest = 0;
+    for (const dir of safeList(recDir)) for (const n of safeList(path.join(recDir, dir))) { try { newest = Math.max(newest, fs.statSync(path.join(recDir, dir, n)).mtimeMs); } catch {} }
+    return newest ? Date.now() / 1000 - newest / 1000 : Infinity;
+  }
+
+  /** 작업자에게 다음 조각: 새 것 중 가장 오래된 것(밀리지 않게), 멈춘 작업은 10분 뒤 다시 */
+  function next() {
+    const c = cfg();
+    if (!c.vision) return null;
+    const t = now();
+    // 밀리면(30개 넘게 대기) 최신 것부터: 지금 막 지나간 차를 먼저 찾고, 오래된 것은 한가할 때
+    const queued = db.prepare('SELECT COUNT(*) AS n FROM recs WHERE state = 0 AND dur > 0').get().n;
+    const r = db.prepare(`SELECT * FROM recs WHERE dur > 0 AND ((state = 0) OR (state = 1 AND at < ? AND tries < 3)) ORDER BY ts ${queued > 30 ? 'DESC' : ''} LIMIT 1`).get(t - 600);
+    status.worker = t;
+    if (!r) return null;
+    db.prepare('UPDATE recs SET state = 1, at = ?, tries = tries + 1 WHERE file = ?').run(t, r.file);
+    return { file: 'rec/' + r.file, id: r.file, side: r.side, ts: r.ts, dur: r.dur, fps: c.visionFps, objects: c.visionObjects, plates: c.visionPlates, minConf: c.plateMinConf / 100 };
+  }
+
+  const gpsAt = db.prepare('SELECT lat, lon FROM gps WHERE fix = 1 AND ts BETWEEN ? AND ? ORDER BY ABS(ts - ?) LIMIT 1');
+  /** 작업자 결과 저장 */
+  function done(o) {
+    const r = db.prepare('SELECT * FROM recs WHERE file = ?').get(String(o.id || ''));
+    if (!r) return { ok: false, error: '조각 없음' };
+    const t = now();
+    if (o.error) {
+      db.prepare('UPDATE recs SET state = CASE WHEN tries >= 3 THEN 3 ELSE 0 END, err = ?, at = ? WHERE file = ?').run(String(o.error).slice(0, 300), t, r.file);
+      status.lastError = { at: t, file: r.file, error: String(o.error).slice(0, 300) };
+      return { ok: true };
+    }
+    const plates = Array.isArray(o.plates) ? o.plates.slice(0, 200) : [];
+    const objs = Array.isArray(o.objs) ? o.objs.slice(0, 7200) : [];
+    const insP = db.prepare('INSERT INTO plates (ts, plate, conf, n, raw, side, file, lat, lon, img) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    const prevSeen = db.prepare('SELECT id, conf, n FROM plates WHERE plate = ? AND ts BETWEEN ? AND ? ORDER BY ts DESC LIMIT 1');
+    const own = normPlate(cfg().logbookPlate);
+    const fresh = [];
+    const insO = db.prepare('INSERT OR REPLACE INTO objs (ts, side, person, car, truck, bus, moto, bike) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+    db.exec('BEGIN');
+    try {
+      for (const x of objs) {
+        if (!Array.isArray(x) || !Number.isFinite(+x[0])) continue;
+        const c = x[1] || {}; const v = OBJ_KEYS.map((k) => Math.max(0, Math.min(99, Math.floor(+c[k] || 0))));
+        if (v.some((n) => n > 0)) insO.run(Math.round(+x[0]), r.side, ...v);
+      }
+      let n = 0;
+      for (const p of plates) {
+        const plate = String(p.plate || ''); if (!/^[가-힣]{0,2}\d{2,3}[가-힣]\d{4}$/.test(plate)) continue;
+        if (own && (plate === own || plate.endsWith(own) || own.endsWith(plate))) continue;   // 내 차(운행기록부 번호) — 후방·반사로 보이는 것
+        const ts = Math.round(+p.t || r.ts); const g = gpsAt.get(ts - 10, ts + 10, ts) || {};
+        const hasImg = typeof p.img === 'string' && p.img.length < 400000;
+        // 1분 조각 경계에 걸친 같은 차: 90초 안에 이미 있으면 합친다(더 확실하면 사진도 바꿈)
+        const dup = prevSeen.get(plate, ts - 90, ts + 90);
+        if (dup) {
+          db.prepare('UPDATE plates SET n = n + ?, conf = MAX(conf, ?) WHERE id = ?').run(Math.max(1, Math.floor(+p.n || 1)), Math.max(0, Math.min(1, +p.conf || 0)), dup.id);
+          if (hasImg && (+p.conf || 0) > dup.conf) writeImgs(dup.id, ts, p);
+          continue;
+        }
+        const id = insP.run(ts, plate, Math.max(0, Math.min(1, +p.conf || 0)), Math.max(1, Math.floor(+p.n || 1)), String(p.raw || '').slice(0, 40), r.side, r.file, g.lat ?? null, g.lon ?? null, hasImg ? 1 : 0).lastInsertRowid;
+        if (hasImg) writeImgs(id, ts, p);
+        fresh.push({ id: Number(id), ts, plate, conf: +p.conf || 0, lat: g.lat ?? null, lon: g.lon ?? null });
+        n++;
+      }
+      const sum = {}; for (const x of objs) for (const k of OBJ_KEYS) sum[k] = Math.max(sum[k] || 0, +(x[1] || {})[k] || 0);
+      db.prepare('UPDATE recs SET state = 2, at = ?, err = NULL, plates = ?, objs = ? WHERE file = ?').run(t, n, JSON.stringify(sum), r.file);
+      db.exec('COMMIT');
+      status.lastDone = { at: t, file: r.file, plates: n };
+      if (fresh.length) { try { afterPlates(fresh); } catch (e) { log('번호판 후처리 오류', e.message); } }
+      return { ok: true, plates: n };
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+  }
+
+  function writeImgs(id, ts, p) {
+    const day = new Date((ts + 9 * 3600) * 1000).toISOString().slice(0, 10);
+    fs.mkdirSync(path.join(plateDir, day), { recursive: true });
+    if (typeof p.img === 'string' && p.img.length < 400000) fs.writeFileSync(path.join(plateDir, day, `${id}.jpg`), Buffer.from(p.img, 'base64'));
+    if (typeof p.frame === 'string' && p.frame.length < 1500000) fs.writeFileSync(path.join(plateDir, day, `${id}f.jpg`), Buffer.from(p.frame, 'base64'));
+    db.prepare('UPDATE plates SET img = 1 WHERE id = ?').run(id);
+  }
+
+  const followSent = new Map();
+  /** 새로 본 번호판 뒤처리: 실시간 화면에 알림 · 충격 알림에 주변 번호판 붙이기 · 따라오는 차 감지 */
+  function afterPlates(fresh) {
+    broadcast({ t: 'plates', list: fresh.map((x) => ({ id: x.id, ts: x.ts, plate: x.plate, conf: x.conf })) });
+    // 충격(주행·주차) 앞뒤 1분 안에 본 번호판을 그 알림에 덧붙인다(뺑소니 등 증거)
+    const imp = db.prepare("SELECT id, ts, detail FROM alerts WHERE type IN ('impact', 'parkimpact') AND ts BETWEEN ? AND ?");
+    for (const x of fresh) for (const a of imp.all(x.ts - 60, x.ts + 60)) {
+      const d = a.detail || '';
+      if (d.includes(x.plate)) continue;
+      db.prepare('UPDATE alerts SET detail = ? WHERE id = ?').run((d.includes('주변 번호판') ? `${d} · ${x.plate}` : `${d}${d ? ' · ' : ''}주변 번호판 ${x.plate}`).slice(0, 500), a.id);
+    }
+    // 따라오는 차: 30분 안에 따로 3번 이상(같은 차가 90초 넘게 떨어져 다시 보임), 10분 넘게, 3km 넘게 떨어진 곳에서
+    const c = cfg();
+    if (!c.followAlert || !alerts) return;
+    const t = now();
+    for (const x of fresh) {
+      if (followSent.has(x.plate) && t - followSent.get(x.plate) < 7200) continue;
+      const rows = db.prepare('SELECT ts, lat, lon FROM plates WHERE plate = ? AND ts >= ? ORDER BY ts').all(x.plate, x.ts - 1800);
+      if (rows.length < 3 || rows.at(-1).ts - rows[0].ts < 600) continue;
+      const pts = rows.filter((r) => r.lat != null);
+      let far = 0;
+      for (const a of pts) for (const b of pts) far = Math.max(far, distM(a, b));
+      if (far < 3000) continue;
+      followSent.set(x.plate, t);
+      alerts.raise({ type: 'follow', level: 'warn', title: `같은 차가 계속 보입니다 · ${x.plate}`, detail: `최근 ${Math.round((rows.at(-1).ts - rows[0].ts) / 60)}분 동안 ${rows.length}번, ${(far / 1000).toFixed(1)}km 넘게 떨어진 곳에서 다시 보였습니다. 우연일 수 있으니 서버 녹화로 확인하세요.`, lat: x.lat, lon: x.lon, key: 'follow:' + x.plate, dedupe: 7200 });
+    }
+  }
+
+  const imgPath = (id, frame) => {
+    const p = db.prepare('SELECT ts FROM plates WHERE id = ?').get(id); if (!p) return null;
+    const day = new Date((p.ts + 9 * 3600) * 1000).toISOString().slice(0, 10);
+    return path.join(plateDir, day, `${id}${frame ? 'f' : ''}.jpg`);
+  };
+  const recPath = (rel) => {
+    const m = /^(cam2?)\/([^/]+)$/.exec(rel || ''); if (!m || !SEG_RE.test(m[2])) return null;
+    return path.join(recDir, m[1], m[2]);
+  };
+
+  function list(from, to) {
+    return db.prepare('SELECT file, side, ts, dur, state FROM recs WHERE ts < ? AND ts + dur > ? AND dur > 0 ORDER BY ts').all(to, from)
+      .map((r) => ({ side: r.side, ts: r.ts, dur: r.dur, url: '/rec/' + r.file, done: r.state === 2 }));
+  }
+  function plateList({ q = '', from = 0, to = 0, limit = 200, group = false } = {}) {
+    const where = []; const args = [];
+    const qq = String(q).replace(/\s/g, '');
+    if (qq) { where.push('plate LIKE ?'); args.push('%' + qq.replace(/[%_]/g, '') + '%'); }
+    if (from) { where.push('ts >= ?'); args.push(from); }
+    if (to) { where.push('ts < ?'); args.push(to); }
+    const w = where.length ? 'WHERE ' + where.join(' AND ') : '';
+    if (group) return db.prepare(`SELECT plate, COUNT(*) AS times, MAX(ts) AS last, MIN(ts) AS first, MAX(id) AS id FROM plates ${w} GROUP BY plate ORDER BY last DESC LIMIT ?`).all(...args, limit);
+    return db.prepare(`SELECT id, ts, plate, conf, n, raw, side, lat, lon, img FROM plates ${w} ORDER BY ts DESC LIMIT ?`).all(...args, limit);
+  }
+  function objsRange(from, to) {
+    return db.prepare('SELECT * FROM objs WHERE ts >= ? AND ts < ? ORDER BY ts LIMIT 20000').all(from, to).map((o) => [o.ts, o.side, ...OBJ_KEYS.map((k) => o[k] || 0)]);
+  }
+  function removePlate(id) {
+    for (const f of [imgPath(id, false), imgPath(id, true)]) if (f) try { fs.unlinkSync(f); } catch {}
+    return db.prepare('DELETE FROM plates WHERE id = ?').run(id).changes;
+  }
+
+  /** 보존: 녹화는 날수·용량, 번호판은 날수 */
+  function retention() {
+    const c = cfg(); const t = now();
+    const delRec = (r) => { const f = recPath(r.file); if (f) try { fs.unlinkSync(f); } catch {} db.prepare('DELETE FROM recs WHERE file = ?').run(r.file); };
+    let removed = 0;
+    for (const r of db.prepare('SELECT file FROM recs WHERE ts < ?').all(t - c.liveRecDays * 86400)) { delRec(r); removed++; }
+    if (c.liveRecMaxGb > 0) {
+      let total = db.prepare('SELECT COALESCE(SUM(size), 0) AS s FROM recs').get().s;
+      const cap = c.liveRecMaxGb * 1e9;
+      if (total > cap) for (const r of db.prepare('SELECT file, size FROM recs ORDER BY ts').all()) { if (total <= cap) break; delRec(r); total -= r.size; removed++; }
+    }
+    for (const p of db.prepare('SELECT id FROM plates WHERE ts < ?').all(t - c.plateDays * 86400)) removePlate(p.id);
+    db.prepare('DELETE FROM objs WHERE ts < ?').run(t - c.liveRecDays * 86400);
+    for (const d of safeList(plateDir)) { try { if (!fs.readdirSync(path.join(plateDir, d)).length) fs.rmdirSync(path.join(plateDir, d)); } catch {} }
+    if (removed) log('서버 녹화 정리', `${removed}개`);
+    return removed;
+  }
+
+  function stats() {
+    const r = db.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes, MIN(ts) AS first, MAX(ts + dur) AS last, SUM(state = 0) AS queued, SUM(state = 3) AS failed FROM recs').get();
+    const p = db.prepare('SELECT COUNT(*) AS n, COUNT(DISTINCT plate) AS uniq FROM plates').get();
+    return { recs: r, plates: p, worker: status.worker, workerAlive: !!status.worker && now() - status.worker < 120, lastDone: status.lastDone, lastError: status.lastError };
+  }
+
+  return { lastWriteAge, scan, next, done, list, plateList, objsRange, removePlate, retention, stats, checkToken, imgPath, recPath, setSideHint: (f) => { sideHint = f; }, token: () => token };
+}
+
+function normPlate(v) { const t = String(v || '').replace(/[\s-]/g, ''); return /^[가-힣]{0,2}\d{2,3}[가-힣]\d{4}$/.test(t) ? t : ''; }
+function distM(a, b) { const R = 6371e3, r = Math.PI / 180; const x = (b.lon - a.lon) * r * Math.cos(((a.lat + b.lat) / 2) * r), y = (b.lat - a.lat) * r; return Math.hypot(x, y) * R; }
+
+module.exports = { create, OBJ_KEYS, normPlate };

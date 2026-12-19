@@ -1,0 +1,173 @@
+"""대시픽 인식 엔진: 사물(차·이륜차·사람) + 번호판 위치 + 한국 번호판 글자.
+ - 사물: RF-DETR nano COCO (open-image-models, ONNX)
+ - 번호판 위치: YOLOv9-t 번호판 end2end (open-image-models, ONNX)
+ - 번호판 글자: EasyOCR korean_g2 인식기를 ONNX로 바꾼 것(models/ko_plate_rec.onnx, Apache-2.0)
+모두 CPU(onnxruntime)로 돈다. 모델은 이미지 빌드 때 받아 둔다(실행 중 인터넷 불필요)."""
+import json, os, re
+import cv2
+import numpy as np
+import onnxruntime as ort
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+OBJ_CLASSES = {'car': 'car', 'truck': 'truck', 'bus': 'bus', 'motorcycle': 'moto', 'bicycle': 'bike', 'person': 'person'}
+
+# 한국 번호판: [지역]숫자2~3 + 한글1 + 숫자4
+REGIONS = '서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|전북|전남|경북|경남|제주'
+PLATE_RE = re.compile(rf'^({REGIONS})?(\d{{2,3}})([가-힣])(\d{{4}})$')
+# 번호판에 실제로 쓰는 가운데 글자(자가용·영업용·렌터카·택배·군 등)
+MID_OK = set('가나다라마거너더러머버서어저고노도로모보소오조구누두루무부수우주아바사자배하허호육해공국합')
+FIX_DIGIT = {'O': '0', 'o': '0', 'D': '0', 'Q': '0', 'I': '1', 'l': '1', '|': '1', 'i': '1', 'Z': '2', 'z': '2', 'S': '5', 's': '5', 'B': '8', 'G': '6', 'b': '6', 'T': '7', 'g': '9', 'q': '9', 'A': '4'}
+
+
+def normalize(txt):
+    """OCR 글자 → 표준 번호판(예: '12가3456', '서울12가3456') 또는 None"""
+    t = re.sub(r'[\s\-\.·,:;_\'"`~()\[\]{}]', '', txt or '')
+    t = ''.join(FIX_DIGIT.get(c, c) for c in t)
+    m = PLATE_RE.match(t)
+    if not m:
+        # 앞뒤에 붙은 잡글자 떼고 다시(테두리·볼트를 글자로 읽은 경우)
+        m2 = re.search(rf'({REGIONS})?\d{{2,3}}[가-힣]\d{{4}}', t)
+        if not m2: return None
+        m = PLATE_RE.match(m2.group(0))
+        if not m: return None
+    region, a, mid, b = m.groups()
+    if mid not in MID_OK: return None
+    return (region or '') + a + mid + b
+
+
+class PlateReader:
+    def __init__(self):
+        meta = json.load(open(os.path.join(HERE, 'models', 'ko_plate_rec.json'), encoding='utf-8'))
+        self.chars = meta['chars']; self.h = meta['imgH']
+        so = ort.SessionOptions(); so.intra_op_num_threads = int(os.environ.get('VISION_THREADS', '2'))
+        self.sess = ort.InferenceSession(os.path.join(HERE, 'models', 'ko_plate_rec.onnx'), so, providers=['CPUExecutionProvider'])
+
+    def _setup_sets(self):
+        idx = {c: i + 1 for i, c in enumerate(self.chars)}
+        self.D = np.array([idx[c] for c in '0123456789' if c in idx])
+        self.H = np.array([idx[c] for c in MID_OK if c in idx])
+        self.R = [[np.array([idx[c]]) for c in r] for r in REGIONS.split('|') if all(c in idx for c in r)]
+
+    def _templates(self):
+        if not hasattr(self, 'D'): self._setup_sets()
+        for n in (2, 3):
+            base = [self.D] * n + [self.H] + [self.D] * 4
+            yield base
+            if n == 2:
+                for r in self.R: yield r + base
+
+    @staticmethod
+    def _viterbi(lp, sets):
+        """CTC 정렬을 '자리마다 허용 글자 묶음'으로 제한한 최적 경로. (점수, 자리별 글자 번호)"""
+        T = lp.shape[0]; L = len(sets); S = 2 * L + 1; NEG = -1e9
+        best = [lp[:, st].max(axis=1) for st in sets]; arg = [st[lp[:, st].argmax(axis=1)] for st in sets]
+        emit = np.full((T, S), NEG, np.float32)
+        emit[:, 0::2] = lp[:, 0:1]
+        for j in range(L): emit[:, 2 * j + 1] = best[j]
+        dp = np.full((T, S), NEG, np.float32); bp = np.zeros((T, S), np.int16)
+        dp[0, 0] = emit[0, 0]; dp[0, 1] = emit[0, 1]
+        for t in range(1, T):
+            prev = dp[t - 1]
+            c0 = prev; c1 = np.concatenate([[NEG], prev[:-1]]); c2 = np.concatenate([[NEG, NEG], prev[:-2]])
+            c2[0::2] = NEG                                  # 빈칸 자리는 두 칸 건너뛰기 없음
+            stack = np.stack([c0, c1, c2]); k = stack.argmax(axis=0)
+            dp[t] = stack[k, np.arange(S)] + emit[t]; bp[t] = k
+        end = S - 1 if dp[T - 1, S - 1] >= dp[T - 1, S - 2] else S - 2
+        score = dp[T - 1, end]
+        if score < NEG / 2: return NEG, None
+        picks = [None] * L; s = end
+        for t in range(T - 1, -1, -1):
+            if s % 2 == 1:
+                j = s // 2; v = lp[t, arg[j][t]]
+                if picks[j] is None or v > picks[j][1]: picks[j] = (arg[j][t], v, t)
+            s -= bp[t, s] if t > 0 else 0
+        return float(score), [(p[0], p[2]) for p in picks]
+
+    def read_plate(self, crop):
+        """번호판 형식에 맞춰 읽기 → (번호판, 확신도 0~1, 제한 없이 읽은 글자)"""
+        lp, raw, _ = self._run(crop)
+        cands = []
+        for sets in self._templates():
+            if len(sets) > lp.shape[0]: continue
+            sc, picks = self._viterbi(lp, sets)
+            if not picks: continue
+            mx = lp.max(axis=1)
+            ev = [float(np.exp(lp[t, c] - mx[t])) for c, t in picks]   # 그 자리(시점)에서 1등 대비
+            cands.append((''.join(self.chars[c - 1] for c, _ in picks), ev, sc, len(sets), picks[0][1]))
+        if not cands: return None, 0.0, raw
+        # 글자마다 '모델이 실제로 그 글자를 본 정도'(같은 자리 1등 대비 확률)의 기하평균. 맨 앞 글자가 약하면(테두리를 1로 읽는 등) 짧은 형식을 고른다
+        def key(c): return float(np.exp(np.mean(np.log(np.maximum(c[1], 1e-6)))))
+        cands.sort(key=lambda c: -c[2])
+        top = cands[0]
+        T = lp.shape[0]
+        # 맨 앞 글자가 약하거나(테두리·볼트를 숫자로 읽음) 조각의 왼쪽 끝에 붙어 있으면(테두리 선) 한 글자 짧은 형식을 고른다
+        if top[1][0] < 0.5 or top[4] <= max(1, int(T * 0.04)):
+            alt = [c for c in cands if c[3] < top[3] and top[0].endswith(c[0])]
+            if alt: top = max(alt, key=lambda c: c[2])
+        return top[0], key(top), raw
+
+    def _run(self, crop):
+        g = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
+        w = max(16, int(round(g.shape[1] * self.h / max(1, g.shape[0]))))
+        g = cv2.resize(g, (min(w, 800), self.h), interpolation=cv2.INTER_CUBIC)
+        x = ((g.astype(np.float32) / 255.0) - 0.5) / 0.5
+        out = self.sess.run(None, {'img': x[None, None]})[0][0].astype(np.float32)
+        m = out.max(axis=1, keepdims=True); lp = out - m - np.log(np.exp(out - m).sum(axis=1, keepdims=True))
+        idx = lp.argmax(axis=1); s, prev = [], 0
+        for i in idx:
+            if i != prev and i != 0: s.append(self.chars[i - 1])
+            prev = i
+        return lp, ''.join(s), 0.0
+
+    def read(self, crop):
+        """번호판 조각(BGR) → (글자, 확신도)"""
+        g = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
+        w = max(16, int(round(g.shape[1] * self.h / max(1, g.shape[0]))))
+        g = cv2.resize(g, (min(w, 800), self.h), interpolation=cv2.INTER_CUBIC)
+        x = ((g.astype(np.float32) / 255.0) - 0.5) / 0.5
+        out = self.sess.run(None, {'img': x[None, None]})[0][0]          # [T, C]
+        e = np.exp(out - out.max(axis=1, keepdims=True)); p = e / e.sum(axis=1, keepdims=True)
+        idx = p.argmax(axis=1); conf = p.max(axis=1)
+        s, cs, prev = [], [], 0
+        for i, c in zip(idx, conf):
+            if i != prev and i != 0: s.append(self.chars[i - 1]); cs.append(float(c))
+            prev = i
+        return ''.join(s), (float(np.prod(cs)) ** (1 / len(cs)) if cs else 0.0)
+
+
+class Engine:
+    def __init__(self, objects=True, plates=True):
+        from open_image_models.detection.factory import create_detector
+        self.obj = create_detector('rf-detr-nano-384-coco', conf_thresh=0.45) if objects else None
+        self.pdet = create_detector('yolo-v9-t-384-license-plate-end2end', conf_thresh=0.35) if plates else None
+        self.reader = PlateReader() if plates else None
+
+    @staticmethod
+    def _boxes(dets):
+        for d in dets:
+            b = d.bounding_box
+            yield d.label, float(d.confidence), (int(b.x1), int(b.y1), int(b.x2), int(b.y2))
+
+    def objects(self, frame):
+        """{'car': n, 'truck': n, ...} — 사물 수"""
+        cnt = {}
+        if not self.obj: return cnt
+        for label, conf, _ in self._boxes(self.obj.predict(frame)):
+            k = OBJ_CLASSES.get(label)
+            if k: cnt[k] = cnt.get(k, 0) + 1
+        return cnt
+
+    def plates(self, frame):
+        """[(번호판, 확신도, 원문, 상자, 조각 BGR)] — 형식에 맞는 것만"""
+        out = []
+        if not self.pdet: return out
+        H, W = frame.shape[:2]
+        for _, dconf, (x1, y1, x2, y2) in self._boxes(self.pdet.predict(frame)):
+            if x2 - x1 < 24 or y2 - y1 < 8: continue
+            px, py = int((x2 - x1) * 0.06), int((y2 - y1) * 0.12)
+            tight = frame[max(0, y1):min(H, y2), max(0, x1):min(W, x2)]
+            crop = frame[max(0, y1 - py):min(H, y2 + py), max(0, x1 - px):min(W, x2 + px)]
+            if crop.size == 0 or tight.size == 0: continue
+            plate, conf, raw = max((self.reader.read_plate(c) for c in (tight, crop)), key=lambda r: (r[0] is not None, r[1]))
+            if plate and conf >= float(os.environ.get('PLATE_MIN_CONF', '0.3')): out.append((plate, conf * dconf ** 0.25, raw, (x1, y1, x2, y2), crop))
+        return out

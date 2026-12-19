@@ -45,7 +45,7 @@ const JPG = Buffer.from('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP/////////////////////
     assert.strictEqual(r.code, 200); assert.strictEqual(r.json.settings.phone.features.tpmsLow, 180);
     await sleep(150);
     cfg = msgs.filter((m) => m.t === 'config').at(-1);
-    assert(cfg.features.adasAuto === true && cfg.features.peopleAdas === 'on' && cfg.features.parkSens === '2' && cfg.features.personSnapSec === 300 && cfg.uploadPolicy === 'events');
+    assert(cfg.features.adasAuto === true && cfg.features.peopleAdas === 'on' && cfg.features.parkSens === '2' && cfg.features.personSnapSec === 300 && cfg.uploadPolicy === 'none' && cfg.serverRec === true);
     console.log('OK 기능 설정 검증·변경 즉시 폰에 반영');
 
     r = await req('POST', '/api/geofences', jsonb({ name: '집', lat: 37.5665, lon: 126.978, radius_m: 150 })); assert(r.json.id);

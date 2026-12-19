@@ -14,6 +14,10 @@ const DEFAULTS = {
   // 라이브(MediaMTX가 폰 터널로 당길 대시캠 RTSP 경로)
   livePath: '/livestream/12', livePath2: '/livestream/13',
   liveAutoFromPhone: true,   // 폰 진단이 영상 있는 경로를 찾으면 기본 경로에 자동 적용
+  // 서버 상시 녹화: 폰이 대시캠에 붙어 있는 동안 라이브를 서버가 직접 녹화(폰은 녹화 파일을 올리지 않음)
+  liveRec: true, liveRecSide: 'front', liveRecDays: 14, liveRecMaxGb: 200,
+  // 인식(서버의 vision 컨테이너): 번호판·차·사람
+  vision: true, visionFps: 2, visionObjects: true, visionPlates: true, plateMinConf: 30, plateDays: 90, followAlert: true, recGapAlert: true,
   // 폰 앱에 내려보내는 동작 설정
   phone: {
     uploadPolicy: 'events',      // events | all | none
@@ -128,6 +132,18 @@ function validate(s) {
     maxClipsGb: int(s.maxClipsGb, 0, 100000, '클립 용량 상한(GB)'),
     livePath: path(s.livePath, '기본 라이브 경로'), livePath2: path(s.livePath2, '대체 라이브 경로'),
     liveAutoFromPhone: !!s.liveAutoFromPhone,
+    liveRec: s.liveRec !== false,
+    liveRecSide: s.liveRecSide === 'rear' ? 'rear' : 'front',
+    liveRecDays: int(s.liveRecDays ?? 14, 1, 3650, '서버 녹화 보존(일)'),
+    liveRecMaxGb: int(s.liveRecMaxGb ?? 200, 0, 100000, '서버 녹화 용량 상한(GB)'),
+    vision: s.vision !== false,
+    visionFps: int(s.visionFps ?? 2, 1, 10, '인식 프레임(초당)'),
+    visionObjects: s.visionObjects !== false,
+    visionPlates: s.visionPlates !== false,
+    plateMinConf: int(s.plateMinConf ?? 30, 5, 95, '번호판 최소 확신도(%)'),
+    plateDays: int(s.plateDays ?? 90, 1, 3650, '번호판 기록 보존(일)'),
+    followAlert: s.followAlert !== false,
+    recGapAlert: s.recGapAlert !== false,
     phone: {
       uploadPolicy: ['events', 'all', 'none'].includes(s.phone.uploadPolicy) ? s.phone.uploadPolicy : 'events',
       dailyCapMb: int(s.phone.dailyCapMb, 0, 1000000, '하루 업로드 한도(MB)'),

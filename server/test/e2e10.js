@@ -54,6 +54,9 @@ const tilesrv = http.createServer((q, s) => { tileLog.push({ url: q.url, ua: q.h
   s.writeHead(200, { 'content-type': 'image/png', etag: '"t1"', 'cache-control': 'max-age=60' }); s.end(PNG); }).listen(0);
 const TILEURL = `http://127.0.0.1:${tilesrv.address().port}/{z}/{x}/{y}.png`;
 
+// 가짜 MediaMTX API: 경로 설정(녹화 켜고 끄기)을 기록
+const mtxLog = [];
+const mtx = http.createServer((q, s) => { let b = ''; q.on('data', (d) => b += d); q.on('end', () => { try { mtxLog.push({ url: q.url, body: JSON.parse(b || '{}') }); } catch {} s.writeHead(200); s.end('{}'); }); }).listen(0);
 const procs = [];
 function start(name, extra) {
   const dir = path.join(DATA, name); fs.mkdirSync(dir, { recursive: true });
@@ -61,11 +64,11 @@ function start(name, extra) {
   const logf = fs.createWriteStream(path.join(DATA, name + '.log')); p.stdout.pipe(logf); p.stderr.pipe(logf);
   procs.push(p); return dir;
 }
-const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch {} s3.close(); tilesrv.close(); };
+const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch {} s3.close(); tilesrv.close(); mtx.close(); };
 
 (async () => {
   try {
-    const DA = start('gw', { TILE_UPSTREAM: TILEURL, PORT: String(PA), RTSP_TUNNEL_PORT: '18754', HTTP_TUNNEL_PORT: '18380', GATEWAY_SECRET: SECRET, CAR_HUBS: JSON.stringify({ c2: B }) });
+    const DA = start('gw', { MEDIAMTX_API: `http://127.0.0.1:${mtx.address().port}`, TILE_UPSTREAM: TILEURL, PORT: String(PA), RTSP_TUNNEL_PORT: '18754', HTTP_TUNNEL_PORT: '18380', GATEWAY_SECRET: SECRET, CAR_HUBS: JSON.stringify({ c2: B }) });
     const DB = start('c2', { PORT: String(PB), RTSP_TUNNEL_PORT: '18755', HTTP_TUNNEL_PORT: '18381', GATEWAY_SECRET: SECRET, CAR_ID: 'c2', BASE_PATH: '/car/c2', PUBLIC_URL: 'https://dashpic.example/car/c2' });
     assert(await until(async () => (await req(A, 'GET', '/healthz', { ck: '' }).catch(() => ({}))).code === 200 && (await req(B, 'GET', '/healthz', { ck: '' }).catch(() => ({}))).code === 200), '서버 시작');
     const code = fs.readFileSync(path.join(DA, 'control/setup-code.txt'), 'utf8').trim();
@@ -116,7 +119,10 @@ const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch 
     r = await req(A, 'PUT', '/api/admin/settings', jsonb({ watchNtfyUrl: 'https://ntfy.sh/other', watchNtfyToken: 'tk' }));
     cfgMsg = await until(() => msgs.filter((m) => m.t === 'config').at(-1)?.watchNtfy === 'https://ntfy.sh/other' && msgs.filter((m) => m.t === 'config').at(-1));
     assert(cfgMsg && cfgMsg.watchNtfyToken === 'tk');
-    assert.strictEqual(cfgMsg.syncLatest, true, '최신 주행 연속 동기화 기본 켬'); assert.strictEqual(cfgMsg.syncOriginal, false); assert.strictEqual(cfgMsg.syncBacklogHours, 3);
+    assert.strictEqual(cfgMsg.serverRec, true, '서버 상시 녹화 기본 켬'); assert.strictEqual(cfgMsg.syncLatest, false, '서버 녹화 중엔 폰 연속 업로드 끔'); assert.strictEqual(cfgMsg.uploadPolicy, 'none');
+    r = await req(A, 'PUT', '/api/admin/settings', jsonb({ liveRec: false }));
+    cfgMsg = await until(() => msgs.filter((m) => m.t === 'config').at(-1)?.serverRec === false && msgs.filter((m) => m.t === 'config').at(-1));
+    assert.strictEqual(cfgMsg.syncLatest, true, '서버 녹화를 끄면 최신 주행 연속 동기화(기본 켬)'); assert.strictEqual(cfgMsg.syncOriginal, false); assert.strictEqual(cfgMsg.syncBacklogHours, 3); assert.strictEqual(cfgMsg.uploadPolicy, 'events');
     // 일반 주행 경량본(720p)이 올라오면 서버 목록에 재생 가능(lite)으로, 원본은 폰에 남음
     const nLite = kstName('NO', Math.floor(Date.now() / 1000) - 600, 555);
     send({ t: 'clip', name: nLite, kind: 'NO', size: 260e6, status: 'phone' }); await sleep(200);
@@ -178,6 +184,63 @@ const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch 
     r = await req(A, 'GET', '/api/replay?trip=999999'); assert.strictEqual(r.code, 404);
     r = await req(A, 'GET', '/api/replay?from=10&to=5'); assert.strictEqual(r.code, 400);
     console.log('OK 주행 시뮬레이터(상태 이력 변화분·구간 앞 값·RMC 방향·급제동·주행 단위)');
+
+    // ---------------- 서버 상시 녹화 + 인식 ----------------
+    r = await req(A, 'PUT', '/api/admin/settings', jsonb({ liveRec: true })); assert.strictEqual(r.code, 200);
+    cfgMsg = await until(() => msgs.filter((m) => m.t === 'config').at(-1)?.serverRec === true && msgs.filter((m) => m.t === 'config').at(-1));
+    assert(cfgMsg && cfgMsg.uploadPolicy === 'none', '서버 녹화 켜면 폰 업로드 멈춤');
+    const camRec = (on) => mtxLog.filter((x) => /paths\/(patch|add)\/cam$/.test(x.url)).some((x) => x.body.record === on && x.body.sourceOnDemand === !on);
+    send({ t: 'cam', online: true });
+    assert(await until(async () => camRec(true), 15000), '대시캠 붙으면 녹화 켬(늘 당김): ' + JSON.stringify(mtxLog.slice(-2)));
+    const recBody = mtxLog.filter((x) => /cam$/.test(x.url) && x.body.record).pop().body;
+    assert.strictEqual(recBody.recordFormat, 'fmp4'); assert.strictEqual(recBody.recordSegmentDuration, '60s'); assert(recBody.recordPath.startsWith('/recordings/%path/'));
+    assert(mtxLog.filter((x) => /cam2$/.test(x.url)).every((x) => !x.body.record), '후방 경로는 녹화 안 함(A810은 한 화면)');
+    r = await req(A, 'GET', '/api/vision/status'); assert.strictEqual(r.json.recording, true);
+    // 녹화 조각 두 개(앞 것은 끝난 것) → 목록에 올라감
+    const recDir = path.join(DA, 'rec', 'cam'); fs.mkdirSync(recDir, { recursive: true });
+    const seg1 = path.join(recDir, '2026-12-19_03-00-00-000000.mp4'), seg2 = path.join(recDir, '2026-12-19_03-01-00-000000.mp4');
+    fs.writeFileSync(seg1, SAMPLE); fs.writeFileSync(seg2, SAMPLE);
+    const segEnd = t0 + 200; fs.utimesSync(seg1, segEnd, segEnd); fs.utimesSync(seg2, segEnd + 60, segEnd + 60);
+    const vtok = fs.readFileSync(path.join(DA, 'control/vision.token'), 'utf8').trim();
+    const V = { 'x-vision-token': vtok };
+    r = await req(A, 'GET', '/internal/vision/next', { ck: '', headers: { 'x-vision-token': 'x'.repeat(64) } }); assert.strictEqual(r.code, 401, '작업자 비밀 값 확인');
+    r = await req(A, 'GET', '/internal/vision/next', { ck: '' }); assert.strictEqual(r.code, 401);
+    const job = await until(async () => { const x = await req(A, 'GET', '/internal/vision/next', { ck: '', headers: V }); return x.code === 200 ? x.json : null; }, 40000);
+    assert(job && job.file === 'rec/cam/2026-12-19_03-00-00-000000.mp4', '가장 오래된 끝난 조각부터: ' + JSON.stringify(job));
+    assert(Math.abs(job.ts - (segEnd - 4)) <= 1, '시작 시각 = 마지막 기록 − 길이: ' + job.ts);
+    assert.strictEqual(job.fps, 2); assert.strictEqual(job.minConf, 0.3);
+    const JPG = SAMPLE.subarray(0, 100).toString('base64');
+    r = await req(A, 'POST', '/internal/vision/done', { ck: '', ...jsonb({ id: job.id, plates: [{ t: job.ts + 1, plate: '34나5678', conf: 0.91, n: 4, raw: '134나5678', img: JPG, frame: JPG }, { t: job.ts + 2, plate: '<script>', conf: 1, n: 9 }], objs: [[job.ts + 1, { car: 3, person: 1 }], [job.ts + 2, {}]] }), headers: { ...V, 'content-type': 'application/json' } });
+    assert(r.json.ok && r.json.plates === 1, '형식 안 맞는 번호판은 버림: ' + JSON.stringify(r.json));
+    r = await req(A, 'GET', '/internal/vision/next', { ck: '', headers: V }); assert(r.code === 204 || r.json.file !== job.file, '끝난 조각은 다시 안 줌');
+    r = await req(A, 'GET', '/api/plates?q=5678'); assert.strictEqual(r.json.length, 1); const pl = r.json[0];
+    assert.strictEqual(pl.plate, '34나5678'); assert.strictEqual(pl.n, 4); assert.strictEqual(pl.side, 'front'); assert(pl.lat > 37, '그 시각 위치');
+    r = await req(A, 'GET', '/api/plates?q=9999'); assert.strictEqual(r.json.length, 0);
+    r = await req(A, 'GET', '/api/plates?group=1'); assert.strictEqual(r.json[0].times, 1);
+    r = await req(A, 'GET', `/plates-img/${pl.id}.jpg`); assert.strictEqual(r.code, 200); assert.strictEqual(r.raw.length, 100);
+    r = await req(A, 'GET', `/plates-img/${pl.id}f.jpg`); assert.strictEqual(r.code, 200);
+    r = await req(A, 'GET', `/plates-img/${pl.id}.jpg`, { ck: '' }); assert.strictEqual(r.code, 401, '번호판 사진은 로그인 필요');
+    r = await req(A, 'GET', `/api/replay?from=${job.ts - 10}&to=${job.ts + 100}`);
+    assert(r.json.recs.length >= 1 && r.json.recs[0].url === '/rec/cam/2026-12-19_03-00-00-000000.mp4' && r.json.recs[0].side === 'front', JSON.stringify(r.json.recs));
+    assert.strictEqual(r.json.plates[0].plate, '34나5678'); assert.deepStrictEqual(r.json.objs[0].slice(1), ['front', 1, 3, 0, 0, 0, 0]);
+    r = await req(A, 'GET', r.json.recs[0].url, { headers: { range: 'bytes=0-99' } }); assert.strictEqual(r.code, 206, '녹화 재생(Range)');
+    r = await req(A, 'GET', '/rec/cam/../control/vision.token'); assert.notStrictEqual(r.code, 200, '녹화 경로 밖 접근 막음');
+    r = await req(A, 'GET', '/rec/cam/x.mp4', { ck: '' }); assert.strictEqual(r.code, 401);
+    r = await req(A, 'DELETE', '/api/plates/' + pl.id); assert(r.json.ok);
+    r = await req(A, 'GET', '/api/plates'); assert.strictEqual(r.json.length, 0, '잘못 읽은 것 지우기');
+    // 실패 보고 → 다시 시도 대기열
+    const job2 = await until(async () => { const x = await req(A, 'GET', '/internal/vision/next', { ck: '', headers: V }); return x.code === 200 ? x.json : null; }, 30000);
+    if (job2) { r = await req(A, 'POST', '/internal/vision/done', { ck: '', ...jsonb({ id: job2.id, error: '테스트 실패' }), headers: { ...V, 'content-type': 'application/json' } }); assert(r.json.ok); r = await req(A, 'GET', '/api/vision/status'); assert.strictEqual(r.json.lastError.error, '테스트 실패'); }
+    // 설정으로 끄면 녹화 멈춤, 대시캠 끊겨도 멈춤
+    send({ t: 'cam', online: false });
+    assert(await until(async () => mtxLog.filter((x) => /cam$/.test(x.url)).pop().body.record === false, 15000), '대시캠 끊기면 녹화 멈춤');
+    send({ t: 'cam', online: true });
+    assert(await until(async () => mtxLog.filter((x) => /cam$/.test(x.url)).pop().body.record === true, 15000));
+    r = await req(A, 'PUT', '/api/admin/settings', jsonb({ liveRec: false })); assert.strictEqual(r.code, 200);
+    assert(await until(async () => mtxLog.filter((x) => /cam$/.test(x.url)).pop().body.record === false, 15000), '설정으로 끄기');
+    r = await req(A, 'PUT', '/api/admin/settings', jsonb({ liveRec: true, liveRecDays: 0 })); assert.strictEqual(r.code, 400, '보존 날수 검사');
+    r = await req(A, 'PUT', '/api/admin/settings', jsonb({ liveRec: true })); assert.strictEqual(r.code, 200);
+    console.log('OK 서버 상시 녹화(대시캠 붙으면 켬·끊기면 멈춤·설정)·조각 목록·인식 작업자 API(비밀 값·결과 저장·실패 재시도)·번호판 검색·사진·시뮬레이터 연결');
 
     // ---------------- 5 외부 사본(폴더) · 복원 점검 ----------------
     r = await req(A, 'PUT', '/api/admin/settings', jsonb({ offsiteType: 'dir', offsiteDir: path.join(DA, 'offsite') })); assert.strictEqual(r.code, 400, '암호 없이 켜면 거부');

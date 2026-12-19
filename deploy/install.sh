@@ -100,7 +100,8 @@ install_runtime() {
 
 fetch_code() {
   step "3/5 코드 ($REPO@$BRANCH)"
-  mkdir -p "$ROOT/data/control"
+  mkdir -p "$ROOT/data/control" "$ROOT/data/rec"
+  chown 1000:1000 "$ROOT/data/rec" 2>/dev/null || true   # 서버 녹화(MediaMTX가 1000으로 씀)
   local src="$ROOT/src"
   if [ -d "$src/.git" ] && git -C "$src" rev-parse -q --verify 'HEAD^{commit}' >/dev/null 2>&1 \
      && git -C "$src" fetch -q --depth 1 --no-tags origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"; then

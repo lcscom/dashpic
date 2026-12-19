@@ -1,0 +1,52 @@
+// 인식 결과 저장 단위 테스트: 조각 경계 중복 합치기 · 내 차 제외 · 따라오는 차 알림 · 충격 알림에 번호판 · 보존 · 밀릴 때 최신 먼저
+const assert = require('assert'), fs = require('fs'), path = require('path');
+const dir = process.argv[2] || '/tmp/vu'; fs.mkdirSync(dir, { recursive: true });
+const db = require('../src/db').open(dir);
+let T = 2000000000;
+const C = { vision: true, visionFps: 2, visionObjects: true, visionPlates: true, plateMinConf: 30, plateDays: 90, followAlert: true, liveRecDays: 14, liveRecMaxGb: 0, logbookPlate: '12가 3456' };
+const raised = [], sent = [];
+const v = require('../src/vision').create({ db, env: { DATA_DIR: dir }, cfg: () => C, log: () => {}, now: () => T, probe: () => 60,
+  alerts: { raise: (a) => raised.push(a) }, broadcast: (o) => sent.push(o) });
+const seg = (i, ts) => { db.prepare('INSERT INTO recs (file, side, ts, dur, size) VALUES (?, ?, ?, 60, 1000)').run(`cam/2026-12-19_00-${String(i).padStart(2, '0')}-00-000000.mp4`, 'front', ts); return `cam/2026-12-19_00-${String(i).padStart(2, '0')}-00-000000.mp4`; };
+const gps = (ts, lat, lon) => db.prepare('INSERT INTO gps (ts, src, fix, lat, lon) VALUES (?, ?, 1, ?, ?)').run(ts, 'cam', lat, lon);
+const IMG = Buffer.from('jpgdata').toString('base64');
+
+// 1 조각 경계: 59초·61초에 같은 번호판 → 한 건(n 합침, 더 확실한 사진으로)
+const t0 = T - 3600;
+gps(t0 + 59, 37.50, 127.00); gps(t0 + 61, 37.50, 127.00);
+let r = v.done({ id: seg(0, t0), plates: [{ t: t0 + 59, plate: '34나5678', conf: 0.5, n: 2, img: IMG }] }); assert.strictEqual(r.plates, 1);
+r = v.done({ id: seg(1, t0 + 60), plates: [{ t: t0 + 61, plate: '34나5678', conf: 0.9, n: 3, img: Buffer.from('better').toString('base64') }] });
+let rows = v.plateList({ q: '5678' });
+assert.strictEqual(rows.length, 1, '경계 중복 합침'); assert.strictEqual(rows[0].n, 5); assert.strictEqual(rows[0].conf, 0.9);
+assert.strictEqual(fs.readFileSync(v.imgPath(rows[0].id)).toString(), 'better', '더 확실한 사진으로 교체');
+assert(sent.some((o) => o.t === 'plates' && o.list[0].plate === '34나5678'), '실시간 화면에 새 번호판 알림');
+// 2 내 차(운행기록부 번호, 띄어쓰기 무시)와 앞자리 빠진 읽기는 저장 안 함
+r = v.done({ id: seg(2, t0 + 120), plates: [{ t: t0 + 130, plate: '12가3456', conf: 0.9, n: 3 }, { t: t0 + 131, plate: '2가3456', conf: 0.9, n: 3 }] });
+assert.strictEqual(r.plates, 0, '내 차 제외');
+// 3 충격 알림 앞뒤 1분 번호판을 알림에 붙임
+db.prepare("INSERT INTO alerts (ts, type, level, title, detail) VALUES (?, 'impact', 'critical', '충격', '세기 3')").run(t0 + 600);
+v.done({ id: seg(3, t0 + 580), plates: [{ t: t0 + 590, plate: '56다7890', conf: 0.8, n: 2 }, { t: t0 + 630, plate: '78라1234', conf: 0.8, n: 2 }] });
+const imp = db.prepare("SELECT detail FROM alerts WHERE type = 'impact'").get().detail;
+assert.strictEqual(imp, '세기 3 · 주변 번호판 56다7890 · 78라1234', imp);
+// 4 따라오는 차: 30분 안에 따로 3번, 10분 넘게, 3km 넘게 떨어진 곳 → 알림 한 번
+T = t0 + 3000; const f0 = T - 1500;
+gps(f0, 37.50, 127.00); gps(f0 + 700, 37.53, 127.00); gps(f0 + 1400, 37.56, 127.00);
+v.done({ id: seg(10, f0 - 5), plates: [{ t: f0, plate: '99하9999', conf: 0.8, n: 2 }] });
+v.done({ id: seg(11, f0 + 695), plates: [{ t: f0 + 700, plate: '99하9999', conf: 0.8, n: 2 }] });
+assert(!raised.some((a) => a.type === 'follow'), '두 번은 아직');
+v.done({ id: seg(12, f0 + 1395), plates: [{ t: f0 + 1400, plate: '99하9999', conf: 0.8, n: 2 }] });
+const fol = raised.filter((a) => a.type === 'follow'); assert.strictEqual(fol.length, 1, '따라오는 차 알림'); assert(fol[0].title.includes('99하9999') && fol[0].detail.includes('6.7km'), fol[0].detail);
+v.done({ id: seg(13, f0 + 1450), plates: [{ t: f0 + 1460, plate: '99하9999', conf: 0.8, n: 2 }] });
+assert.strictEqual(raised.filter((a) => a.type === 'follow').length, 1, '같은 차는 2시간에 한 번');
+// 가까운 곳에서만 여러 번(정체·주차장) → 알림 없음
+gps(f0 + 100, 37.50, 127.001); gps(f0 + 800, 37.5001, 127.001); gps(f0 + 1450, 37.5002, 127.001);
+for (const [i, dt] of [[20, 100], [21, 800], [22, 1450]]) v.done({ id: seg(i, f0 + dt - 5), plates: [{ t: f0 + dt, plate: '11거1111', conf: 0.8, n: 2 }] });
+assert(!raised.some((a) => a.title.includes('11거1111')), '같은 동네에서만 → 알림 없음');
+C.followAlert = false;
+// 5 밀리면 최신 먼저
+for (let i = 30; i < 70; i++) seg(i, t0 + 10000 + i * 60);
+let j = v.next(); assert.strictEqual(j.id, `cam/2026-12-19_00-69-00-000000.mp4`, '대기 30개 넘으면 최신부터');
+// 6 보존: 번호판 날수 지나면 사진과 함께 지움
+const old = rows[0].id; T += 91 * 86400;
+v.retention(); assert(!fs.existsSync(v.imgPath(old) || '/nope'), '사진도 지움'); assert.strictEqual(v.plateList({}).length, 0);
+console.log('VISION UNIT PASS');

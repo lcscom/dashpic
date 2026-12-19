@@ -58,6 +58,7 @@ const telehist = require('./src/telehist').create({ db });
 const tiles = require('./src/tiles').create({ env, cfg, log, version: PKG.version });
 const garage = env.BASE_PATH ? null : require('./src/garage').create({ db, env, cfg, control, log });
 const mediamtx = require('./src/mediamtx').create({ env, log });
+const vision = require('./src/vision').create({ db, env, cfg, log, alerts, broadcast });
 const snaps = require('./src/snaps').create({ db, env, log });
 const evidence = require('./src/evidence').create({ db, cfg, alerts, log });
 media.setProtect(evidence.protectedRanges);
@@ -79,7 +80,8 @@ settings.onChange((s, prev) => {
   syncHost(s);
   if (s.webrtcHosts !== prev.webrtcHosts) mediamtx.setWebrtcHosts(webrtcHosts(s));
   if (s.livePath !== prev.livePath || s.livePath2 !== prev.livePath2) mediamtx.apply(s);
-  if (JSON.stringify(s.phone) !== JSON.stringify(prev.phone) || ['watchNtfyUrl', 'watchNtfyToken', 'watchAfterMin', 'ntfyUrl', 'ntfyToken'].some((k) => s[k] !== prev[k])) sendConfig();
+  if (s.liveRec !== prev.liveRec || s.liveRecSide !== prev.liveRecSide) { state.recSideSent = null; syncRec(); }
+  if (JSON.stringify(s.phone) !== JSON.stringify(prev.phone) || s.liveRec !== prev.liveRec || ['watchNtfyUrl', 'watchNtfyToken', 'watchAfterMin', 'ntfyUrl', 'ntfyToken'].some((k) => s[k] !== prev[k])) sendConfig();
 });
 const resetTimer = control.watchResetAdmin(() => { const code = auth.resetAdmin(); log('관리자 초기화 — 새 설정 코드 발급', code); });
 
@@ -115,6 +117,27 @@ function agentSend(o) {
 }
 
 /** 폰에 동작 설정을 내려보낸다(연결 시·설정 변경 시) */
+// ---------- 서버 상시 녹화: 폰이 대시캠에 붙어 있으면 MediaMTX가 라이브를 계속 당겨 녹화 ----------
+// A810의 라이브는 한 번에 한 화면(전방 또는 후방)만 나온다 → 설정한 쪽으로 맞춰 두고 녹화한다.
+//  누군가 웹에서 반대쪽 라이브를 보면 그동안은 그 화면이 녹화된다(조각마다 어느 쪽인지 기록).
+function syncRec() {
+  const s = cfg();
+  const on = s.liveRec && !!state.agent && state.camOnline === true;
+  if (on && state.recSideSent !== s.liveRecSide) {
+    state.recSideSent = s.liveRecSide; state.liveRear = s.liveRecSide === 'rear';
+    sendCmd('', {}, 'live', 30000, { rear: state.liveRear }).then((r) => { if (!r.ok) { state.recSideSent = null; log('녹화 화면 맞추기 실패', r.error || ''); } });
+  }
+  if (!on) { state.recSideSent = null; state.recSince = null; } else state.recSince = state.recSince || now();
+  mediamtx.setRecording(on, s).catch(() => {});
+  // 녹화 끊김: 녹화 중인데 3분 넘게 새 조각이 안 써지면(폰 LTE 끊김·대시캠 라이브 꺼짐 등) 알림
+  if (on && s.recGapAlert && now() - state.recSince > 240) {
+    const age = vision.lastWriteAge();
+    if (age > 180 && !state.recGapSent) { state.recGapSent = true; alerts.raise({ type: 'recgap-srv', level: 'warn', title: '서버 녹화가 끊겼습니다', detail: `${Number.isFinite(age) ? Math.round(age / 60) + '분째' : '아직'} 새 녹화가 없습니다. 폰 LTE·대시캠 라이브를 확인하세요.`, key: 'recgap-srv', dedupe: 1800 }); }
+    if (age < 120 && state.recGapSent) { state.recGapSent = false; log('서버 녹화 다시 이어짐'); }
+  }
+}
+vision.setSideHint(() => (state.liveRear ? 'rear' : 'front'));
+
 function sendConfig() {
   const s = cfg();
   const f = s.phone.features;
@@ -123,7 +146,9 @@ function sendConfig() {
   const profiles = db.prepare('SELECT name, lat, lon, radius_m, profile FROM geofences WHERE profile IS NOT NULL').all()
     .map((g) => { let pr = null; try { pr = JSON.parse(g.profile); } catch {} return pr && { name: g.name, lat: g.lat, lon: g.lon, r: g.radius_m, profile: pr }; }).filter(Boolean);
   const homes = db.prepare('SELECT name, lat, lon, radius_m FROM geofences').all().filter((g) => /집|home/i.test(g.name)).map((g) => `${g.lat},${g.lon},${g.radius_m}`).join(';');
-  agentSend({ t: 'config', ...s.phone,
+  // 서버 상시 녹화 중이면 폰은 녹화 파일을 올리지 않는다(원본이 필요하면 웹의 '폰에서 가져오기'로 그때만)
+  const recMode = s.liveRec ? { uploadPolicy: 'none', syncLatest: false, serverRec: true } : { serverRec: false };
+  agentSend({ t: 'config', ...s.phone, ...recMode,
     // 5차 3 서버 장애 감시: 서버가 닿지 않으면 폰이 직접 알릴 곳(관리 → 알림의 ntfy와 같거나 따로)
     watchNtfy: s.watchNtfyUrl || s.ntfyUrl || '', watchNtfyToken: s.watchNtfyUrl ? s.watchNtfyToken : s.ntfyToken, watchAfterMin: s.watchAfterMin,
     features: { ...f, quietZones: zones, profiles: JSON.stringify(profiles), homeZones: homes }, livePath: s.livePath, publicUrl: s.publicUrl });
@@ -196,6 +221,7 @@ function onAgent(o, replay = false) {
     }
     case 'cam': {      // 대시캠 Wi-Fi 연결 상태(= 대시캠 전원)
       const was = state.camOnline; state.camOnline = !!o.online;
+      if (!replay) setImmediate(syncRec);
       if (was === state.camOnline || replay || (was === null && !o.online)) break;
       if (!o.online) {
         const car = tracker.markParked('cam-off');
@@ -620,7 +646,7 @@ function accessLog(user, p) {
 
 // ---------- 라우터 ----------
 const { NEXT } = require('./src/routes/next');
-const routeCtx = () => ({ telehist, track, tier, garage, PKG, accessLog, alerts, auth, body, cfg, clipGroups, control, dayParam, db, decode, env, evidence, extras, fs, handoffToken, hostOf, http, journal, json, kstDay, log, logs, media, mediamtx, now, num, ops, parseClip, path, pending, pipeline, pkgDetail, readJson, sendCmd, sendConfig, serveFile, settings, snaps, snapshot, sse, state, tunnel, uploading, wpush });
+const routeCtx = () => ({ vision, telehist, track, tier, garage, PKG, accessLog, alerts, auth, body, cfg, clipGroups, control, dayParam, db, decode, env, evidence, extras, fs, handoffToken, hostOf, http, journal, json, kstDay, log, logs, media, mediamtx, now, num, ops, parseClip, path, pending, pipeline, pkgDetail, readJson, sendCmd, sendConfig, serveFile, settings, snaps, snapshot, sse, state, tunnel, uploading, wpush });
 let routes = [];
 const STATE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const server = http.createServer(async (req, res) => {
@@ -633,6 +659,13 @@ const server = http.createServer(async (req, res) => {
 
     // 지도 타일(API 키 없음, OSM을 서버가 중계·캐시) — 공유 링크 화면도 쓰므로 로그인 없이
     if (p.startsWith('/tiles/') && req.method === 'GET') return await tiles.handle(req, res, p);
+    // 인식 작업자(vision 컨테이너) 전용: 세션 대신 데이터 폴더의 비밀 값
+    if (p.startsWith('/internal/vision/')) {
+      if (!vision.checkToken(req.headers['x-vision-token'])) return json(res, 401, { error: 'token' });
+      if (p === '/internal/vision/next' && req.method === 'GET') { const j = vision.next(); if (!j) { res.writeHead(204); return res.end(); } return json(res, 200, j); }
+      if (p === '/internal/vision/done' && req.method === 'POST') { const o = await body(req, 40e6).then(JSON.parse).catch(() => null); if (!o) return json(res, 400, { error: 'json' }); return json(res, 200, vision.done(o)); }
+      return json(res, 404, {});
+    }
 
     // 5차 8 다른 차의 폰(업로드) → 그 차 허브로
     const gm = garage && garage.match(p);
@@ -880,7 +913,7 @@ server.on('upgrade', (req, sock, head) => {
     ws.tokenKind = which;
     // 같은 토큰으로 새 연결이 오면 이전 연결은 정리(폰 재연결·앱 재시작). 이전 연결의 터널·대기 명령도 함께 정리.
     const old = state.agent;
-    state.agent = ws; state.lastSeen = Date.now();
+    state.agent = ws; state.lastSeen = Date.now(); setTimeout(syncRec, 2000);
     if (old) {
       tunnel.closeAll(); failPending('폰 연결 교체');
       try { old.close(4000, 'replaced'); } catch {}
@@ -912,7 +945,7 @@ server.on('upgrade', (req, sock, head) => {
     ws.on('close', (code) => {
       clearInterval(ping);
       if (state.agent !== ws) return;
-      state.agent = null;
+      state.agent = null; setImmediate(syncRec);
       tunnel.closeAll();
       failPending('폰 연결 끊김');
       log('폰 연결 끊김', code);
@@ -945,6 +978,9 @@ const timers = [
   setInterval(safe('백업·디스크', () => ops.tick()), 600e3),
   setInterval(safe('클립 계층화', () => { tier.run().catch((e) => log('계층화 오류', e.message)); }), 3600e3),
   setInterval(safe('DB 정비', () => db.maintain()), 24 * 3600e3),
+  setInterval(safe('서버 녹화 목록', () => vision.scan()), 20e3),
+  setInterval(safe('서버 녹화 정리', () => vision.retention()), 3600e3),
+  setInterval(safe('서버 녹화 상태', () => syncRec()), 30e3),
   setTimeout(safe('정리', () => { media.retention(); db.maintain(); }), 10000),
   resetTimer,
 ];

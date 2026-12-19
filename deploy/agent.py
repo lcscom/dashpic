@@ -396,10 +396,20 @@ def snapshot_good_image():
     return False
 
 
+def ensure_rec_dir():
+    """서버 녹화 폴더: 없으면 docker가 root 소유로 만들어 MediaMTX(1000)가 못 쓰므로 미리 만든다"""
+    d = os.path.join(ROOT, "data", "rec")
+    try:
+        os.makedirs(d, exist_ok=True)
+        os.chown(d, 1000, 1000)
+    except OSError:
+        pass
+
+
 def pull_missing_images():
     """빌드하지 않는 이미지(mediamtx)가 없으면 미리 받아 둔다(서비스 교체 전에 실패를 알 수 있게)"""
     for img in compose("config", "--images", timeout=60).stdout.split():
-        if img.startswith(f"{IMAGE}:") or image_exists(img):
+        if img.startswith(f"{IMAGE}:") or img.startswith("dashpic-") or image_exists(img):   # 직접 빌드하는 이미지(hub·vision)는 받지 않음
             continue
         r = sh(["docker", "pull", "-q", img], timeout=900)
         if not r.ok:
@@ -513,6 +523,7 @@ def deploy(new, prev, changed, force=False):
             Status.log(f"{new[:7]} 빌드 실패 → 이전 버전 유지")
             return False
         Status.log("새 버전으로 교체 중")
+        ensure_rec_dir()
         r = compose("up", "-d", "--remove-orphans", timeout=600)
         if r.ok and recreate_mtx:   # 파일 하나만 바인드 마운트하므로 git이 바꾼 설정은 재생성해야 반영된다
             r = compose("up", "-d", "--no-deps", "--force-recreate", "mediamtx", timeout=300)

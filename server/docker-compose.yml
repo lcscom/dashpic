@@ -1,4 +1,4 @@
-# 대시픽 서버 스택: hub(중계·웹·관리 UI) + mediamtx(라이브 변환)
+# 대시픽 서버 스택: hub(중계·웹·관리 UI) + mediamtx(라이브 변환·서버 녹화) + vision(번호판·차·사람 인식)
 # 외부 노출은 호스트의 cloudflared(관리 UI에서 연결)가 맡는다. 8080은 처음 설정용으로 내부망에만 연다.
 # 설정은 .env가 아니라 관리 UI(DB)에서 한다. 코드는 호스트 에이전트가 3분마다 GitHub에서 받아 갱신한다.
 #
@@ -57,8 +57,10 @@ services:
       - "8189:8189/tcp"
     init: true
     stop_grace_period: 10s
+    user: "1000:1000"   # 녹화 파일을 hub(node, 1000)가 목록·정리할 수 있게 같은 사용자로
     volumes:
       - ./mediamtx.yml:/mediamtx.yml:ro
+      - /opt/dashpic/data/rec:/recordings   # 서버 상시 녹화(1분 조각). hub가 목록·인식·보존 관리
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "-T", "4", "http://127.0.0.1:9997/v3/paths/list"]
       interval: 30s
@@ -70,4 +72,29 @@ services:
         limits:
           memory: 512M
           pids: 512
+    logging: *logging
+
+  vision:
+    # 서버 녹화 조각에서 번호판·차·사람을 찾는다(CPU). 녹화는 읽기만 하고 결과는 hub API로 보낸다
+    build: ./vision
+    image: dashpic-vision:latest
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 10s
+    environment:
+      HUB_URL: http://hub:8080
+      DATA_DIR: /data
+      VISION_THREADS: "2"
+      OMP_NUM_THREADS: "2"
+    volumes:
+      - /opt/dashpic/data:/data:ro
+    depends_on:
+      hub:
+        condition: service_started
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"     # 주행 중 녹화·웹이 느려지지 않게 CPU 2개까지만
+          memory: 2048M
+          pids: 256
     logging: *logging

@@ -4,7 +4,7 @@
 const { NEXT } = require('./next');
 
 function create(ctx) {
-  const { telehist, cfg, clipGroups, dayParam, db, decode, evidence, extras, journal, json, kstDay, log, now, num, path, pkgDetail, readJson, sendCmd, sendConfig, serveFile, snaps } = ctx;
+  const { vision, state, serveFile: sendFile, telehist, cfg, clipGroups, dayParam, db, decode, evidence, extras, journal, json, kstDay, log, now, num, path, pkgDetail, readJson, sendCmd, sendConfig, serveFile, snaps } = ctx;
   return async function route(req, res, p, u, sess) {
     // ---------- 기능(대시캠 API 조합) ----------
     if (p === '/api/feature' && req.method === 'POST') {   // 폰에 기능 실행 요청: snapshot | live | clock | adas | parking | quiet
@@ -23,7 +23,7 @@ function create(ctx) {
         extra.items = items.map((x) => ({ key: x.key, value: String(x.value) }));
       }
       if (o.op === 'unblock') { const id = String(o.id || ''); if (id && !/^[A-Za-z]{1,40}\.cgi\|[A-Za-z_]{1,40}$/.test(id)) return json(res, 400, { error: '항목 형식 오류' }); extra.item = id; }
-      if (o.op === 'live') extra.rear = !!o.rear;
+      if (o.op === 'live') { extra.rear = !!o.rear; state.liveRear = extra.rear; }
       if (o.op === 'quiet') extra.on = !!o.on;
       if (o.op === 'adas') { if (!['highway', 'city', 'restore'].includes(o.profile)) return json(res, 400, { error: '프로필: highway | city | restore' }); extra.profile = o.profile; }
       const r = await sendCmd('', {}, o.op, ops[o.op], extra);
@@ -31,6 +31,22 @@ function create(ctx) {
       return json(res, 200, r);
     }
     // ---------- 주행 기록 시뮬레이터: 한 구간의 위치·속도·방향 + 대시캠/폰 상태 이력 + 이벤트 + 클립 ----------
+    // ---------- 서버 녹화 조각·번호판·인식 ----------
+    if (p.startsWith('/rec/') && req.method === 'GET') {
+      const f = vision.recPath(decode(p.slice(5)));
+      return f ? sendFile(req, res, f, 'private, max-age=86400') : json(res, 404, {});
+    }
+    let m;
+    if ((m = /^\/plates-img\/(\d+)(f?)\.jpg$/.exec(p))) {
+      const f = vision.imgPath(+m[1], !!m[2]);
+      return f ? sendFile(req, res, f, 'private, max-age=604800') : json(res, 404, {});
+    }
+    if (p === '/api/plates' && req.method === 'GET') {
+      const q = u.searchParams;
+      return json(res, 200, vision.plateList({ q: q.get('q') || '', from: num(q.get('from')), to: num(q.get('to')), limit: Math.max(1, Math.min(1000, Math.floor(num(q.get('limit')) || 200))), group: q.get('group') === '1' }));
+    }
+    if ((m = /^\/api\/plates\/(\d+)$/.exec(p)) && req.method === 'DELETE') return json(res, 200, { ok: vision.removePlate(+m[1]) > 0 });
+    if (p === '/api/vision/status') return json(res, 200, { ...vision.stats(), recording: !!ctx.mediamtx?.recording?.() });
     if (p === '/api/replay') {
       let from = num(u.searchParams.get('from')), to = num(u.searchParams.get('to'));
       const tripId = num(u.searchParams.get('trip'));
@@ -47,7 +63,8 @@ function create(ctx) {
       const snapsIn = snaps.between(from, to).filter((x) => x.persons || x.vehicles).slice(0, 500).map((x) => ({ ts: x.ts, file: x.file, note: x.note, persons: x.persons || 0, vehicles: x.vehicles || 0 }));
       const clips = clipGroups('ts >= ? AND ts < ?', [from - 60, to]).filter((c) => c.front?.server || c.rear?.server || c.front?.phone || c.rear?.phone).sort((a, b) => a.ts - b.ts);
       const harsh = require('../telehist').harsh(pts, { speeding: cfg().replaySpeedKmh || 0 });
-      return json(res, 200, { from, to, gps: pts, tele: telehist.range(from, to), events, snaps: snapsIn, clips, harsh });
+      const plates = vision.plateList({ from, to, limit: 1000 }).reverse();
+      return json(res, 200, { from, to, gps: pts, tele: telehist.range(from, to), events, snaps: snapsIn, clips, harsh, recs: vision.list(from, to), plates, objs: vision.objsRange(from, to) });
     }
     if (p === '/api/camverify') return json(res, 200, db.kv.get('camVerify') || { ts: 0, items: [] });
     // ---------- 3차: 주차·주행 기록 ----------

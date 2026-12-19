@@ -1,0 +1,144 @@
+"""대시픽 인식 작업자: 서버가 녹화한 1분 조각을 하나씩 받아 번호판·차·사람을 찾아 hub에 돌려준다.
+ hub ─ GET /internal/vision/next → {id, file, ts, fps, ...}  (없으면 204)
+      POST /internal/vision/done ← {id, plates:[...], objs:[[ts, {car:n,...}], ...]}  (실패면 {id, error})
+녹화 파일은 데이터 폴더(읽기 전용)에서 바로 읽는다."""
+import base64, json, os, sys, time, traceback, urllib.request, urllib.error
+import cv2
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from engine import Engine  # noqa: E402
+
+HUB = os.environ.get('HUB_URL', 'http://hub:8080').rstrip('/')
+DATA = os.environ.get('DATA_DIR', '/data')
+TOKEN_FILE = os.path.join(DATA, 'control', 'vision.token')
+
+
+def log(*a):
+    print(time.strftime('%Y-%m-%d %H:%M:%S'), *a, flush=True)
+
+
+def token():
+    try:
+        return open(TOKEN_FILE).read().strip()
+    except OSError:
+        return ''
+
+
+def call(path, body=None):
+    data = json.dumps(body, ensure_ascii=False).encode() if body is not None else None
+    req = urllib.request.Request(HUB + path, data=data, method='POST' if data else 'GET',
+                                 headers={'x-vision-token': token(), 'content-type': 'application/json'})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        if r.status == 204: return None
+        return json.loads(r.read() or b'null')
+
+
+def jpg(img, max_w=None, q=82):
+    if max_w and img.shape[1] > max_w:
+        img = cv2.resize(img, (max_w, int(img.shape[0] * max_w / img.shape[1])), interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode('.jpg', img, [cv2.IMWRITE_JPEG_QUALITY, q])
+    return base64.b64encode(buf.tobytes()).decode() if ok else None
+
+
+def similar(a, b):
+    """같은 차를 다르게 읽은 것: 길이가 같고 한 글자만 다르거나, 한쪽이 다른 쪽 끝부분(앞자리 빠짐)"""
+    if a == b: return True
+    if len(a) == len(b): return sum(x != y for x, y in zip(a, b)) <= 1
+    s, l = (a, b) if len(a) < len(b) else (b, a)
+    return len(l) - len(s) == 1 and l.endswith(s)
+
+
+def merge_tracks(reads, gap=4.0):
+    """프레임마다 읽은 번호판을 차 한 대(트랙)로 묶고, 표로 가장 많이·확실히 읽힌 글자를 고른다.
+    reads: [(초, 번호판, 확신도, 원문, 상자, 조각, 프레임)]"""
+    tracks = []
+    for r in sorted(reads, key=lambda x: x[0]):
+        t, plate = r[0], r[1]
+        hit = None
+        for tr in tracks:
+            if t - tr['last'] <= gap and any(similar(plate, p) for p in tr['votes']):
+                hit = tr; break
+        if not hit:
+            hit = {'first': t, 'last': t, 'votes': {}, 'best': None}; tracks.append(hit)
+        hit['last'] = t
+        hit['votes'][plate] = hit['votes'].get(plate, 0) + r[2]
+        if not hit['best'] or r[2] > hit['best'][2]: hit['best'] = r
+    out = []
+    for tr in tracks:
+        plate, score = max(tr['votes'].items(), key=lambda kv: kv[1])
+        n = sum(1 for r in reads if tr['first'] <= r[0] <= tr['last'] and similar(r[1], plate))
+        total = sum(tr['votes'].values())
+        out.append({'plate': plate, 'score': score, 'agree': score / total if total else 0, 'n': n, 'best': tr['best'], 'first': tr['first']})
+    return out
+
+
+def process(eng, job):
+    path = os.path.join(DATA, job['file'])
+    cap = cv2.VideoCapture(path)
+    if not cap.isOpened(): raise RuntimeError('영상을 열 수 없음: ' + job['file'])
+    fps = cap.get(cv2.CAP_PROP_FPS) or 15
+    step = max(1, int(round(fps / max(1, job.get('fps') or 2))))
+    want_obj, want_plate = job.get('objects', True), job.get('plates', True)
+    min_conf = float(job.get('minConf', 0.3))
+    reads, objs, i, t0 = [], [], 0, time.time()
+    sec_obj = {}
+    while True:
+        ok = cap.grab()
+        if not ok: break
+        if i % step == 0:
+            ok, frame = cap.retrieve()
+            if ok:
+                off = i / fps
+                if want_obj and int(off) not in sec_obj:      # 사물 수는 초당 한 번이면 충분(가장 무거운 모델)
+                    c = eng.objects(frame)
+                    k = int(off)
+                    cur = sec_obj.setdefault(k, {})
+                    for kk, v in c.items(): cur[kk] = max(cur.get(kk, 0), v)
+                if want_plate:
+                    for plate, conf, raw, box, crop in eng.plates(frame):
+                        if conf >= min_conf: reads.append((off, plate, conf, raw, box, crop, frame))
+        i += 1
+    cap.release()
+    objs = [[job['ts'] + k, v] for k, v in sorted(sec_obj.items()) if v]
+    plates = []
+    for tr in merge_tracks(reads):
+        # 한 번만 스친 낮은 확신 읽기는 버림(오인식 방지): 두 번 이상 읽혔거나 한 번이라도 확실하면 남김
+        if tr['n'] < 2 and tr['best'][2] < max(0.6, min_conf): continue
+        off, _, conf, raw, (x1, y1, x2, y2), crop, frame = tr['best']
+        ctx = frame.copy(); cv2.rectangle(ctx, (x1, y1), (x2, y2), (0, 200, 255), 3)
+        plates.append({'t': job['ts'] + off, 'plate': tr['plate'], 'conf': round(min(1.0, conf * (0.5 + 0.5 * tr['agree'])), 3), 'n': tr['n'], 'raw': raw,
+                       'img': jpg(crop, 320, 90), 'frame': jpg(ctx, 960, 75)})
+    log(f"{job['file']}: {i}프레임(초당 {round(fps / step, 1)}장 분석) 번호판 {len(plates)}개 · {round(time.time() - t0, 1)}초")
+    return {'id': job['id'], 'plates': plates, 'objs': objs}
+
+
+def main():
+    log('인식 작업자 시작', HUB)
+    eng = None
+    idle = 2
+    while True:
+        try:
+            job = call('/internal/vision/next')
+            if not job:
+                time.sleep(idle); idle = min(15, idle + 2); continue
+            idle = 2
+            if eng is None:
+                eng = Engine(); log('모델 준비 완료')
+            try:
+                res = process(eng, job)
+            except Exception as e:  # 조각 하나의 실패는 hub에 알리고 다음으로
+                traceback.print_exc()
+                res = {'id': job['id'], 'error': str(e)[:300]}
+            call('/internal/vision/done', res)
+        except urllib.error.HTTPError as e:
+            log('hub 응답', e.code, '(비밀 값을 기다리는 중)' if e.code == 401 else ''); time.sleep(10)
+        except Exception as e:
+            log('hub 연결 실패', e); time.sleep(10)
+
+
+if __name__ == '__main__':
+    if len(sys.argv) > 2 and sys.argv[1] == 'file':   # 시험: python worker.py file 영상.mp4
+        r = process(Engine(), {'id': 'x', 'file': os.path.abspath(sys.argv[2]), 'ts': 0, 'fps': 2})
+        print(json.dumps({'plates': [{k: v for k, v in p.items() if k not in ('img', 'frame')} for p in r['plates']], 'objs': r['objs'][:20]}, ensure_ascii=False))
+    else:
+        main()
