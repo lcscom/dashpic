@@ -8,7 +8,7 @@ const fs = require('fs'), path = require('path'), crypto = require('crypto'), cp
 const SEG_RE = /^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(?:-\d+)?\.mp4$/;
 const OBJ_KEYS = ['person', 'car', 'truck', 'bus', 'moto', 'bike'];
 
-function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), probe, alerts = null, broadcast = () => {}, clipFile = () => null }) {
+function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), probe, alerts = null, broadcast = () => {}, clipFile = () => null, frameJobs = null }) {
   const recDir = path.join(env.DATA_DIR, 'rec');
   const plateDir = path.join(env.DATA_DIR, 'plates');
   const ctlDir = path.join(env.DATA_DIR, 'control');
@@ -102,6 +102,8 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
       db.prepare('UPDATE cjobs SET state = 2, at = ?, tries = tries + 1 WHERE name = ?').run(t, j.name);
       return { file: path.relative(env.DATA_DIR, f), id: 'clip:' + j.name, side: j.side, ts: j.ts, dur: 60, fps: Math.max(3, c.visionFps), objects: false, plates: true, osd: false, minConf: c.plateMinConf / 100, rotate: j.side === 'rear' && c.rearRotate180 ? 180 : 0, clip: true };
     }
+    // 1초 사진 장면 분석(1분 묶음) — 녹화 조각보다 먼저(주차 감시는 늦으면 의미가 줄어듦)
+    if (frameJobs) { const fj = frameJobs.next(sideHint()); if (fj) { status.worker = t; return fj; } }
     // 밀리면(30개 넘게 대기) 최신 것부터: 지금 막 지나간 차를 먼저 찾고, 오래된 것은 한가할 때
     const queued = db.prepare('SELECT COUNT(*) AS n FROM recs WHERE state = 0 AND dur > 0').get().n;
     const r = db.prepare(`SELECT * FROM recs WHERE dur > 0 AND ((state = 0) OR (state = 1 AND at < ? AND tries < 3)) ORDER BY ts ${queued > 30 ? 'DESC' : ''} LIMIT 1`).get(t - 600);
@@ -166,6 +168,7 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
 
   function done(o) {
     if (String(o.id || '').startsWith('clip:')) return doneClip(o);
+    if (String(o.id || '').startsWith('fr:') && frameJobs) return frameJobs.done(o);
     const r = db.prepare('SELECT * FROM recs WHERE file = ?').get(String(o.id || ''));
     if (!r) return { ok: false, error: '조각 없음' };
     const t = now();

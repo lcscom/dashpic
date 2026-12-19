@@ -234,6 +234,16 @@ class Engine:
             if k: cnt[k] = cnt.get(k, 0) + 1
         return cnt
 
+    def detect(self, frame):
+        """[(라벨, 점수, (x1,y1,x2,y2) 화면 비율)] — 차·이륜차·사람·개·고양이 (장면 이벤트용)"""
+        out = []
+        if not self.obj: return out
+        H, W = frame.shape[:2]
+        for label, conf, (x1, y1, x2, y2) in self._boxes(self.obj.predict(frame)):
+            k = OBJ_CLASSES.get(label) or ({'dog': 'dog', 'cat': 'cat'}.get(label))
+            if k: out.append((k, round(conf, 3), (round(x1 / W, 4), round(y1 / H, 4), round(x2 / W, 4), round(y2 / H, 4))))
+        return out
+
     def scene(self, frame):
         """사물 수 + 위험 지표: fv = 앞차(가운데·아래쪽) 너비/화면 너비, ph = 가장 큰 사람 키/화면 높이"""
         cnt, boxes = {}, []

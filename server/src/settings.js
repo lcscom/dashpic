@@ -17,7 +17,11 @@ const DEFAULTS = {
   // 서버 상시 녹화: 폰이 대시캠에 붙어 있는 동안 라이브를 서버가 직접 녹화(폰은 녹화 파일을 올리지 않음)
   liveRec: true, liveRecSide: 'front', liveRecDays: 14, liveRecMaxGb: 200,
   // 인식(서버의 vision 컨테이너): 번호판·차·사람
-  vision: true, visionFps: 2, visionObjects: true, visionPlates: true, plateMinConf: 30, plateDays: 90, followAlert: true, recGapAlert: true, liveRecFetch: 'impact', liveRecKeepImpactS: 120, rearRotate180: true, frameGrab: true, frameQuality: 3, frameDays: 7, frameMaxGb: 200, tailgateKmh: 40, tailgateRatio: 30, pedestrianRatio: 40,
+  vision: true, visionFps: 2, visionObjects: true, visionPlates: true, plateMinConf: 30, plateDays: 90, followAlert: true, recGapAlert: true, liveRecFetch: 'impact', liveRecKeepImpactS: 120, rearRotate180: true,
+  // 장면 분석(헤이홈 방식): 1초 사진 움직임 → 주차 중 이벤트 → 사물 확정 → (선택) AI 판독 → 알림·하루 요약
+  sceneEnabled: true, motionSens: 1.5, motionMinSec: 2, motionEndSec: 5, motionMaxSec: 300, sceneAlert: true, sceneAlertTargets: 'person,moto,bike',
+  aiDescribe: false, aiBaseUrl: '', aiModel: '', aiApiKey: '', aiTimeoutSec: 40, dailySummary: true,
+  frameGrab: true, frameQuality: 3, frameDays: 7, frameMaxGb: 200, tailgateKmh: 40, tailgateRatio: 30, pedestrianRatio: 40,
   // 폰 앱에 내려보내는 동작 설정
   phone: {
     uploadPolicy: 'events',      // events | all | none
@@ -147,6 +151,19 @@ function validate(s) {
     liveRecFetch: ['impact', 'events', 'none'].includes(s.liveRecFetch) ? s.liveRecFetch : 'impact',
     rearRotate180: s.rearRotate180 !== false,
     frameGrab: s.frameGrab !== false,
+    sceneEnabled: s.sceneEnabled !== false,
+    motionSens: (() => { const v = +(s.motionSens ?? 1.5); if (!(v >= 0.1 && v <= 50)) throw new Error('움직임 민감도: 0.1~50(%)'); return Math.round(v * 10) / 10; })(),
+    motionMinSec: int(s.motionMinSec ?? 2, 1, 30, '움직임 지속(초)'),
+    motionEndSec: int(s.motionEndSec ?? 5, 2, 120, '조용하면 끝(초)'),
+    motionMaxSec: int(s.motionMaxSec ?? 300, 30, 3600, '이벤트 최대 길이(초)'),
+    sceneAlert: s.sceneAlert !== false,
+    sceneAlertTargets: String(s.sceneAlertTargets ?? 'person,moto,bike').split(',').map((x) => x.trim()).filter((x) => ['person', 'car', 'truck', 'bus', 'moto', 'bike', 'dog', 'cat'].includes(x)).join(','),
+    aiDescribe: !!s.aiDescribe,
+    aiBaseUrl: url(s.aiBaseUrl, 'AI 주소'),
+    aiModel: String(s.aiModel ?? '').trim().slice(0, 120),
+    aiApiKey: String(s.aiApiKey ?? '').trim().slice(0, 300),
+    aiTimeoutSec: int(s.aiTimeoutSec ?? 40, 5, 300, 'AI 시간 제한(초)'),
+    dailySummary: s.dailySummary !== false,
     frameQuality: int(s.frameQuality ?? 3, 2, 15, '1초 사진 화질(2=최고)'),
     frameDays: int(s.frameDays ?? 7, 1, 3650, '1초 사진 보존(일)'),
     frameMaxGb: int(s.frameMaxGb ?? 200, 0, 100000, '1초 사진 용량 상한(GB)'),

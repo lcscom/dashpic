@@ -59,7 +59,8 @@ const tiles = require('./src/tiles').create({ env, cfg, log, version: PKG.versio
 const garage = env.BASE_PATH ? null : require('./src/garage').create({ db, env, cfg, control, log });
 const mediamtx = require('./src/mediamtx').create({ env, log });
 const frames = require('./src/frames').create({ env, cfg, log });
-const vision = require('./src/vision').create({ db, env, cfg, log, alerts, broadcast,
+const scene = require('./src/scene').create({ db, env, cfg, log, frames, alerts, broadcast });
+const vision = require('./src/vision').create({ frameJobs: scene, db, env, cfg, log, alerts, broadcast,
   clipFile: (n) => { const c = db.prepare('SELECT on_server FROM clips WHERE name = ?').get(n); const f = c?.on_server ? media.fileOf(n) : null; return f && fs.existsSync(f) ? f : null; } });
 const snaps = require('./src/snaps').create({ db, env, log });
 const evidence = require('./src/evidence').create({ db, cfg, alerts, log });
@@ -663,7 +664,7 @@ function accessLog(user, p) {
 
 // ---------- 라우터 ----------
 const { NEXT } = require('./src/routes/next');
-const routeCtx = () => ({ frames, vision, telehist, track, tier, garage, PKG, accessLog, alerts, auth, body, cfg, clipGroups, control, dayParam, db, decode, env, evidence, extras, fs, handoffToken, hostOf, http, journal, json, kstDay, log, logs, media, mediamtx, now, num, ops, parseClip, path, pending, pipeline, pkgDetail, readJson, sendCmd, sendConfig, serveFile, settings, snaps, snapshot, sse, state, tunnel, uploading, wpush });
+const routeCtx = () => ({ scene, frames, vision, telehist, track, tier, garage, PKG, accessLog, alerts, auth, body, cfg, clipGroups, control, dayParam, db, decode, env, evidence, extras, fs, handoffToken, hostOf, http, journal, json, kstDay, log, logs, media, mediamtx, now, num, ops, parseClip, path, pending, pipeline, pkgDetail, readJson, sendCmd, sendConfig, serveFile, settings, snaps, snapshot, sse, state, tunnel, uploading, wpush });
 let routes = [];
 const STATE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const server = http.createServer(async (req, res) => {
@@ -997,7 +998,9 @@ const timers = [
   setInterval(safe('DB 정비', () => db.maintain()), 24 * 3600e3),
   setInterval(safe('서버 녹화 목록', () => vision.scan()), 20e3),
   setInterval(safe('서버 녹화 정리', () => vision.retention()), 3600e3),
-  setInterval(safe('1초 사진 정리', () => frames.retention()), 3600e3),
+  setInterval(safe('1초 사진 정리', () => { frames.retention(); scene.retention(); }), 3600e3),
+  setInterval(safe('장면 분석 대기열', () => scene.enqueue()), 20e3),
+  setInterval(safe('하루 요약', () => { scene.tick().catch((e) => log('하루 요약 오류', e.message)); }), 300e3),
   setInterval(safe('서버 녹화 상태', () => syncRec()), 30e3),
   setTimeout(safe('정리', () => { media.retention(); db.maintain(); }), 10000),
   resetTimer,

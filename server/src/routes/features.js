@@ -45,6 +45,35 @@ function create(ctx) {
       const q = u.searchParams;
       return json(res, 200, vision.plateList({ q: q.get('q') || '', from: num(q.get('from')), to: num(q.get('to')), limit: Math.max(1, Math.min(1000, Math.floor(num(q.get('limit')) || 200))), group: q.get('group') === '1', fuzzy: q.get('fuzzy') === '1' }));
     }
+    // ---------- 장면 분석(주차 중 움직임 이벤트·AI 판독·하루 요약·타임랩스) ----------
+    if (p === '/api/scene/events' && req.method === 'GET') {
+      const q = u.searchParams; const d = q.get('day');
+      let from = num(q.get('from')), to = num(q.get('to'));
+      if (d) { if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return json(res, 400, { error: 'day' }); from = Date.parse(d + 'T00:00:00+09:00') / 1000; to = from + 86400; }
+      if (!from || !to) { to = now() + 60; from = to - 86400; }
+      return json(res, 200, ctx.scene.events(from, to, { noise: q.get('noise') === '1', limit: Math.min(1000, Math.floor(num(q.get('limit')) || 300)) }));
+    }
+    if ((m = /^\/api\/scene\/events\/(\d+)\/describe$/.exec(p)) && req.method === 'POST') {
+      if (!ctx.scene.aiOn()) return json(res, 400, { error: '관리 → 서버 녹화·인식에서 AI 주소·모델을 넣고 켜 주세요' });
+      const s2 = await ctx.scene.describe(+m[1]);
+      return json(res, 200, s2 ? { ok: true, scene: s2 } : { ok: false, error: ctx.scene.stats().ai.error || '판독 실패' });
+    }
+    if (p === '/api/scene/daily' && req.method === 'GET') {
+      const d = String(u.searchParams.get('day') || kstDay(now()));
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return json(res, 400, { error: 'day' });
+      return json(res, 200, await ctx.scene.daily(d, { force: u.searchParams.get('refresh') === '1' }));
+    }
+    if (p === '/api/scene/timelapse' && req.method === 'GET') {
+      const d = String(u.searchParams.get('day') || '');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return json(res, 400, { error: 'day' });
+      const f = await ctx.scene.timelapse(d);
+      return f ? sendFile(req, res, f, 'private, max-age=600') : json(res, 404, { error: '이날 1초 사진이 없습니다' });
+    }
+    if (p === '/api/ai/test' && req.method === 'POST') {
+      if (!cfg().aiBaseUrl || !cfg().aiModel) return json(res, 400, { error: 'AI 주소·모델을 먼저 저장하세요' });
+      try { const t0 = Date.now(); const out = await ctx.scene.chat([{ role: 'user', content: "한 단어로 '정상'이라고만 답하라." }], 10); return json(res, 200, { ok: true, reply: out.slice(0, 40), ms: Date.now() - t0 }); }
+      catch (e) { return json(res, 200, { ok: false, error: e.message.slice(0, 200) }); }
+    }
     // ---------- 1초 사진 ----------
     if (p.startsWith('/frames/') && req.method === 'GET') {
       const f = ctx.frames.resolve(decode(p.slice(8)));
@@ -121,7 +150,7 @@ function create(ctx) {
       if (fr.active && (fr.lastAgo == null || fr.lastAgo > 30)) why.push(`1초 사진이 안 쌓임${fr.error ? ': ' + fr.error : '(라이브를 기다리는 중)'}`);
       if (cfg().vision && !st.workerAlive) why.push('인식 작업자(vision 컨테이너)가 응답 없음 — VM에서 sudo dashpic status 로 vision이 running인지 확인');
       if (st.recs.queued > 30) why.push(`분석이 밀림(대기 ${st.recs.queued}개) — CPU가 부족하면 관리에서 '번호판 분석 장수'를 낮추세요`);
-      return json(res, 200, { ...st, frames: fr, recording, mtx, lastWriteAge: Number.isFinite(age) ? Math.round(age) : null, why });
+      return json(res, 200, { ...st, scene: ctx.scene.stats(), frames: fr, recording, mtx, lastWriteAge: Number.isFinite(age) ? Math.round(age) : null, why });
     }
     if (p === '/api/replay') {
       let from = num(u.searchParams.get('from')), to = num(u.searchParams.get('to'));
@@ -140,7 +169,7 @@ function create(ctx) {
       const clips = clipGroups('ts >= ? AND ts < ?', [from - 60, to]).filter((c) => c.front?.server || c.rear?.server || c.front?.phone || c.rear?.phone).sort((a, b) => a.ts - b.ts);
       const harsh = require('../telehist').harsh(pts, { speeding: cfg().replaySpeedKmh || 0 });
       const plates = vision.plateList({ from, to, limit: 1000 }).reverse();
-      return json(res, 200, { from, to, gps: pts, tele: telehist.range(from, to), events, snaps: snapsIn, clips, harsh, recs: vision.list(from, to), plates, objs: vision.objsRange(from, to), boxes: vision.boxRange(from, to), hazards: vision.hazards(from, to, pts), tailgateRatio: cfg().tailgateRatio, frames: ctx.frames.list(from, to) });
+      return json(res, 200, { from, to, gps: pts, tele: telehist.range(from, to), events, snaps: snapsIn, clips, harsh, recs: vision.list(from, to), plates, objs: vision.objsRange(from, to), boxes: vision.boxRange(from, to), hazards: vision.hazards(from, to, pts), tailgateRatio: cfg().tailgateRatio, frames: ctx.frames.list(from, to), scenes: ctx.scene.events(from, to).reverse() });
     }
     if (p === '/api/camverify') return json(res, 200, db.kv.get('camVerify') || { ts: 0, items: [] });
     // ---------- 3차: 주차·주행 기록 ----------

@@ -138,6 +138,48 @@ def process(eng, job):
     return {'id': job['id'], 'plates': plates, 'objs': objs, 'boxes': boxes, 'osd': osd}
 
 
+def gray96(img, mask_bottom):
+    """헤이홈과 같은 움직임 판정용 축소 흑백(폭 96). 아래 글자 띠(OSD: 시각·속도가 매초 바뀜)는 뺀다"""
+    H = img.shape[0]
+    img = img[:max(2, int(H * (1 - mask_bottom))), :]
+    g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    gh = max(2, round(96 * g.shape[0] / g.shape[1]))
+    return cv2.GaussianBlur(cv2.resize(g, (96, gh), interpolation=cv2.INTER_AREA), (3, 3), 0)
+
+
+def process_frames(eng, job):
+    """1초 사진 1분치: 사진마다 움직임 세기(바뀐 픽셀 %) + 주차 중 움직임이 큰 사진(최대 12장)만 사물 인식"""
+    pix, thr, mb = int(job.get('pixThr', 25)), float(job.get('sens', 1.5)), float(job.get('maskBottom', 0.1))
+    drive = float(job.get('driveRatio', 30))
+    rot = int(job.get('rotate') or 0) == 180
+    prev = None
+    if job.get('prev'):
+        im = cv2.imread(os.path.join(DATA, job['prev']))
+        if im is not None: prev = gray96(im, mb)
+    motion, cand = [], []
+    for f in job['files']:
+        im = cv2.imread(os.path.join(DATA, f['file']))
+        if im is None: continue
+        g = gray96(im, mb)
+        r = 0.0
+        if prev is not None and prev.shape == g.shape:
+            r = round(float((cv2.absdiff(g, prev) > pix).mean() * 100), 2)
+        prev = g
+        motion.append([f['ts'], r])
+        if f.get('parked', True) and thr <= r < drive: cand.append((r, f))
+    dets = []
+    if job.get('objects', True):
+        for r, f in sorted(cand, key=lambda x: -x[0])[:12]:
+            im = cv2.imread(os.path.join(DATA, f['file']))
+            if im is None: continue
+            if rot: im = cv2.rotate(im, cv2.ROTATE_180)
+            d = eng.detect(im)
+            if rot: d = [(k, s, (round(1 - b[2], 4), round(1 - b[3], 4), round(1 - b[0], 4), round(1 - b[1], 4))) for k, s, b in d]
+            dets.append([f['ts'], [[k, s, *b] for k, s, b in d]])
+    log(f"1초 사진 {job['id']}: {len(motion)}장, 움직임 후보 {len(cand)} · 인식 {len(dets)}장")
+    return {'id': job['id'], 'motion': motion, 'dets': dets}
+
+
 def main():
     log('인식 작업자 시작', HUB)
     eng = None
@@ -151,7 +193,7 @@ def main():
             if eng is None:
                 eng = Engine(); log('모델 준비 완료')
             try:
-                res = process(eng, job)
+                res = process_frames(eng, job) if job.get('kind') == 'frames' else process(eng, job)
             except Exception as e:  # 조각 하나의 실패는 hub에 알리고 다음으로
                 traceback.print_exc()
                 res = {'id': job['id'], 'error': str(e)[:300]}

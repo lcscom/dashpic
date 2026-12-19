@@ -69,6 +69,7 @@ const post = (p, body, type) => new Promise((ok, no) => { const r = http.request
     sdb.prepare('INSERT INTO plates (ts, plate, conf, n, raw, side, file, lat, lon, img) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)').run(t0 + 61, '12가3456', 0.9, 3, '12가3456', 'front', 'cam/2026-12-19_03-00-00-000000.mp4', 37.51, 127.0);
     sdb.prepare('INSERT INTO objs (ts, side, person, car, truck, bus, moto, bike, fv) VALUES (?, ?, 1, 2, 0, 0, 0, 0, 0.45)').run(t0 + 61, 'front');
     sdb.prepare('INSERT INTO pbox (ts, side, plate, x1, y1, x2, y2) VALUES (?, ?, ?, 0.4, 0.5, 0.6, 0.6)').run(t0 + 61.2, 'front', '12가3456');
+    sdb.prepare("INSERT INTO fevents (start, end, peak, thumb, objects, caption, risk, scene) VALUES (?, ?, 6, ?, ?, ?, '위험', ?)").run(t0 + 100, t0 + 104, t0 + 102, JSON.stringify({ person: 0.91 }), '사람이 차 문 손잡이를 잡아당김', JSON.stringify({ contact: true }));
     // 1초 사진(영상 없는 t0+100~104)
     for (let k = 0; k < 5; k++) { const ts = t0 + 100 + k, ki = new Date((ts + 9 * 3600) * 1000).toISOString(); const dd = path.join(DATA, 'frames', ki.slice(0, 10), ki.slice(11, 13)); fs.mkdirSync(dd, { recursive: true }); fs.copyFileSync(path.join(__dirname, 'frame.jpg'), path.join(dd, ts + '.jpg')); }
     sdb.close();
@@ -140,8 +141,15 @@ const post = (p, body, type) => new Promise((ok, no) => { const r = http.request
     await page.fill('#plQ', '12나3456'); await page.click('#plFuzzy'); await sleep(800);
     assert(await page.$eval('#plList', (e) => e.textContent.includes('12가3456')), '비슷한 번호도');
     await page.click('#plFuzzy'); await page.fill('#plQ', ''); await sleep(500);
-    // 인식 탭: 번호판 카드·검색·묶기
+    // 인식 탭: 주차 중 장면 카드(사진·대상·위험·AI 설명) + 번호판 카드·검색·묶기
     await page.evaluate(() => document.querySelector('[data-tab="plates"]').click()); await sleep(800);
+    await page.evaluate((d) => { $('scDay').value = d; return loadScenes(); }, new Date((t0 + 100 + 9 * 3600) * 1000).toISOString().slice(0, 10)); await sleep(500);
+    const scx = await page.$eval('#scList', (e) => ({ t: e.textContent, img: e.querySelector('img')?.getAttribute('src') }));
+    assert(scx.t.includes('사람 91%') && scx.t.includes('위험') && scx.t.includes('접촉') && scx.t.includes('손잡이') && /^\/frames\//.test(scx.img), '장면 카드: ' + JSON.stringify(scx));
+    assert(await page.$eval('#scSum', (e) => e.textContent.includes('주차 중 움직임 1건')), '하루 요약');
+    await page.click('#scList [data-ssim]'); await sleep(900);
+    assert(await page.evaluate(() => $('sim').classList.contains('on') && $('sEvents').textContent.includes('주차 중 사람')), '장면 → 시뮬레이터');
+    await page.evaluate(() => closeSim());
     assert(await page.$eval('#plList', (e) => e.textContent.includes('12가3456') && e.querySelector('[data-sim]')), '번호판 카드');
     assert(await page.$eval('#plList', (e) => !!e.querySelector('[data-reread]')), '원본으로 다시 읽기 버튼');
     await page.fill('#plQ', '9999'); await sleep(700);

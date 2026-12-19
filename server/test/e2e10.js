@@ -207,7 +207,15 @@ const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch 
     r = await req(A, 'GET', `/api/frames/day?day=${fk.slice(0, 10)}`); assert(Object.values(r.json).some((n) => n >= 3));
     r = await req(A, 'GET', `/api/replay?from=${fNow - 10}&to=${fNow + 60}`); assert(r.json.frames.length >= 3, '시뮬레이터에 1초 사진');
     r = await req(A, 'GET', '/api/vision/status'); assert(r.json.frames.running, JSON.stringify(r.json.frames));
-    console.log('OK 1초 사진(라이브 오는 동안 원래 크기로 쌓기·목록·하루·로그인)');
+    // 장면 분석 경로: 이벤트 목록·하루 요약·타임랩스(1초 사진으로)·AI 미설정
+    r = await req(A, 'GET', '/api/scene/events'); assert(Array.isArray(r.json));
+    r = await req(A, 'GET', `/api/scene/daily?day=${fk.slice(0, 10)}`); assert(r.json.rule && r.json.rule.includes('1초 사진'), JSON.stringify(r.json));
+    r = await req(A, 'POST', '/api/ai/test'); assert.strictEqual(r.code, 400, 'AI 주소 없으면 시험 안 함');
+    r = await req(A, 'POST', '/api/scene/events/1/describe'); assert.strictEqual(r.code, 400);
+    r = await req(A, 'GET', `/api/scene/timelapse?day=${fk.slice(0, 10)}`); assert.strictEqual(r.code, 200, '타임랩스'); assert(r.raw.length > 1000 && r.raw.subarray(4, 8).toString() === 'ftyp');
+    r = await req(A, 'GET', '/api/scene/timelapse?day=bad'); assert.strictEqual(r.code, 400);
+    r = await req(A, 'PUT', '/api/admin/settings', jsonb({ aiBaseUrl: 'not a url' })); assert.strictEqual(r.code, 400, 'AI 주소 검사');
+    console.log('OK 1초 사진(라이브 오는 동안 원래 크기로 쌓기·목록·하루·로그인) · 장면 분석 경로(요약·타임랩스)');
     // 녹화 조각 두 개(앞 것은 끝난 것) → 목록에 올라감
     const recDir = path.join(DA, 'rec', 'cam'); fs.mkdirSync(recDir, { recursive: true });
     const seg1 = path.join(recDir, '2026-12-19_03-00-00-000000.mp4'), seg2 = path.join(recDir, '2026-12-19_03-01-00-000000.mp4');
@@ -217,14 +225,14 @@ const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch 
     const V = { 'x-vision-token': vtok };
     r = await req(A, 'GET', '/internal/vision/next', { ck: '', headers: { 'x-vision-token': 'x'.repeat(64) } }); assert.strictEqual(r.code, 401, '작업자 비밀 값 확인');
     r = await req(A, 'GET', '/internal/vision/next', { ck: '' }); assert.strictEqual(r.code, 401);
-    const job = await until(async () => { const x = await req(A, 'GET', '/internal/vision/next', { ck: '', headers: V }); return x.code === 200 ? x.json : null; }, 40000);
+    const job = await until(async () => { const x = await req(A, 'GET', '/internal/vision/next', { ck: '', headers: V }); if (x.code === 200 && x.json.kind === 'frames') { await req(A, 'POST', '/internal/vision/done', { ck: '', ...jsonb({ id: x.json.id, motion: x.json.files.map((f) => [f.ts, 0]) }), headers: { ...V, 'content-type': 'application/json' } }); return null; } return x.code === 200 ? x.json : null; }, 40000);
     assert(job && job.file === 'rec/cam/2026-12-19_03-00-00-000000.mp4', '가장 오래된 끝난 조각부터: ' + JSON.stringify(job));
     assert(Math.abs(job.ts - (segEnd - 4)) <= 1, '시작 시각 = 마지막 기록 − 길이: ' + job.ts);
     assert.strictEqual(job.fps, 2); assert.strictEqual(job.minConf, 0.3);
     const JPG = SAMPLE.subarray(0, 100).toString('base64');
     r = await req(A, 'POST', '/internal/vision/done', { ck: '', ...jsonb({ id: job.id, plates: [{ t: job.ts + 1, plate: '34나5678', conf: 0.91, n: 4, raw: '134나5678', img: JPG, frame: JPG }, { t: job.ts + 2, plate: '<script>', conf: 1, n: 9 }], objs: [[job.ts + 1, { car: 3, person: 1 }], [job.ts + 2, {}]] }), headers: { ...V, 'content-type': 'application/json' } });
     assert(r.json.ok && r.json.plates === 1, '형식 안 맞는 번호판은 버림: ' + JSON.stringify(r.json));
-    r = await req(A, 'GET', '/internal/vision/next', { ck: '', headers: V }); assert(r.code === 204 || r.json.file !== job.file, '끝난 조각은 다시 안 줌');
+    r = await req(A, 'GET', '/internal/vision/next', { ck: '', headers: V }); assert(r.code === 204 || r.json.file !== job.file || r.json.kind === 'frames', '끝난 조각은 다시 안 줌');
     r = await req(A, 'GET', '/api/plates?q=5678'); assert.strictEqual(r.json.length, 1); const pl = r.json[0];
     assert.strictEqual(pl.plate, '34나5678'); assert.strictEqual(pl.n, 4); assert.strictEqual(pl.side, 'front'); assert(pl.lat > 37, '그 시각 위치');
     r = await req(A, 'GET', '/api/plates?q=9999'); assert.strictEqual(r.json.length, 0);
@@ -266,7 +274,7 @@ const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch 
     r = await req(A, 'GET', `/api/recs/export?from=${job.ts}&to=${job.ts + 3}&side=rear`); assert.strictEqual(r.code, 404, '후방 녹화 없음');
     console.log('OK 충격 원본 자동 요청·앞뒤 보관·하루 타임라인·구간 내보내기');
     // 실패 보고 → 다시 시도 대기열
-    const job2 = await until(async () => { const x = await req(A, 'GET', '/internal/vision/next', { ck: '', headers: V }); return x.code === 200 ? x.json : null; }, 30000);
+    const job2 = await until(async () => { const x = await req(A, 'GET', '/internal/vision/next', { ck: '', headers: V }); if (x.code === 200 && x.json.kind === 'frames') { await req(A, 'POST', '/internal/vision/done', { ck: '', ...jsonb({ id: x.json.id, motion: x.json.files.map((f) => [f.ts, 0]) }), headers: { ...V, 'content-type': 'application/json' } }); return null; } return x.code === 200 ? x.json : null; }, 30000);
     if (job2) { r = await req(A, 'POST', '/internal/vision/done', { ck: '', ...jsonb({ id: job2.id, error: '테스트 실패' }), headers: { ...V, 'content-type': 'application/json' } }); assert(r.json.ok); r = await req(A, 'GET', '/api/vision/status'); assert.strictEqual(r.json.lastError.error, '테스트 실패'); }
     // 설정으로 끄면 녹화 멈춤, 대시캠 끊겨도 멈춤
     send({ t: 'cam', online: false });
