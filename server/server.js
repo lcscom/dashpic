@@ -85,7 +85,7 @@ settings.onChange((s, prev) => {
   if (s.webrtcHosts !== prev.webrtcHosts) mediamtx.setWebrtcHosts(webrtcHosts(s));
   if (s.livePath !== prev.livePath || s.livePath2 !== prev.livePath2) mediamtx.apply(s);
   if (s.liveRec !== prev.liveRec || s.liveRecSide !== prev.liveRecSide || s.frameGrab !== prev.frameGrab) { state.recSideSent = null; syncRec(); }
-  if (JSON.stringify(s.phone) !== JSON.stringify(prev.phone) || s.liveRec !== prev.liveRec || ['watchNtfyUrl', 'watchNtfyToken', 'watchAfterMin', 'ntfyUrl', 'ntfyToken'].some((k) => s[k] !== prev[k])) sendConfig();
+  if (JSON.stringify(s.phone) !== JSON.stringify(prev.phone) || s.liveRec !== prev.liveRec || s.liveRecSide !== prev.liveRecSide || s.liveRecOtherLite !== prev.liveRecOtherLite || ['watchNtfyUrl', 'watchNtfyToken', 'watchAfterMin', 'ntfyUrl', 'ntfyToken'].some((k) => s[k] !== prev[k])) sendConfig();
 });
 const resetTimer = control.watchResetAdmin(() => { const code = auth.resetAdmin(); log('관리자 초기화 — 새 설정 코드 발급', code); });
 
@@ -160,7 +160,9 @@ function sendConfig() {
     .map((g) => { let pr = null; try { pr = JSON.parse(g.profile); } catch {} return pr && { name: g.name, lat: g.lat, lon: g.lon, r: g.radius_m, profile: pr }; }).filter(Boolean);
   const homes = db.prepare('SELECT name, lat, lon, radius_m FROM geofences').all().filter((g) => /집|home/i.test(g.name)).map((g) => `${g.lat},${g.lon},${g.radius_m}`).join(';');
   // 서버 상시 녹화 중이면 폰은 녹화 파일을 올리지 않는다(원본이 필요하면 웹의 '폰에서 가져오기'로 그때만)
-  const recMode = s.liveRec ? { uploadPolicy: 'none', syncLatest: false, serverRec: true } : { serverRec: false };
+  // A810 라이브는 한 화면만 → 녹화하지 않는 반대쪽(보통 후방)은 폰이 대시캠 원본을 720p 경량본으로 줄여 최신부터 올림
+  const other = s.liveRecOtherLite, rearOther = s.liveRecSide !== 'rear';
+  const recMode = s.liveRec ? { uploadPolicy: 'none', syncLatest: other, syncOriginal: false, syncRear: other && rearOther, syncFront: other && !rearOther, serverRec: true } : { serverRec: false, syncFront: true };
   agentSend({ t: 'config', ...s.phone, ...recMode,
     // 5차 3 서버 장애 감시: 서버가 닿지 않으면 폰이 직접 알릴 곳(관리 → 알림의 ntfy와 같거나 따로)
     watchNtfy: s.watchNtfyUrl || s.ntfyUrl || '', watchNtfyToken: s.watchNtfyUrl ? s.watchNtfyToken : s.ntfyToken, watchAfterMin: s.watchAfterMin,

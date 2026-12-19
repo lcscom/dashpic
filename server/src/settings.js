@@ -15,7 +15,7 @@ const DEFAULTS = {
   livePath: '/livestream/12', livePath2: '/livestream/13',
   liveAutoFromPhone: true,   // 폰 진단이 영상 있는 경로를 찾으면 기본 경로에 자동 적용
   // 서버 상시 녹화: 폰이 대시캠에 붙어 있는 동안 라이브를 서버가 직접 녹화(폰은 녹화 파일을 올리지 않음)
-  liveRec: true, liveRecSide: 'front', liveRecDays: 14, liveRecMaxGb: 200,
+  liveRec: true, liveRecSide: 'front', liveRecOtherLite: true, liveRecDays: 14, liveRecMaxGb: 200,
   // 인식(서버의 vision 컨테이너): 번호판·차·사람
   vision: true, visionFps: 2, visionObjects: true, visionPlates: true, plateMinConf: 30, plateDays: 90, followAlert: true, recGapAlert: true, liveRecFetch: 'impact', liveRecKeepImpactS: 120, rearRotate180: true,
   // 장면 분석(헤이홈 방식): 1초 사진 움직임 → 주차 중 이벤트 → 사물 확정 → (선택) AI 판독 → 알림·하루 요약
@@ -144,6 +144,7 @@ function validate(s) {
     liveAutoFromPhone: !!s.liveAutoFromPhone,
     liveRec: s.liveRec !== false,
     liveRecSide: s.liveRecSide === 'rear' ? 'rear' : 'front',
+    liveRecOtherLite: s.liveRecOtherLite !== false,
     liveRecDays: int(s.liveRecDays ?? 14, 1, 3650, '서버 녹화 보존(일)'),
     liveRecMaxGb: int(s.liveRecMaxGb ?? 200, 0, 100000, '서버 녹화 용량 상한(GB)'),
     vision: s.vision !== false,

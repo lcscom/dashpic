@@ -375,7 +375,7 @@ class ClipSync(
         send(JSONObject().put("t", "clip").put("name", f.name).put("kind", f.name.take(2)).put("size", f.length()).put("status", "phone"))
         if (uploadAfterFetch.remove(f.name)) { queueUpload(f, force = true); return }   // 서버가 달라고 한 원본
         // 최신 우선 연속 동기화: 일반 주행은 720p 경량본을 바로 올림(원본은 폰에 두고 서버가 요청하면 올림)
-        if (f.name.take(2) == "NO" && prefs.syncLatest && !ClipStore.markerOf(f).exists() && (prefs.syncRear || !f.name.endsWith("R.MP4"))) {
+        if (f.name.take(2) == "NO" && prefs.syncLatest && !ClipStore.markerOf(f).exists() && (if (f.name.endsWith("R.MP4")) prefs.syncRear else prefs.syncFront)) {
             when {
                 prefs.dataStage != "normal" -> {}                         // 월 예산 80%↑: 일반 주행은 올리지 않음
                 capReached -> synchronized(upQueue) { capDeferred[f.name] = f }
@@ -660,7 +660,7 @@ class ClipSync(
             if (files.isEmpty()) continue
             val clips = files.filter { nameRe.matches(it.name) }
             if (t == "Normal") {
-                for (side in if (prefs.syncLatest && !prefs.syncRear) listOf("F") else listOf("F", "R")) {
+                for (side in if (!prefs.syncLatest) listOf("F", "R") else listOfNotNull("F".takeIf { prefs.syncFront }, "R".takeIf { prefs.syncRear })) {
                     val mine = clips.filter { it.name.endsWith("$side.MP4") }.sortedBy { it.name.substring(2) }
                     if (mine.isEmpty()) continue
                     val newest = mine.last().name.substring(2)

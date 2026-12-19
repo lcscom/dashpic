@@ -125,7 +125,7 @@ const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch 
     r = await req(A, 'PUT', '/api/admin/settings', jsonb({ watchNtfyUrl: 'https://ntfy.sh/other', watchNtfyToken: 'tk' }));
     cfgMsg = await until(() => msgs.filter((m) => m.t === 'config').at(-1)?.watchNtfy === 'https://ntfy.sh/other' && msgs.filter((m) => m.t === 'config').at(-1));
     assert(cfgMsg && cfgMsg.watchNtfyToken === 'tk');
-    assert.strictEqual(cfgMsg.serverRec, true, '서버 상시 녹화 기본 켬'); assert.strictEqual(cfgMsg.syncLatest, false, '서버 녹화 중엔 폰 연속 업로드 끔'); assert.strictEqual(cfgMsg.uploadPolicy, 'none');
+    assert.strictEqual(cfgMsg.serverRec, true, '서버 상시 녹화 기본 켬'); assert.strictEqual(cfgMsg.syncLatest, true, '서버 녹화 중엔 반대쪽(후방)만 경량본 연속 업로드'); assert.strictEqual(cfgMsg.syncRear, true); assert.strictEqual(cfgMsg.syncFront, false, '전방은 서버가 라이브로 녹화'); assert.strictEqual(cfgMsg.syncOriginal, false); assert.strictEqual(cfgMsg.uploadPolicy, 'none');
     r = await req(A, 'PUT', '/api/admin/settings', jsonb({ liveRec: false }));
     cfgMsg = await until(() => msgs.filter((m) => m.t === 'config').at(-1)?.serverRec === false && msgs.filter((m) => m.t === 'config').at(-1));
     assert.strictEqual(cfgMsg.syncLatest, true, '서버 녹화를 끄면 최신 주행 연속 동기화(기본 켬)'); assert.strictEqual(cfgMsg.syncOriginal, false); assert.strictEqual(cfgMsg.syncBacklogHours, 3); assert.strictEqual(cfgMsg.uploadPolicy, 'events');
@@ -195,6 +195,13 @@ const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch 
     r = await req(A, 'PUT', '/api/admin/settings', jsonb({ liveRec: true })); assert.strictEqual(r.code, 200);
     cfgMsg = await until(() => msgs.filter((m) => m.t === 'config').at(-1)?.serverRec === true && msgs.filter((m) => m.t === 'config').at(-1));
     assert(cfgMsg && cfgMsg.uploadPolicy === 'none', '서버 녹화 켜면 폰 업로드 멈춤');
+    r = await req(A, 'PUT', '/api/admin/settings', jsonb({ liveRecSide: 'rear' }));
+    cfgMsg = await until(() => msgs.filter((m) => m.t === 'config').at(-1)?.syncFront === true && msgs.filter((m) => m.t === 'config').at(-1));
+    assert(cfgMsg && cfgMsg.syncRear === false, '후방을 라이브로 녹화하면 전방을 경량본으로');
+    r = await req(A, 'PUT', '/api/admin/settings', jsonb({ liveRecSide: 'front', liveRecOtherLite: false }));
+    cfgMsg = await until(() => { const c = msgs.filter((m) => m.t === 'config').at(-1); return c?.syncLatest === false && c.syncRear === false && c; });
+    assert(cfgMsg, '반대쪽 경량본 끄면 폰 업로드 없음');
+    r = await req(A, 'PUT', '/api/admin/settings', jsonb({ liveRecOtherLite: true }));
     const camRec = (on) => mtxLog.filter((x) => /paths\/(patch|add)\/cam$/.test(x.url)).some((x) => x.body.record === on && x.body.sourceOnDemand === !on);
     send({ t: 'cam', online: true });
     assert(await until(async () => camRec(true), 15000), '대시캠 붙으면 녹화 켬(늘 당김): ' + JSON.stringify(mtxLog.slice(-2)));

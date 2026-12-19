@@ -2860,6 +2860,7 @@ const SECTIONS = {
     ['frameDays', '1초 사진 보존 (일)', 'number', null, null, { min:1, max:3650 }],
     ['frameMaxGb', '1초 사진 용량 상한 (GB, 0=무제한)', 'number', null, '넘으면 오래된 시간부터 지웁니다.', { min:0, max:100000 }],
     ['liveRecSide', '녹화할 화면', 'select', [['front', '전방'], ['rear', '후방']], 'A810 라이브는 한 번에 한 화면만 나옵니다. 웹에서 반대쪽 라이브를 보는 동안은 그 화면이 녹화됩니다.'],
+    ['liveRecOtherLite', '반대쪽 화면은 폰이 경량본으로 올림', 'bool', null, '라이브로 녹화하지 않는 쪽(보통 후방)은 폰이 대시캠 SD카드 원본을 720p로 줄여 최신부터 올립니다. 1분에 약 10~20MB의 LTE를 씁니다(월 예산을 넘으면 멈춤).'],
     ['liveRecDays', '서버 녹화 보존 (일)', 'number', null, null, { min:1, max:3650 }],
     ['liveRecMaxGb', '서버 녹화 용량 상한 (GB, 0=무제한)', 'number', null, '넘으면 오래된 것부터 지웁니다.', { min:0, max:100000 }],
     ['vision', '인식 켜기', 'bool', null, '서버(vision 컨테이너, CPU 2개까지)가 녹화 조각마다 번호판·차·사람을 찾습니다.'],
