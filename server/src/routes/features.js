@@ -63,6 +63,24 @@ function create(ctx) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return json(res, 400, { error: 'day' });
       return json(res, 200, await ctx.scene.daily(d, { force: u.searchParams.get('refresh') === '1' }));
     }
+    // 기록 검색(AI 주행 일지·주차 장면 설명·번호판·알림)
+    if (p === '/api/search' && req.method === 'GET') {
+      const q = u.searchParams; const days = Math.max(1, Math.min(365, Math.floor(num(q.get('days')) || 30)));
+      return json(res, 200, ctx.scene.search(q.get('q') || '', { from: now() - days * 86400, limit: 150 }));
+    }
+    if (p === '/api/drivelog' && req.method === 'GET') {
+      const from = num(u.searchParams.get('from')), to = num(u.searchParams.get('to'));
+      if (!from || !to || to <= from) return json(res, 400, { error: 'from·to' });
+      return json(res, 200, ctx.scene.driveLog(from, to));
+    }
+    // 하이라이트 영상(릴): 하루의 중요한 순간 모음(목록만 ?list=1, 아니면 MP4). 기존 /api/highlights(장면 목록)와 별개
+    if (p === '/api/reel' && req.method === 'GET') {
+      const d = String(u.searchParams.get('day') || '');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return json(res, 400, { error: 'day' });
+      if (u.searchParams.get('list') === '1') return json(res, 200, ctx.highlight.moments(d));
+      const r = await ctx.highlight.build(d);
+      return r.file ? sendFile(req, res, r.file, 'private, max-age=600') : json(res, 404, { error: r.moments.length ? '순간은 있으나 영상·사진이 없습니다' : '이날 하이라이트로 모을 순간이 없습니다' });
+    }
     if (p === '/api/scene/hourly' && req.method === 'GET') {
       const d = String(u.searchParams.get('day') || '');
       if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return json(res, 400, { error: 'day' });
@@ -192,7 +210,7 @@ function create(ctx) {
       const clips = clipGroups('ts >= ? AND ts < ?', [from - 60, to]).filter((c) => c.front?.server || c.rear?.server || c.front?.phone || c.rear?.phone).sort((a, b) => a.ts - b.ts);
       const harsh = require('../telehist').harsh(pts, { speeding: cfg().replaySpeedKmh || 0 });
       const plates = vision.plateList({ from, to, limit: 1000 }).reverse();
-      return json(res, 200, { from, to, gps: pts, tele: telehist.range(from, to), events, snaps: snapsIn, clips, harsh, recs: vision.list(from, to), plates, objs: vision.objsRange(from, to), boxes: vision.boxRange(from, to), hazards: vision.hazards(from, to, pts), tailgateRatio: cfg().tailgateRatio, frames: ctx.frames.list(from, to), scenes: ctx.scene.events(from, to).reverse() });
+      return json(res, 200, { from, to, gps: pts, tele: telehist.range(from, to), events, snaps: snapsIn, clips, harsh, recs: vision.list(from, to), plates, objs: vision.objsRange(from, to), boxes: vision.boxRange(from, to), hazards: vision.hazards(from, to, pts), tailgateRatio: cfg().tailgateRatio, frames: ctx.frames.list(from, to), scenes: ctx.scene.events(from, to).reverse(), drive: ctx.scene.driveLog(from, to) });
     }
     if (p === '/api/camverify') return json(res, 200, db.kv.get('camVerify') || { ts: 0, items: [] });
     // ---------- 3차: 주차·주행 기록 ----------
@@ -258,6 +276,13 @@ function create(ctx) {
       const r = db.prepare('UPDATE geofences SET profile = ? WHERE id = ?').run(clean && Object.keys(clean).length ? JSON.stringify(clean) : null, id);
       sendConfig();
       return json(res, 200, { ok: r.changes > 0 });
+    }
+    // 구간으로 증거 패키지 만들기(시뮬레이터 등): 최대 30분
+    if (p === '/api/packages' && req.method === 'POST') {
+      const o = await readJson(req, 2048); const from = num(o.from), to = num(o.to);
+      if (!from || !to || to <= from || to - from > 1800) return json(res, 400, { error: 'from·to(초, 30분 이내)' });
+      const pk = evidence.makePackage({ kind: 'range', ts: from, before: 0, after: to - from, title: String(o.title || ('구간 ' + new Date((from + 9 * 3600) * 1000).toISOString().slice(5, 16).replace('T', ' '))).slice(0, 80), source: '직접 지정' });
+      return json(res, 200, { ok: true, pkg: pk });
     }
     if (p === '/api/packages') return json(res, 200, evidence.packages());
     if (p.startsWith('/api/packages/')) {

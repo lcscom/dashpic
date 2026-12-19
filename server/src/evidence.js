@@ -19,6 +19,7 @@ function create({ db, cfg, alerts, log }) {
   const savePkgs = (l) => db.kv.set('packages', l.slice(0, PKG_MAX));
 
   /** 같은 시각(±60초) 패키지가 있으면 그것을 돌려준다 */
+  const hooks = { create: [], remove: [] };
   function makePackage({ kind, ts, title, before = 90, after = 60, source = '' }) {
     ts = Math.floor(ts);
     const l = packages();
@@ -28,6 +29,7 @@ function create({ db, cfg, alerts, log }) {
       center: ts, from: ts - before, to: ts + after, created: now(), share: null, views: 0 };
     savePkgs([p, ...l]);
     log('증거 패키지', p.id, p.title);
+    for (const f of hooks.create) try { f(p); } catch (e) { log('증거 패키지 후처리 오류', e.message); }
     return p;
   }
   const getPkg = (id) => packages().find((p) => p.id === id) || null;
@@ -38,7 +40,7 @@ function create({ db, cfg, alerts, log }) {
     return updatePkg(id, (p) => ({ ...p, share: { token: crypto.randomBytes(32).toString('hex'), expires: now() + days * 86400, days, blur: !!opts.blur } }));
   }
   const unshare = (id) => updatePkg(id, (p) => ({ ...p, share: null }));
-  const removePkg = (id) => { const l = packages(); const n = l.filter((p) => p.id !== id); savePkgs(n); return n.length !== l.length; };
+  const removePkg = (id) => { const l = packages(); const n = l.filter((p) => p.id !== id); savePkgs(n); if (n.length !== l.length) for (const f of hooks.remove) try { f(id); } catch {} return n.length !== l.length; };
   /** 유효한 공유 토큰 → 패키지(만료·취소면 null). 시간 비교가 토큰 길이로 새지 않게 길이부터 확인 */
   function byToken(tok) {
     if (typeof tok !== 'string' || !/^[0-9a-f]{64}$/.test(tok)) return null;
@@ -156,7 +158,7 @@ function create({ db, cfg, alerts, log }) {
       accel: n('accel'), brake: n('brake'), turn: n('turn'), speeding: n('speed'), limitKmh: limit, events: ev.slice(0, 300) };
   }
 
-  return { makePackage, getPkg, packages, share, unshare, removePkg, byToken, countView, protectedRanges,
+  return { onCreate: (f) => hooks.create.push(f), onRemove: (f) => hooks.remove.push(f), makePackage, getPkg, packages, share, unshare, removePkg, byToken, countView, protectedRanges,
     ingestRecIndex, gapsIn, gapsOf, ingestCamCfg, camCfg, flatten, driveScore };
 }
 

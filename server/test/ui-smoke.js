@@ -141,6 +141,13 @@ const post = (p, body, type) => new Promise((ok, no) => { const r = http.request
     await page.fill('#plQ', '12나3456'); await page.click('#plFuzzy'); await sleep(800);
     assert(await page.$eval('#plList', (e) => e.textContent.includes('12가3456')), '비슷한 번호도');
     await page.click('#plFuzzy'); await page.fill('#plQ', ''); await sleep(500);
+    // 기록 검색(주차 장면 설명) → 누르면 시뮬레이터
+    await page.evaluate(() => document.querySelector('[data-tab="plates"]').click()); await sleep(500);
+    await page.fill('#srQ', '손잡이'); await sleep(900);
+    assert(await page.$eval('#srRes', (e) => e.textContent.includes('주차') && e.textContent.includes('손잡이')), '기록 검색');
+    await page.click('#srRes .srr'); await sleep(900);
+    assert(await page.evaluate(() => $('sim').classList.contains('on') && !$('sPkg').hidden), '검색 → 시뮬레이터(증거로 보존 버튼)');
+    await page.evaluate(() => closeSim()); await page.fill('#srQ', '');
     // 인식 탭: 주차 중 장면 카드(사진·대상·위험·AI 설명) + 번호판 카드·검색·묶기
     await page.evaluate(() => document.querySelector('[data-tab="plates"]').click()); await sleep(800);
     await page.evaluate((d) => { $('scDay').value = d; return loadScenes(); }, new Date((t0 + 100 + 9 * 3600) * 1000).toISOString().slice(0, 10)); await sleep(500);

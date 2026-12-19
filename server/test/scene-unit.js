@@ -4,14 +4,15 @@ const assert = require('assert'), fs = require('fs'), path = require('path');
 const dir = process.argv[2] || '/tmp/su'; fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
 const db = require('../src/db').open(dir);
 let T = Math.floor(Date.now() / 1000);
-const C = { vision: true, sceneEnabled: true, visionObjects: true, rearRotate180: true, motionSens: 1.5, motionMinSec: 2, motionEndSec: 5, motionMaxSec: 300,
+const C = { driveCaptionMin: 5, vision: true, sceneEnabled: true, visionObjects: true, rearRotate180: true, motionSens: 1.5, motionMinSec: 2, motionEndSec: 5, motionMaxSec: 300,
   sceneAlert: true, sceneAlertTargets: 'person,moto,bike', aiDescribe: true, aiBaseUrl: 'http://ai.local/v1', aiModel: 'vlm', aiApiKey: 'k', aiTimeoutSec: 10, dailySummary: true, frameDays: 7, plateDays: 90, frameQuality: 3, frameMaxGb: 0 };
 const cfg = () => C;
 const frames = require('../src/frames').create({ env: { DATA_DIR: dir, FRAME_SRC: '/x' }, cfg, log: () => {}, now: () => T });
 const raised = [], sent = [], aiCalls = [];
 let aiReply = { caption: '사람이 차 문 손잡이를 잡아당김', people: 1, vehicles: 0, contact: true, risk: '위험', reason: '문 열기 시도' };
 const fetchImpl = async (url, o) => { const b = JSON.parse(o.body); aiCalls.push({ url, auth: o.headers.authorization, b });
-  const content = typeof b.messages[0].content === 'string' ? '오늘은 조용했고 밤에 한 번 접촉이 있었습니다.' : JSON.stringify(aiReply);
+  const isDrive = Array.isArray(b.messages[0].content) && b.messages[0].content[0].text.startsWith('주행 중인');
+  const content = typeof b.messages[0].content === 'string' ? '오늘은 조용했고 밤에 한 번 접촉이 있었습니다.' : isDrive ? '{"caption": "비 오는 고속도로, 앞에 트럭", "weather": "비", "road": "고속도로", "traffic": "서행", "extra": 1}' : JSON.stringify(aiReply);
   return { ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ message: { content } }] }) }; };
 const sc = require('../src/scene').create({ db, env: { DATA_DIR: dir }, cfg, log: () => {}, frames, alerts: { raise: (a) => raised.push(a) }, broadcast: (o) => sent.push(o), now: () => T, fetchImpl, imageUrl: (ts) => '/fimg/' + ts });
 const JPG = fs.readFileSync(path.join(__dirname, 'frame.jpg'));
@@ -92,6 +93,19 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const tl = await sc.timelapse(day); assert(tl && fs.statSync(tl).size > 1000, '타임랩스');
   const dur = +require('child_process').execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', tl]).toString();
   assert(dur > 5 && dur < 9, '240장 → 약 8초: ' + dur);
+  // AI 주행 일지: 주행 중(10km/h 이상) N분마다 최근 사진 한 장 설명 → 검색
+  const dt = Math.floor(Date.now() / 1000); T = dt;
+  for (let s = dt - 10; s <= dt; s++) put(s);
+  db.prepare("INSERT INTO gps (ts, src, fix, lat, lon, kmh) VALUES (?, 'phone', 1, 37.5, 127, 80)").run(dt - 5);
+  const row = await sc.driveTick();
+  assert(row && row.caption === '비 오는 고속도로, 앞에 트럭' && row.weather === '비' && row.road === '고속도로' && row.traffic === '서행' && row.kmh === 80, JSON.stringify(row));
+  assert.strictEqual(await sc.driveTick(), null, '간격 안엔 다시 안 함');
+  T = dt + 400; assert.strictEqual(await sc.driveTick(), null, '최근 사진 없으면 안 함'); T = dt;
+  let sr = sc.search('트럭', { from: dt - 100 }); assert(sr.length === 1 && sr[0].kind === '주행' && sr[0].thumb.startsWith('/frames/'), JSON.stringify(sr));
+  sr = sc.search('손잡이', { from: 0 }); assert(sr.some((x) => x.kind === '주차'), '주차 장면 설명 검색');
+  sr = sc.search('접촉', { from: 0 }); assert(sr.some((x) => x.kind === '주차'));
+  assert.deepStrictEqual(sc.search('', {}), []);
+  assert.strictEqual(sc.driveLog(dt - 100, dt + 100).length, 1);
   // AI 꺼짐: 판독 없이 사물만으로 알림
   C.aiDescribe = false; assert(!sc.aiOn());
   console.log('SCENE UNIT PASS'); process.exit(0);

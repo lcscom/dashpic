@@ -46,6 +46,10 @@
 .scc .chip { background:var(--s3); border-radius:6px; padding:1px 7px; font-size:12px; }
 .scc .risk-위험 { background:#f43f5e; color:#fff; } .scc .risk-주의 { background:#f59e0b; color:#111; }
 .sech { margin:6px 0 10px; font-size:15px; }
+.srch { margin-bottom:14px; } .srres { display:grid; gap:6px; margin-top:8px; }
+.srr { display:flex; gap:10px; align-items:center; padding:6px; border-radius:10px; cursor:pointer; } .srr:hover { background:var(--s2); }
+.srr img { width:96px; height:54px; object-fit:cover; border-radius:6px; background:#0b0f17; flex:none; }
+.srr .k { font-size:11px; border-radius:6px; padding:1px 6px; background:var(--s3); margin-right:6px; }
 .schr { width:100%; height:70px; display:block; cursor:pointer; background:var(--s2); border-radius:8px; margin-bottom:2px; }
 .mkwrap { position:relative; display:inline-block; max-width:100%; user-select:none; touch-action:none; cursor:crosshair; }
 .mkwrap img { -webkit-user-drag:none; pointer-events:none; display:block; max-width:100%; max-height:62vh; border-radius:8px; }
@@ -798,9 +802,14 @@ body.saving main { padding-bottom:120px; }
 
   <!-- 알림 -->
   <section class="tab" id="tab-plates" aria-label="번호판·차 인식">
+    <div class="card srch">
+      <div class="row"><input id="srQ" type="search" placeholder="기록 검색 — 예: 비, 터널, 정체, 트럭, 3456, 접촉" aria-label="기록 검색" style="flex:1; min-width:180px" autocomplete="off"><select id="srDays" aria-label="기간"><option value="7">7일</option><option value="30" selected>30일</option><option value="365">1년</option></select></div>
+      <div class="mut" style="font-size:12px;margin-top:4px">AI 주행 일지(주행 중 몇 분마다 장면 설명)·주차 장면 설명·번호판·알림에서 찾습니다. 주행 일지는 관리에서 AI를 켜야 쌓입니다.</div>
+      <div class="srres" id="srRes"></div>
+    </div>
     <div class="card scn" id="sceneCard">
       <div class="card-h"><h2><i data-ic="scan"></i>주차 중 장면 · 하루 요약</h2>
-        <div class="row"><input type="date" id="scDay" aria-label="날짜"><button class="btn sm" id="scTl" title="그날 1초 사진을 30배속 영상으로">타임랩스</button><button class="btn sm" id="scRe">요약 새로</button><button class="btn sm" id="scMask" data-admin>제외 영역</button></div></div>
+        <div class="row"><input type="date" id="scDay" aria-label="날짜"><button class="btn sm" id="scTl" title="그날 1초 사진을 30배속 영상으로">타임랩스</button><button class="btn sm" id="scHl" title="충격·접촉·앞차 근접·보행자 근접·주차 중 움직임을 앞뒤 몇 초씩 모은 영상">하이라이트</button><button class="btn sm" id="scRe">요약 새로</button><button class="btn sm" id="scMask" data-admin>제외 영역</button></div></div>
       <div class="scsum" id="scSum"></div>
       <svg class="schr" id="scHour" viewBox="0 0 960 70" preserveAspectRatio="none" role="img" aria-label="시간대별 움직임(눌러서 그 시간 보기)"></svg>
       <div class="rtlax mut"><span>0시</span><span>6시</span><span>12시</span><span>18시</span><span>24시</span></div>
@@ -1109,6 +1118,7 @@ body.saving main { padding-bottom:120px; }
       <div class="pacts">
         <button class="btn sm" id="sKeep" aria-pressed="false" title="이 구간 서버 녹화를 보존 기간이 지나도 남김">보관</button>
         <button class="btn sm" id="sExport" title="이 구간 서버 녹화를 MP4 한 파일로(최대 30분)"><i data-ic="download"></i>내보내기</button>
+        <button class="btn sm" id="sPkg" data-admin title="이 구간을 증거 패키지로 보존(녹화·1초 사진이 지워지지 않음)하고 기한 있는 공유 링크를 만들 수 있게">증거로 보존</button>
         <button class="btn sm" id="sFollow" aria-pressed="true">지도 따라가기</button>
       </div>
       <button class="btn icon" id="sClose" aria-label="닫기 (Esc)"><i data-ic="x"></i></button>
@@ -1911,6 +1921,16 @@ async function loadScenes() {
   $('scList').querySelectorAll('[data-sai]').forEach((b) => b.onclick = async () => { b.disabled = true; b.textContent = '판독 중…'; const x = await api(`/api/scene/events/${b.dataset.sai}/describe`, { method:'POST' }); if (!x.ok) toast({ level:'warn', title:'AI 판독 실패', detail:x.error }); loadScenes(); });
 }
 $('scDay').onchange = () => loadScenes();
+$('scHl').onclick = () => { window.open(`/api/reel?day=${$('scDay').value}`, '_blank'); toast({ level:'info', title:'하이라이트 만드는 중', detail:'순간마다 잘라 붙이느라 1~3분 걸릴 수 있습니다' }); };
+let srTimer = 0;
+async function runSearch() {
+  const q = $('srQ').value.trim(); if (!q) { $('srRes').innerHTML = ''; return; }
+  const l = await api(`/api/search?q=${encodeURIComponent(q)}&days=${$('srDays').value}`);
+  $('srRes').innerHTML = Array.isArray(l) && l.length ? l.map((x) => `<div class="srr" data-t="${+x.ts}">${x.thumb ? `<img src="${esc(x.thumb)}" alt="" loading="lazy">` : ''}<div><span class="k">${esc(x.kind)}</span><b>${esc(KST(x.ts, true))}</b><div>${esc(x.text)}</div></div></div>`).join('') : '<div class="mut">찾은 기록이 없습니다</div>';
+  $('srRes').querySelectorAll('[data-t]').forEach((el) => el.onclick = () => { const t = +el.dataset.t; openSim({ from:t - 120, to:t + 180, at:t - 3 }, `검색: ${q} · ${KST(t, true)}`); });
+}
+$('srQ').oninput = () => { clearTimeout(srTimer); srTimer = setTimeout(runSearch, 350); };
+$('srDays').onchange = runSearch;
 // 감지 제외 영역 편집(화면 비율 사각형)
 let mkRects = [];
 function mkDraw(draft) {
@@ -2177,6 +2197,7 @@ async function openSim(q, title) {
     ...d.clips.filter((c) => c.kind === 'EV' || c.kind === 'PA').map((c) => ({ ts:c.ts, title:`${KIND[c.kind]} 녹화`, color:EVCOL[c.kind] })),
     ...(d.plates || []).map((p) => ({ ts:p.ts, title:`번호판 ${p.plate}`, color:EVCOL.plate, plate:p })),
     ...(d.hazards || []).map(([ts, type, title]) => ({ ts, title, color:EVCOL[type] })),
+    ...(d.drive || []).map((x) => ({ ts:x.ts, title:`🤖 ${x.caption}${x.road ? ' · ' + x.road : ''}${x.weather ? ' · ' + x.weather : ''}`, color:'#94a3b8' })),
     ...(d.scenes || []).map((e) => ({ ts:e.start, title:`주차 중 ${Object.keys(e.objects).map((k) => OBJKO[k] || k).join('·') || '움직임'}${e.caption ? ' · ' + e.caption : ''}`, color:e.risk === '위험' || e.scene?.contact ? '#f43f5e' : '#f472b6' })),
     ...d.harsh.map(([ts, type, title]) => ({ ts, title, color:EVCOL[type] })),
     ...d.snaps.map((x) => ({ ts:x.ts, title:`사람 ${x.persons}${x.vehicles ? ` · 차 ${x.vehicles}` : ''} 감지`, color:EVCOL.person })),
@@ -2212,6 +2233,15 @@ $('sKeep').onclick = async () => {
   const r = await api('/api/recs/keep', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ from:Math.floor(a), to:Math.ceil(b), on }) });
   if (r.ok) { for (const x of SIM.d.recs) if (x.ts < b && x.ts + x.dur > a) x.keep = on; simKeepUi(); toast({ level:'info', title:on ? `서버 녹화 ${r.changed}조각 보관` : '보관 풀림', detail:on ? '보존 기간·용량과 상관없이 남습니다' : '보존 기간이 지나면 지워집니다' }); }
   else toast({ level:'warn', title:'보관 실패', detail:r.error });
+};
+$('sPkg').onclick = async () => {
+  const [a, b] = simRecRange();
+  const r = await api('/api/packages', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ from:Math.floor(a), to:Math.ceil(b) }) });
+  if (!r.ok) { toast({ level:'warn', title:'보존 실패', detail:r.error }); return; }
+  const s = await api(`/api/packages/${r.pkg.id}/share`, { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ days:7 }) });
+  const link = s?.share?.token ? `${location.origin}/p/${s.share.token}` : null;
+  if (link) { try { await navigator.clipboard.writeText(link); } catch {} }
+  toast({ level:'info', title:'증거 패키지로 보존함', detail:link ? `7일 공유 링크를 복사했습니다: ${link}` : '알림 탭의 증거 패키지에서 공유할 수 있습니다' });
 };
 $('sExport').onclick = () => {
   const [a, b] = simRecRange(); const recs = SIM.d?.recs || [];
@@ -2700,6 +2730,7 @@ const SECTIONS = {
   ],
   secRec: [
     ['liveRec', '서버 상시 녹화', 'bool', null, '켜면 폰은 녹화 파일을 올리지 않고, 서버가 라이브 화면을 그대로 1분씩 녹화합니다(LTE로 라이브가 계속 흐름). 원본이 필요하면 클립에서 \'폰에서 가져오기\'.'],
+    ['driveCaptionMin', 'AI 주행 일지 간격 (분, 0=끔)', 'number', null, 'AI 장면 판독이 켜져 있으면 주행 중 이 간격마다 사진 한 장을 설명해(도로·날씨·교통) 검색할 수 있게 쌓습니다.', { min:0, max:120 }],
     ['diskMinFreeGb', '최소 남길 디스크 (GB)', 'number', null, '남은 공간이 이보다 적으면 가장 오래된 1초 사진 → 보관 안 한 서버 녹화 순으로 지웁니다(충격·주차 클립과 보관한 녹화는 남김).', { min:1, max:10000 }],
     ['pipelineAlert', '파이프라인 점검 알림', 'bool', null, '폰·대시캠이 붙어 있는데 라이브·녹화·1초 사진·인식·디스크 중 하나가 2분 넘게 이상하면 알립니다.'],
     ['frameGrab', '1초 사진 쌓기', 'bool', null, '라이브가 서버로 오는 동안 화면을 원래 크기 그대로 1초에 한 장씩 JPEG로 저장합니다(영상 녹화와 별도).'],

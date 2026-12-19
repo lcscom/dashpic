@@ -20,6 +20,7 @@ function create({ db, env, cfg, log, frames, alerts = null, broadcast = () => {}
       id INTEGER PRIMARY KEY AUTOINCREMENT, start INTEGER NOT NULL, end INTEGER, peak REAL, thumb INTEGER,
       objects TEXT, dets TEXT, caption TEXT, scene TEXT, risk TEXT, notified INTEGER NOT NULL DEFAULT 0, noise INTEGER NOT NULL DEFAULT 0);
     CREATE INDEX IF NOT EXISTS fevents_start ON fevents(start);
+    CREATE TABLE IF NOT EXISTS dlog (ts INTEGER PRIMARY KEY, caption TEXT NOT NULL, weather TEXT, road TEXT, traffic TEXT, kmh REAL);
   `);
   const kv = { get: (k, d) => { try { const r = db.prepare('SELECT v FROM kv WHERE k = ?').get(k); return r ? JSON.parse(r.v) : d; } catch { return d; } },
     set: (k, v) => db.prepare('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').run(k, JSON.stringify(v)) };
@@ -210,6 +211,43 @@ function create({ db, env, cfg, log, frames, alerts = null, broadcast = () => {}
     return scene;
   }
 
+  // ---------- AI 주행 일지: 주행 중 N분마다 사진 한 장 설명(검색용) ----------
+  let lastDrive = 0;
+  async function driveTick() {
+    const c = cfg(); if (!aiOn() || !c.driveCaptionMin) return null;
+    const t = now(); if (t - lastDrive < c.driveCaptionMin * 60) return null;
+    const ts = frames.list(t - 20, t + 1).pop(); if (!ts) return null;
+    const sp = kmhAt.get(ts - 30, ts); if (!sp || sp.kmh < 10) return null;   // 주행 중일 때만
+    lastDrive = t;
+    const b = small(ts); if (!b) return null;
+    let out;
+    try { out = await chat([{ role: 'user', content: [{ type: 'text', text:
+      '주행 중인 차의 블랙박스 화면이다. 보이는 사실만 JSON 하나로 답하라.\n{"caption": "도로·주변·교통 상황 30자 이내 한 문장", "weather": "맑음|흐림|비|눈|안개|밤", "road": "도심|고속도로|국도|골목|주차장|터널|교량", "traffic": "원활|서행|정체"}\n사람 신원·차 번호는 쓰지 말라.' },
+      { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + b } }] }], 160); ai.error = null; }
+    catch (e) { ai.error = `${new Date().toISOString().slice(5, 16)} ${e.message}`; return null; }
+    const m = /\{[\s\S]*\}/.exec(out); let j = {}; if (m) try { j = JSON.parse(m[0]); } catch {}
+    const pick = (v, ok) => (ok.includes(v) ? v : null);
+    const row = { ts, caption: String(j.caption || out.split('\n')[0]).slice(0, 60), weather: pick(j.weather, ['맑음', '흐림', '비', '눈', '안개', '밤']), road: pick(j.road, ['도심', '고속도로', '국도', '골목', '주차장', '터널', '교량']), traffic: pick(j.traffic, ['원활', '서행', '정체']), kmh: sp.kmh };
+    db.prepare('INSERT OR REPLACE INTO dlog (ts, caption, weather, road, traffic, kmh) VALUES (?, ?, ?, ?, ?, ?)').run(row.ts, row.caption, row.weather, row.road, row.traffic, row.kmh);
+    return row;
+  }
+  function driveLog(from, to) { return db.prepare('SELECT * FROM dlog WHERE ts >= ? AND ts < ? ORDER BY ts').all(from, to); }
+  /** 기록 검색: 주행 일지·주차 장면 설명·번호판·알림 */
+  function search(q, { from = 0, to = now() + 60, limit = 100 } = {}) {
+    q = String(q || '').trim().slice(0, 40); if (!q) return [];
+    const like = '%' + q.replace(/[%_]/g, '') + '%', out = [];
+    for (const r of db.prepare("SELECT * FROM dlog WHERE ts >= ? AND ts < ? AND (caption LIKE ? OR weather LIKE ? OR road LIKE ? OR traffic LIKE ?) ORDER BY ts DESC LIMIT ?").all(from, to, like, like, like, like, limit))
+      out.push({ ts: r.ts, kind: '주행', text: [r.caption, r.road, r.weather, r.traffic].filter(Boolean).join(' · '), thumb: frames.urlOf(r.ts) });
+    const contact = /접촉|닿|부딪/.test(q) ? 1 : 0;   // '접촉'은 AI 판독의 contact 값으로도 찾는다
+    for (const e of db.prepare(`SELECT * FROM fevents WHERE noise = 0 AND start >= ? AND start < ? AND (caption LIKE ? OR risk LIKE ? OR (? = 1 AND scene LIKE '%"contact":true%')) ORDER BY start DESC LIMIT ?`).all(from, to, like, like, contact, limit))
+      out.push({ ts: e.start, kind: '주차', text: e.caption || '', thumb: e.thumb ? frames.urlOf(e.thumb) : null });
+    try { for (const p of db.prepare('SELECT * FROM plates WHERE ts >= ? AND ts < ? AND plate LIKE ? ORDER BY ts DESC LIMIT ?').all(from, to, like, limit))
+      out.push({ ts: p.ts, kind: '번호판', text: p.plate, thumb: p.img ? `/plates-img/${p.id}.jpg` : null }); } catch {}
+    for (const a of db.prepare('SELECT ts, title, detail FROM alerts WHERE ts >= ? AND ts < ? AND (title LIKE ? OR detail LIKE ?) ORDER BY ts DESC LIMIT ?').all(from, to, like, like, limit))
+      out.push({ ts: a.ts, kind: '알림', text: a.title + (a.detail ? ' · ' + a.detail : ''), thumb: null });
+    return out.sort((a, b) => b.ts - a.ts).slice(0, limit);
+  }
+
   // ---------- 하루 요약 ----------
   const kstDay = (ts) => new Date((ts + 9 * 3600) * 1000).toISOString().slice(0, 10);
   const dayRange = (d) => { const t0 = Date.parse(d + 'T00:00:00+09:00') / 1000; return [t0, t0 + 86400]; };
@@ -279,6 +317,7 @@ function create({ db, env, cfg, log, frames, alerts = null, broadcast = () => {}
   function retention() {
     const c = cfg(), cut = now() - c.frameDays * 86400;
     db.prepare('DELETE FROM fmotion WHERE ts < ?').run(cut);
+    db.prepare('DELETE FROM dlog WHERE ts < ?').run(now() - c.plateDays * 86400);
     db.prepare('DELETE FROM fwin WHERE w < ?').run(Math.floor(cut / WIN));
     db.prepare('DELETE FROM fevents WHERE start < ?').run(now() - c.plateDays * 86400);
     for (const f of fs.readdirSync(tlDir)) { const m = /^(\d{4}-\d{2}-\d{2})\.mp4$/.exec(f); if (m && dayRange(m[1])[1] < cut) try { fs.unlinkSync(path.join(tlDir, f)); } catch {} }
@@ -299,7 +338,7 @@ function create({ db, env, cfg, log, frames, alerts = null, broadcast = () => {}
     for (const e of db.prepare('SELECT start, objects FROM fevents WHERE noise = 0 AND start >= ? AND start < ?').all(a, a + 86400)) { const o = out[Math.floor((e.start - a) / 3600)]; o.events++; if ((e.objects || '').includes('person')) o.people++; }
     return out;
   }
-  return { hourly, masks, enqueue, next, done, confirm, events, describe, daily, tick, timelapse, retention, motionRange, stats, chat, aiOn };
+  return { driveTick, driveLog, search, hourly, masks, enqueue, next, done, confirm, events, describe, daily, tick, timelapse, retention, motionRange, stats, chat, aiOn };
 }
 
 module.exports = { create, LABEL_KO };

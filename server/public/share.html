@@ -22,6 +22,9 @@
   .tag.ev { background:rgba(244,63,94,.16); color:#f43f5e; } .tag.pa { background:rgba(242,181,74,.18); color:var(--warn); }
   .snaps { display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:10px; } .snaps img { width:100%; border-radius:10px; display:block; }
   .err { padding:40px 16px; text-align:center; } a { color:var(--acc); }
+  .ph img { width:100%; border-radius:10px; background:#000; display:block; aspect-ratio:16/9; object-fit:contain; }
+  .ph input { width:100%; } .phr { display:flex; justify-content:space-between; gap:8px; align-items:center; }
+  .pl { display:flex; flex-wrap:wrap; gap:6px; } .pl span { border:1px solid var(--line); border-radius:8px; padding:2px 8px; font-variant-numeric:tabular-nums; }
 </style>
 </head>
 <body>
@@ -46,8 +49,21 @@
     <div><h1>${esc(p.title)}</h1><div class="mut">기준 시각 ${esc(kst(p.center, true))} · 구간 ${esc(kst(p.from))} ~ ${esc(kst(p.to))}${p.expires ? ` · 링크 만료 ${esc(kst(p.expires, true))}` : ''}</div></div>
     ${j.track.length ? '<section class="card"><h2>이동 경로</h2><div id="map"></div><div class="mut" id="spd"></div></section>' : ''}
     <section class="card"><h2>영상 ${clips.length}개 구간</h2><div class="clips">${clips.map((c) => `<div><div style="margin-bottom:6px"><span class="tag ${KIND[c.kind][1]}">${KIND[c.kind][0]}</span><b>${esc(kst(c.ts))}</b></div><div class="pair">${vid(c.front, '전방')}${vid(c.rear, '후방')}</div></div>`).join('') || '<div class="mut">서버에 올라온 영상이 아직 없습니다. 잠시 뒤 새로고침하세요.</div>'}</div></section>
+    ${(j.recs || []).length ? `<section class="card"><h2>서버 녹화 ${j.recs.length}조각(라이브를 서버가 직접 녹화)</h2><div class="pair">${j.recs.map((r) => `<div class="v"><span class="mut">${esc(kst(r.ts))} · ${r.side === 'rear' ? '후방' : '전방'} · ${Math.round(r.dur)}초</span><video controls preload="metadata" playsinline src="${esc(r.url)}"></video><a class="mut" href="${esc(r.url)}" download>내려받기</a></div>`).join('')}</div></section>` : ''}
+    ${(j.frames || []).length ? `<section class="card"><h2>1초 사진 ${j.frames.length}장</h2><div class="ph"><img id="phImg" alt="1초 사진"><div class="phr"><button id="phPrev">◀</button><span class="mut" id="phT"></span><button id="phNext">▶</button></div><input type="range" id="phR" min="0" max="${j.frames.length - 1}" value="0" aria-label="사진 고르기"></div></section>` : ''}
+    ${(j.scenes || []).length ? `<section class="card"><h2>주차 중 움직임</h2>${j.scenes.map((e) => `<div class="mut" style="margin:4px 0"><b>${esc(kst(e.start))}</b> · ${Math.max(1, e.end - e.start)}초 · ${esc(Object.keys(e.objects || {}).map((k) => ({ person:'사람', car:'차량', truck:'차량', bus:'차량', moto:'오토바이', bike:'자전거', dog:'강아지', cat:'고양이' })[k] || k).join('·') || '움직임')}${e.caption ? ' · ' + esc(e.caption) : ''}${e.risk ? ' · ' + esc(e.risk) : ''}</div>`).join('')}</section>` : ''}
+    ${(j.plates || []).length ? `<section class="card"><h2>이 구간에서 읽힌 번호판(자동 인식 — 잘못 읽혔을 수 있음)</h2><div class="pl">${j.plates.map((x) => `<span title="${esc(kst(x.ts))}">${esc(x.plate)} <small class="mut">${esc(kst(x.ts))}</small></span>`).join('')}</div></section>` : ''}
     ${j.snaps.length ? `<section class="card"><h2>감지 장면</h2><div class="snaps">${j.snaps.map((s) => `<div><a href="/share/${encodeURIComponent(tok)}/s/${encodeURIComponent(s.file)}" target="_blank" rel="noopener"><img src="/share/${encodeURIComponent(tok)}/s/${encodeURIComponent(s.file)}" alt="${esc(s.note)}"></a><div class="mut">${esc(kst(s.ts))} · ${esc(s.note)}</div></div>`).join('')}</div></section>` : ''}
     <div class="mut">대시픽(70mai A810)에서 자동 보관한 원본 녹화입니다. 시각은 한국 시간(KST)입니다.</div>`;
+  // 1초 사진 넘겨보기(그 시각 속도 함께)
+  if ((j.frames || []).length) {
+    const fr = j.frames, img = document.getElementById('phImg'), rng = document.getElementById('phR'), tx = document.getElementById('phT');
+    const spAt = (t) => { let b = null; for (const x of j.track) { if (x[0] <= t + 2) b = x; else break; } return b && t - b[0] < 10 && b[3] != null ? ` · ${Math.round(b[3])} km/h` : ''; };
+    const show = (i) => { i = Math.max(0, Math.min(fr.length - 1, i)); rng.value = i; img.src = `/share/${encodeURIComponent(tok)}/f/${fr[i]}`; tx.textContent = kst(fr[i]) + spAt(fr[i]) + ` · ${i + 1}/${fr.length}`; };
+    rng.oninput = () => show(+rng.value);
+    document.getElementById('phPrev').onclick = () => show(+rng.value - 1); document.getElementById('phNext').onclick = () => show(+rng.value + 1);
+    const ci = fr.reduce((b, t, i) => Math.abs(t - p.center) < Math.abs(fr[b] - p.center) ? i : b, 0); show(ci);
+  }
   if (j.track.length && window.L) {
     const m = L.map('map').setView([j.track[0][1], j.track[0][2]], 15);
     const dark = matchMedia('(prefers-color-scheme: dark)').matches;

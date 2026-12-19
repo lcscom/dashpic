@@ -20,7 +20,7 @@ const DEFAULTS = {
   vision: true, visionFps: 2, visionObjects: true, visionPlates: true, plateMinConf: 30, plateDays: 90, followAlert: true, recGapAlert: true, liveRecFetch: 'impact', liveRecKeepImpactS: 120, rearRotate180: true,
   // 장면 분석(헤이홈 방식): 1초 사진 움직임 → 주차 중 이벤트 → 사물 확정 → (선택) AI 판독 → 알림·하루 요약
   sceneEnabled: true, motionSens: 1.5, motionMinSec: 2, motionEndSec: 5, motionMaxSec: 300, sceneAlert: true, sceneAlertTargets: 'person,moto,bike',
-  sceneMask: '[]', diskMinFreeGb: 10, pipelineAlert: true,
+  sceneMask: '[]', driveCaptionMin: 5, diskMinFreeGb: 10, pipelineAlert: true,
   aiDescribe: false, aiBaseUrl: '', aiModel: '', aiApiKey: '', aiTimeoutSec: 40, dailySummary: true,
   frameGrab: true, frameQuality: 3, frameDays: 7, frameMaxGb: 200, tailgateKmh: 40, tailgateRatio: 30, pedestrianRatio: 40,
   // 폰 앱에 내려보내는 동작 설정
@@ -164,6 +164,7 @@ function validate(s) {
       if (!Array.isArray(m) || m.length > 12) throw new Error('감지 제외 영역: 최대 12개');
       return JSON.stringify(m.map((r) => { if (!Array.isArray(r) || r.length !== 4 || !r.every((x) => Number.isFinite(+x) && +x >= 0 && +x <= 1)) throw new Error('감지 제외 영역 값 오류'); const [a, b, c, d] = r.map((x) => Math.round(+x * 1000) / 1000); return [Math.min(a, c), Math.min(b, d), Math.max(a, c), Math.max(b, d)]; }).filter((r) => r[2] - r[0] > 0.01 && r[3] - r[1] > 0.01));
     })(),
+    driveCaptionMin: int(s.driveCaptionMin ?? 5, 0, 120, 'AI 주행 일지 간격(분)'),
     diskMinFreeGb: int(s.diskMinFreeGb ?? 10, 1, 10000, '최소 남길 디스크(GB)'),
     pipelineAlert: s.pipelineAlert !== false,
     aiDescribe: !!s.aiDescribe,

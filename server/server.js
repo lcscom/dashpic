@@ -625,7 +625,18 @@ function clipGroups(where, args) {
   return [...g.values()];
 }
 
-/** 증거 패키지 내용: 구간의 클립(충격·주행 전·후방)·궤적·감지 장면·알림. 공유용이면 알림·공유 정보는 뺀다 */
+// 증거 패키지를 만들면 구간의 서버 녹화는 '보관', 1초 사진은 따로 복사(보존 기간·비상 정리에도 남게)
+evidence.onCreate((pk) => {
+  const a = pk.from - 10, b = pk.to + 10;
+  const k = vision.setKeep(a, b, true);
+  const n = frames.keepRange(pk.id, a, b);
+  if (k || n) log('증거 보존', pk.id, `서버 녹화 ${k}조각 · 1초 사진 ${n}장`);
+  // 사진이 아직 들어오는 중(충격 직후)이면 끝 시각이 지난 뒤 한 번 더
+  if (b > now()) setTimeout(() => { try { vision.setKeep(a, b, true); frames.keepRange(pk.id, a, b); } catch {} }, (b - now() + 15) * 1000).unref?.();
+});
+evidence.onRemove((id) => frames.dropKept(id));
+
+/** 증거 패키지 내용: 구간의 클립(충격·주행 전·후방)·궤적·감지 장면·알림·서버 녹화·1초 사진·번호판·주차 장면. 공유용이면 알림·공유 정보는 뺀다 */
 function pkgDetail(pk, forShare) {
   let clips = clipGroups('ts >= ? AND ts <= ?', [pk.from - 60, pk.to]).filter((c) => (c.front?.server || c.rear?.server) || !forShare);
   if (forShare && pk.share?.blur) clips = clips.map((c) => ({ ...c, front: c.front && { ...c.front, blurReady: fs.existsSync(media.blurOf(c.front.name)) }, rear: c.rear && { ...c.rear, blurReady: fs.existsSync(media.blurOf(c.rear.name)) } }));
@@ -633,6 +644,11 @@ function pkgDetail(pk, forShare) {
   return {
     pkg: forShare ? { id: pub.id, kind: pub.kind, title: pub.title, center: pub.center, from: pub.from, to: pub.to, expires: share?.expires, blur: !!share?.blur } : pk,
     clips, track: track(pk.from - 30, pk.to + 30), snaps: snaps.between(pk.from - 30, pk.to + 120),
+    // 서버 녹화·1초 사진은 가림본이 없으므로 '가림 공유'에선 빼고, 번호판(다른 사람 정보)도 가림 공유에선 뺀다
+    recs: forShare && pk.share?.blur ? [] : vision.list(pk.from - 10, pk.to + 10).map((r) => ({ ...r, url: forShare ? `/share/${pk.share.token}/rec/${encodeURIComponent(r.url.slice(5))}` : r.url })),
+    frames: forShare && pk.share?.blur ? [] : (frames.keptList(pk.id).length ? frames.keptList(pk.id) : frames.list(pk.from - 10, pk.to + 10)),
+    plates: forShare && pk.share?.blur ? [] : vision.plateList({ from: pk.from - 10, to: pk.to + 10, limit: 200 }).map((x) => ({ ts: x.ts, plate: x.plate, conf: x.conf, side: x.side, id: forShare ? undefined : x.id })),
+    scenes: scene.events(pk.from - 10, pk.to + 10).map((e) => ({ start: e.start, end: e.end, objects: e.objects, caption: e.caption, risk: e.risk })),
     alerts: forShare ? [] : db.prepare("SELECT * FROM alerts WHERE ts >= ? AND ts <= ? AND type NOT IN ('drive','park','phone','battery','data') ORDER BY ts").all(pk.from - 30, pk.to + 600),
   };
 }
@@ -665,7 +681,7 @@ function accessLog(user, p) {
 
 // ---------- 라우터 ----------
 const { NEXT } = require('./src/routes/next');
-const routeCtx = () => ({ guard, scene, frames, vision, telehist, track, tier, garage, PKG, accessLog, alerts, auth, body, cfg, clipGroups, control, dayParam, db, decode, env, evidence, extras, fs, handoffToken, hostOf, http, journal, json, kstDay, log, logs, media, mediamtx, now, num, ops, parseClip, path, pending, pipeline, pkgDetail, readJson, sendCmd, sendConfig, serveFile, settings, snaps, snapshot, sse, state, tunnel, uploading, wpush });
+const routeCtx = () => ({ highlight, guard, scene, frames, vision, telehist, track, tier, garage, PKG, accessLog, alerts, auth, body, cfg, clipGroups, control, dayParam, db, decode, env, evidence, extras, fs, handoffToken, hostOf, http, journal, json, kstDay, log, logs, media, mediamtx, now, num, ops, parseClip, path, pending, pipeline, pkgDetail, readJson, sendCmd, sendConfig, serveFile, settings, snaps, snapshot, sse, state, tunnel, uploading, wpush });
 let routes = [];
 const STATE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const server = http.createServer(async (req, res) => {
@@ -763,6 +779,8 @@ const server = http.createServer(async (req, res) => {
       }
       if (kind === 'poster' && names.has(name) && !pk.share.blur) return serveFile(req, res, media.posterOf(name), 'private, max-age=3600');
       if (kind === 's' && d.snaps.some((x) => x.file === name)) { const f = snaps.fileOf(name); return f ? serveFile(req, res, f, 'private, max-age=3600') : json(res, 404, {}); }
+      if (kind === 'rec' && d.recs.some((r) => r.url.endsWith('/rec/' + encodeURIComponent(name)))) { const f = vision.recPath(name); return f ? serveFile(req, res, f, 'private, max-age=3600') : json(res, 404, {}); }
+      if (kind === 'f' && /^\d{10}$/.test(name) && d.frames.includes(+name)) { const f = frames.keptFile(pk.id, +name); return f ? serveFile(req, res, f, 'private, max-age=3600') : json(res, 404, {}); }
       return json(res, 404, {});
     }
 
@@ -988,6 +1006,7 @@ function health() {
   };
 }
 
+const highlight = require('./src/highlight').create({ db, env, cfg, log, vision, scene, frames });
 Object.assign(guard, require('./src/guard').create({ cfg, log, alerts, frames, vision, scene, mediamtx, state, freeBytes: () => media.freeBytes() }));
 // ---------- 주기 작업 ----------
 const safe = (name, f) => () => { try { f(); } catch (e) { log(`${name} 오류`, e.message); } };
@@ -1007,6 +1026,7 @@ const timers = [
   setInterval(safe('디스크 비상 정리', () => guard.disk()), 60e3),
   setInterval(safe('파이프라인 점검', () => { guard.watch().catch((e) => log('점검 오류', e.message)); }), 30e3),
   setInterval(safe('하루 요약', () => { scene.tick().catch((e) => log('하루 요약 오류', e.message)); }), 300e3),
+  setInterval(safe('AI 주행 일지', () => { scene.driveTick().catch((e) => log('주행 일지 오류', e.message)); }), 60e3),
   setInterval(safe('서버 녹화 상태', () => syncRec()), 30e3),
   setTimeout(safe('정리', () => { media.retention(); db.maintain(); }), 10000),
   resetTimer,

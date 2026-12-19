@@ -231,7 +231,25 @@ const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch 
     r = await req(A, 'PUT', '/api/admin/settings', jsonb({ sceneMask: '[[0,0,2,1]]' })); assert.strictEqual(r.code, 400, '제외 영역 값 검사');
     r = await req(A, 'PUT', '/api/admin/settings', jsonb({ sceneMask: 'x' })); assert.strictEqual(r.code, 400);
     r = await req(A, 'PUT', '/api/admin/settings', jsonb({ aiBaseUrl: 'not a url' })); assert.strictEqual(r.code, 400, 'AI 주소 검사');
-    console.log('OK 1초 사진(라이브 오는 동안 원래 크기로 쌓기·목록·하루·로그인) · 장면 분석 경로(요약·타임랩스)');
+    // 구간 증거 패키지: 1초 사진 복사 보존 · 공유 링크(로그인 없이)로 사진·녹화 · 가림 공유는 사진·녹화·번호판 제외
+    r = await req(A, 'POST', '/api/packages', jsonb({ from: frs[0], to: frs.at(-1) + 1 })); assert(r.json.ok, JSON.stringify(r.json));
+    const pkid = r.json.pkg.id;
+    assert(fs.readdirSync(path.join(DA, 'evidence', 'frames', pkid)).length >= 3, '패키지 구간 1초 사진 복사');
+    r = await req(A, 'POST', '/api/packages', jsonb({ from: 10, to: 5000 })); assert.strictEqual(r.code, 400);
+    r = await req(A, 'POST', `/api/packages/${pkid}/share`, jsonb({ days: 1 })); const stok = r.json.share.token;
+    r = await req(A, 'GET', '/api/share/' + stok, { ck: '' }); assert(r.json.frames.length >= 3 && Array.isArray(r.json.recs) && Array.isArray(r.json.plates) && Array.isArray(r.json.scenes), JSON.stringify(Object.keys(r.json)));
+    const sf = r.json.frames[0];
+    r = await req(A, 'GET', `/share/${stok}/f/${sf}`, { ck: '' }); assert.strictEqual(r.code, 200); assert.strictEqual(r.raw[0], 0xff);
+    r = await req(A, 'GET', `/share/${stok}/f/1797000000`, { ck: '' }); assert.strictEqual(r.code, 404, '패키지 밖 사진은 안 됨');
+    r = await req(A, 'GET', '/p/' + stok, { ck: '' }); assert.strictEqual(r.code, 200);
+    r = await req(A, 'POST', `/api/packages/${pkid}/share`, jsonb({ days: 1, blur: true })); const btok = r.json.share.token;
+    r = await req(A, 'GET', '/api/share/' + btok, { ck: '' }); assert(r.json.frames.length === 0 && r.json.recs.length === 0 && r.json.plates.length === 0, '가림 공유');
+    r = await req(A, 'GET', `/share/${btok}/f/${sf}`, { ck: '' }); assert.strictEqual(r.code, 404);
+    r = await req(A, 'GET', '/api/search?q=' + encodeURIComponent('1초')); assert(Array.isArray(r.json));
+    r = await req(A, 'GET', `/api/reel?day=${fk.slice(0, 10)}&list=1`); assert(Array.isArray(r.json));
+    r = await req(A, 'DELETE', '/api/packages/' + pkid); assert(r.json.ok);
+    assert(!fs.existsSync(path.join(DA, 'evidence', 'frames', pkid)), '패키지 지우면 복사본도 지움');
+    console.log('OK 1초 사진(라이브 오는 동안 원래 크기로 쌓기·목록·하루·로그인) · 장면 분석 경로(요약·타임랩스) · 구간 증거 패키지·공유');
     // 녹화 조각 두 개(앞 것은 끝난 것) → 목록에 올라감
     const recDir = path.join(DA, 'rec', 'cam'); fs.mkdirSync(recDir, { recursive: true });
     const seg1 = path.join(recDir, '2026-12-19_03-00-00-000000.mp4'), seg2 = path.join(recDir, '2026-12-19_03-01-00-000000.mp4');

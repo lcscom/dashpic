@@ -133,6 +133,18 @@ function create({ env, cfg, log, now = () => Math.floor(Date.now() / 1000), spaw
     }
     return { bytes, hours, first };
   }
+  // 증거 보존: 패키지 구간의 1초 사진을 따로 복사해 둔다(시간 폴더 보존·비상 정리와 무관하게 남음)
+  const evDir = (id) => path.join(env.DATA_DIR, 'evidence', 'frames', String(id).replace(/[^0-9a-f]/g, ''));
+  function keepRange(id, from, to, max = 1800) {
+    const ts = list(from, to); if (!ts.length) return 0;
+    const d = evDir(id); fs.mkdirSync(d, { recursive: true });
+    const step = Math.max(1, Math.ceil(ts.length / max)); let n = 0;
+    for (let i = 0; i < ts.length; i += step) { try { fs.copyFileSync(fileOf(ts[i]), path.join(d, `${ts[i]}.jpg`)); n++; } catch {} }
+    return n;
+  }
+  function keptList(id) { return safeList(evDir(id)).map((n) => FILE_RE.exec(n)).filter(Boolean).map((m) => +m[1]).sort((a, b) => a - b); }
+  function keptFile(id, ts) { const f = path.join(evDir(id), `${ts}.jpg`); return fs.existsSync(f) ? f : (fs.existsSync(fileOf(ts)) ? fileOf(ts) : null); }
+  function dropKept(id) { try { fs.rmSync(evDir(id), { recursive: true, force: true }); } catch {} }
   /** 디스크 비상 정리용: 가장 오래된 시간 폴더 하나를 지운다(지금 쓰는 시간은 빼고). 반환: 지운 바이트 */
   function dropOldestHour() {
     const curKey = kst(now()).slice(0, 10) + '/' + kst(now()).slice(11, 13);
@@ -172,7 +184,7 @@ function create({ env, cfg, log, now = () => Math.floor(Date.now() / 1000), spaw
     return { active: want, running: !!proc, lastAgo: last, error: lastErr, stalls, restarts, ...usage() };
   }
 
-  return { dropOldestHour, signedPath, verifySigned, setActive, list, fileOf, urlOf, resolve, day, retention, status, moveCur, stop: () => { want = false; stop(); clearInterval(mover); } };
+  return { keepRange, keptList, keptFile, dropKept, dropOldestHour, signedPath, verifySigned, setActive, list, fileOf, urlOf, resolve, day, retention, status, moveCur, stop: () => { want = false; stop(); clearInterval(mover); } };
 }
 
 module.exports = { create };
