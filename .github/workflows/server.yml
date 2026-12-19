@@ -35,13 +35,15 @@ jobs:
           for f in src/*.js src/routes/*.js; do [ -f "$f" ] && node --check "$f"; done
           python3 -c "import ast,sys; ast.parse(open('../deploy/agent.py').read())"
           python3 -m py_compile vision/engine.py vision/worker.py
+          # 배포 호환: 직접 빌드하는 서비스의 이미지 이름은 dashpic-hub: 로 시작해야 한다(옛 에이전트가 받으려다 실패하지 않게)
+          python3 -c "import re,sys; imgs=re.findall(r'^\s+image:\s*(\S+)', open('docker-compose.yml').read(), re.M); bad=[m for m in imgs if '/' not in m and not m.startswith('dashpic-hub:')]; print('이미지', imgs, '오류', bad); sys.exit(1 if bad else 0)"
       - name: Integration tests
         working-directory: server
         run: bash test/run-all.sh
       - name: Vision image (번호판 인식 시험 영상으로 확인)
         run: |
-          docker build -q -t dashpic-vision:ci server/vision
-          docker run --rm -v "$PWD/server/vision:/t:ro" dashpic-vision:ci python worker.py file /t/test-plate-drive.mp4 | tee /tmp/vision.json
+          docker build -q -t dashpic-hub:vision-ci server/vision
+          docker run --rm -v "$PWD/server/vision:/t:ro" dashpic-hub:vision-ci python worker.py file /t/test-plate-drive.mp4 | tee /tmp/vision.json
           grep -q '"12가3456"' /tmp/vision.json
       - name: Promote to server-stable
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

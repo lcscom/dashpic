@@ -77,7 +77,9 @@ services:
   vision:
     # 서버 녹화 조각에서 번호판·차·사람을 찾는다(CPU). 녹화는 읽기만 하고 결과는 hub API로 보낸다
     build: ./vision
-    image: dashpic-vision:latest
+    # 이름이 dashpic-hub: 로 시작해야 한다: 이미 설치된(옛) 에이전트는 이 이름만 '직접 빌드하는 이미지'로 보고
+    # 인터넷에서 받으려 하지 않는다. 다른 이름이면 받기 실패 → 업데이트가 계속 롤백된다.
+    image: dashpic-hub:vision
     restart: unless-stopped
     init: true
     stop_grace_period: 10s
