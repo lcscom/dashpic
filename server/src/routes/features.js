@@ -82,8 +82,32 @@ function create(ctx) {
       log('서버 녹화 내보내기', side, files.length + '조각', Math.round(dur) + '초');
       return;
     }
+    // 원본(4K)으로 다시 읽기: 폰이 대시캠에서 그 시각 원본을 받아 올리면 작업자가 다시 읽어 고친다
+    if ((m = /^\/api\/plates\/(\d+)\/reread$/.exec(p)) && req.method === 'POST') {
+      const pl = db.prepare('SELECT ts, side FROM plates WHERE id = ?').get(+m[1]);
+      if (!pl) return json(res, 404, { error: '번호판 없음' });
+      const r = await sendCmd('', {}, 'uploadAt', 60000, { ts: pl.ts, rear: pl.side === 'rear' });
+      if (!r.ok) return json(res, 200, { ok: false, error: r.error || '폰 응답 없음' });
+      vision.queueClip(r.name, '다시 읽기');
+      return json(res, 200, { ok: true, name: r.name });
+    }
     if ((m = /^\/api\/plates\/(\d+)$/.exec(p)) && req.method === 'DELETE') return json(res, 200, { ok: vision.removePlate(+m[1]) > 0 });
-    if (p === '/api/vision/status') return json(res, 200, { ...vision.stats(), recording: !!ctx.mediamtx?.recording?.() });
+    if (p === '/api/vision/status') {
+      const st = vision.stats(), recording = !!ctx.mediamtx?.recording?.();
+      const mtx = recording ? await ctx.mediamtx.pathInfo('cam') : null;
+      const age = vision.lastWriteAge();
+      // 왜 녹화·인식이 안 되는지 한 줄씩
+      const why = [];
+      if (!recording) why.push(state.recWhy || '녹화 대기');
+      else {
+        if (mtx && !mtx.ok) why.push(mtx.error);
+        else if (mtx && !mtx.ready) why.push('대시캠 라이브를 아직 못 받음(폰 → 대시캠 RTSP 연결 중이거나 실패: 폰 앱 진단·라이브 경로 확인)');
+        if (age > 180) why.push(Number.isFinite(age) ? `녹화 파일이 ${Math.round(age / 60)}분째 안 써짐(녹화 폴더 권한 또는 라이브 끊김)` : '녹화 파일이 아직 하나도 없음');
+      }
+      if (cfg().vision && !st.workerAlive) why.push('인식 작업자(vision 컨테이너)가 응답 없음 — VM에서 sudo dashpic status 로 vision이 running인지 확인');
+      if (st.recs.queued > 30) why.push(`분석이 밀림(대기 ${st.recs.queued}개) — CPU가 부족하면 관리에서 '번호판 분석 장수'를 낮추세요`);
+      return json(res, 200, { ...st, recording, mtx, lastWriteAge: Number.isFinite(age) ? Math.round(age) : null, why });
+    }
     if (p === '/api/replay') {
       let from = num(u.searchParams.get('from')), to = num(u.searchParams.get('to'));
       const tripId = num(u.searchParams.get('trip'));

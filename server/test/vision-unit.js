@@ -5,7 +5,8 @@ const db = require('../src/db').open(dir);
 let T = 2000000000;
 const C = { rearRotate180: true, tailgateKmh: 40, tailgateRatio: 30, pedestrianRatio: 40, vision: true, visionFps: 2, visionObjects: true, visionPlates: true, plateMinConf: 30, plateDays: 90, followAlert: true, liveRecDays: 14, liveRecMaxGb: 0, logbookPlate: '12가 3456' };
 const raised = [], sent = [];
-const v = require('../src/vision').create({ db, env: { DATA_DIR: dir }, cfg: () => C, log: () => {}, now: () => T, probe: () => 60,
+const clipFiles = {};
+const v = require('../src/vision').create({ db, env: { DATA_DIR: dir }, cfg: () => C, log: () => {}, now: () => T, probe: () => 60, clipFile: (n) => clipFiles[n] || null,
   alerts: { raise: (a) => raised.push(a) }, broadcast: (o) => sent.push(o) });
 const seg = (i, ts) => { db.prepare('INSERT INTO recs (file, side, ts, dur, size) VALUES (?, ?, ?, 60, 1000)').run(`cam/2026-12-19_00-${String(i).padStart(2, '0')}-00-000000.mp4`, 'front', ts); return `cam/2026-12-19_00-${String(i).padStart(2, '0')}-00-000000.mp4`; };
 const gps = (ts, lat, lon) => db.prepare('INSERT INTO gps (ts, src, fix, lat, lon) VALUES (?, ?, 1, ?, ?)').run(ts, 'cam', lat, lon);
@@ -71,6 +72,31 @@ assert.deepStrictEqual(hz.map((x) => [x[0] - h0, x[1]]), [[2, 'tailgate'], [15, 
 assert.strictEqual(hz[0][2], '앞차 근접 60km/h');
 const bx = v.boxRange(h0, h0 + 20); assert.deepStrictEqual(bx, [[h0 + 2.5, 'front', '34나5678', 0.4, 0.6, 0.5, 0.65]], '상자: 형식·내 차 걸러냄');
 assert.deepStrictEqual(v.objsRange(h0 + 3, h0 + 4)[0].slice(-2), [0.4, 0]);
+// 화면 글자(OSD)로 시각 맞추기: 파일 시각보다 화면 시각이 7초 늦음 → 조각·결과 7초 옮김 · 위치 없는 곳은 OSD 좌표로 채움
+const o0 = T - 5000; const osSeg = seg(95, o0);
+db.prepare('UPDATE recs SET state = 2 WHERE file != ?').run(osSeg);
+r = v.done({ id: osSeg, plates: [{ t: o0 + 20, plate: '77머7777', conf: 0.9, n: 3 }], osd: [{ off: 0, epoch: o0 + 7, lat: 37.62, lon: 127.0876, kmh: 35 }, { off: 10, epoch: o0 + 17 }, { off: 20, epoch: o0 + 27, lat: 37.621, lon: 127.088 }, { off: 30, epoch: o0 + 999 }] });
+assert.strictEqual(db.prepare('SELECT ts, shift FROM recs WHERE file = ?').get(osSeg).ts, o0 + 7, '화면 시각으로 맞춤');
+assert.strictEqual(v.plateList({ q: '7777' })[0].ts, o0 + 27, '결과 시각도 옮김');
+const og = db.prepare("SELECT ts, lat, lon, kmh FROM gps WHERE src = 'osd' ORDER BY ts").all();
+assert.deepStrictEqual(og.map((x) => [x.ts - o0, x.lat, x.kmh]), [[7, 37.62, 35], [27, 37.621, null]], 'OSD 좌표로 위치 채움: ' + JSON.stringify(og));
+const osSeg2 = seg(96, o0 + 100);
+v.done({ id: osSeg2, osd: [{ off: 0, epoch: o0 + 100 + 400 }, { off: 10, epoch: o0 + 120 }] });
+assert.strictEqual(db.prepare('SELECT ts FROM recs WHERE file = ?').get(osSeg2).ts, o0 + 100, '서로 안 맞는 화면 시각은 무시');
+// 원본으로 다시 읽기: 원본이 서버에 올라오면 맨 먼저 처리 → 가까운 시각 비슷한 라이브 판독(두 글자 다름)을 고침
+const oc = T - 4000; seg(97, oc - 30);
+v.done({ id: `cam/2026-12-19_00-97-00-000000.mp4`, plates: [{ t: oc, plate: '155소3125', conf: 0.7, n: 3 }] });
+const nmc = (s) => `NO${new Date((s + 9 * 3600) * 1000).toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15)}-000001R.MP4`;
+assert(v.queueClip(nmc(oc - 20), '다시 읽기')); assert(!v.queueClip('bad.mp4'));
+db.prepare('UPDATE recs SET state = 2').run();
+assert.strictEqual(v.next(), null, '원본이 아직 안 올라옴');
+clipFiles[nmc(oc - 20)] = path.join(dir, 'clips', 'x.MP4');
+const cj = v.next(); assert(cj && cj.id === 'clip:' + nmc(oc - 20) && cj.rotate === 180 && cj.objects === false && cj.osd === false && cj.fps >= 3, JSON.stringify(cj));
+r = v.done({ id: cj.id, plates: [{ t: oc + 1, plate: '155소3426', conf: 0.95, n: 6 }, { t: oc + 5, plate: '22버2222', conf: 0.9, n: 2 }] });
+assert.deepStrictEqual([r.fixed, r.added], [1, 1]);
+const fx = v.plateList({ q: '155소' })[0]; assert.strictEqual(fx.plate, '155소3426'); assert.strictEqual(fx.src, 'orig'); assert(fx.raw.includes('155소3125'), fx.raw);
+assert(sent.some((x) => x.t === 'platesFixed' && x.fixed === 1));
+assert.strictEqual(v.stats().clips.done, 1);
 // 6 보존: 번호판 날수 지나면 사진과 함께 지움
 const old = rows[0].id; T += 91 * 86400;
 v.retention(); assert(!fs.existsSync(v.imgPath(old) || '/nope'), '사진도 지움'); assert.strictEqual(v.plateList({}).length, 0);

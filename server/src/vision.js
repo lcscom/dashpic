@@ -8,7 +8,7 @@ const fs = require('fs'), path = require('path'), crypto = require('crypto'), cp
 const SEG_RE = /^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(?:-\d+)?\.mp4$/;
 const OBJ_KEYS = ['person', 'car', 'truck', 'bus', 'moto', 'bike'];
 
-function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), probe, alerts = null, broadcast = () => {} }) {
+function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), probe, alerts = null, broadcast = () => {}, clipFile = () => null }) {
   const recDir = path.join(env.DATA_DIR, 'rec');
   const plateDir = path.join(env.DATA_DIR, 'plates');
   const ctlDir = path.join(env.DATA_DIR, 'control');
@@ -29,6 +29,10 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
 
   try { db.exec('ALTER TABLE recs ADD COLUMN keep INTEGER NOT NULL DEFAULT 0'); } catch {}
   for (const q of ['ALTER TABLE objs ADD COLUMN fv REAL', 'ALTER TABLE objs ADD COLUMN ph REAL']) { try { db.exec(q); } catch {} }
+  try { db.exec("ALTER TABLE plates ADD COLUMN src TEXT NOT NULL DEFAULT 'live'"); } catch {}
+  try { db.exec('ALTER TABLE recs ADD COLUMN shift INTEGER'); } catch {}
+  // 원본으로 다시 읽기: 폰이 대시캠 원본(4K)을 올리면 그걸로 번호판을 다시 읽어 저화질 라이브 판독을 고친다
+  db.exec(`CREATE TABLE IF NOT EXISTS cjobs (name TEXT PRIMARY KEY, ts INTEGER NOT NULL, side TEXT NOT NULL, state INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0, at INTEGER, why TEXT, plates INTEGER, err TEXT);`);
   db.exec(`CREATE TABLE IF NOT EXISTS pbox (ts REAL NOT NULL, side TEXT NOT NULL, plate TEXT NOT NULL, x1 REAL, y1 REAL, x2 REAL, y2 REAL);
     CREATE INDEX IF NOT EXISTS pbox_ts ON pbox(ts);`);
   // 인식 작업자가 쓸 비밀 값(데이터 폴더에 두어 vision 컨테이너가 읽는다)
@@ -80,11 +84,24 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
     return newest ? Date.now() / 1000 - newest / 1000 : Infinity;
   }
 
-  /** 작업자에게 다음 조각: 새 것 중 가장 오래된 것(밀리지 않게), 멈춘 작업은 10분 뒤 다시 */
+  /** 원본 다시 읽기 대기열에 올림(파일이 서버에 올라오면 처리) */
+  function queueClip(name, why) {
+    const m = /^(EV|PA|NO)(\d{8})-(\d{6})-\d+([FR])\.MP4$/.exec(String(name || '')); if (!m) return false;
+    const ts = Date.parse(`${m[2].slice(0, 4)}-${m[2].slice(4, 6)}-${m[2].slice(6, 8)}T${m[3].slice(0, 2)}:${m[3].slice(2, 4)}:${m[3].slice(4, 6)}+09:00`) / 1000;
+    db.prepare("INSERT INTO cjobs (name, ts, side, why) VALUES (?, ?, ?, ?) ON CONFLICT(name) DO UPDATE SET state = CASE WHEN state = 4 THEN 0 ELSE state END, why = excluded.why").run(name, ts, m[4] === 'R' ? 'rear' : 'front', String(why || '').slice(0, 40));
+    return true;
+  }
+  /** 작업자에게 다음 조각: 원본 다시 읽기 먼저, 그다음 새 녹화 중 가장 오래된 것(밀리면 최신), 멈춘 작업은 10분 뒤 다시 */
   function next() {
     const c = cfg();
     if (!c.vision) return null;
     const t = now();
+    for (const j of db.prepare('SELECT * FROM cjobs WHERE (state = 0) OR (state = 2 AND at < ? AND tries < 3) ORDER BY ts DESC LIMIT 20').all(t - 900)) {
+      const f = clipFile(j.name);
+      if (!f) { if (t - (j.at || t) > 3 * 86400) db.prepare('UPDATE cjobs SET state = 4, err = ? WHERE name = ?').run('원본이 3일 안에 올라오지 않음', j.name); else if (!j.at) db.prepare('UPDATE cjobs SET at = ? WHERE name = ?').run(t, j.name); continue; }
+      db.prepare('UPDATE cjobs SET state = 2, at = ?, tries = tries + 1 WHERE name = ?').run(t, j.name);
+      return { file: path.relative(env.DATA_DIR, f), id: 'clip:' + j.name, side: j.side, ts: j.ts, dur: 60, fps: Math.max(3, c.visionFps), objects: false, plates: true, osd: false, minConf: c.plateMinConf / 100, rotate: j.side === 'rear' && c.rearRotate180 ? 180 : 0, clip: true };
+    }
     // 밀리면(30개 넘게 대기) 최신 것부터: 지금 막 지나간 차를 먼저 찾고, 오래된 것은 한가할 때
     const queued = db.prepare('SELECT COUNT(*) AS n FROM recs WHERE state = 0 AND dur > 0').get().n;
     const r = db.prepare(`SELECT * FROM recs WHERE dur > 0 AND ((state = 0) OR (state = 1 AND at < ? AND tries < 3)) ORDER BY ts ${queued > 30 ? 'DESC' : ''} LIMIT 1`).get(t - 600);
@@ -96,7 +113,59 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
 
   const gpsAt = db.prepare('SELECT lat, lon FROM gps WHERE fix = 1 AND ts BETWEEN ? AND ? ORDER BY ABS(ts - ?) LIMIT 1');
   /** 작업자 결과 저장 */
+  /** 원본 다시 읽기 결과: 가까운 시각(±90초)의 비슷한 라이브 판독(같은 길이, 두 글자까지 다름)을 원본 판독으로 고친다 */
+  function doneClip(o) {
+    const name = String(o.id).slice(5), j = db.prepare('SELECT * FROM cjobs WHERE name = ?').get(name);
+    if (!j) return { ok: false, error: '작업 없음' };
+    if (o.error) { db.prepare('UPDATE cjobs SET state = CASE WHEN tries >= 3 THEN 4 ELSE 0 END, err = ? WHERE name = ?').run(String(o.error).slice(0, 300), name); return { ok: true }; }
+    let fixed = 0, added = 0;
+    const own = normPlate(cfg().logbookPlate);
+    for (const p of (Array.isArray(o.plates) ? o.plates : []).slice(0, 200)) {
+      const plate = String(p.plate || ''); if (!/^[가-힣]{0,2}\d{2,3}[가-힣]\d{4}$/.test(plate)) continue;
+      if (own && (plate === own || plate.endsWith(own))) continue;
+      const ts = Math.round(+p.t || j.ts), conf = Math.max(0, Math.min(1, +p.conf || 0));
+      const near = db.prepare('SELECT id, plate, conf FROM plates WHERE ts BETWEEN ? AND ? ORDER BY ABS(ts - ?)').all(ts - 90, ts + 90, ts);
+      const same = near.find((x) => x.plate === plate);
+      const close = near.find((x) => x.plate !== plate && x.plate.length === plate.length && [...x.plate].filter((ch, i) => ch !== plate[i]).length <= 2);
+      const hit = same || close;
+      if (hit) {
+        db.prepare("UPDATE plates SET plate = ?, conf = MAX(conf, ?), src = 'orig', raw = ? WHERE id = ?").run(plate, conf, close && !same ? `라이브 ${hit.plate} → 원본` : String(p.raw || '').slice(0, 40), hit.id);
+        if (p.img) writeImgs(hit.id, ts, p);
+        if (close && !same) fixed++;
+      } else {
+        const g = gpsAt.get(ts - 10, ts + 10, ts) || {};
+        const id = db.prepare("INSERT INTO plates (ts, plate, conf, n, raw, side, file, lat, lon, img, src) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'orig')").run(ts, plate, conf, Math.max(1, Math.floor(+p.n || 1)), String(p.raw || '').slice(0, 40), j.side, 'clip:' + name, g.lat ?? null, g.lon ?? null).lastInsertRowid;
+        if (p.img) writeImgs(id, ts, p);
+        added++;
+      }
+    }
+    db.prepare('UPDATE cjobs SET state = 3, at = ?, plates = ?, err = NULL WHERE name = ?').run(now(), fixed + added, name);
+    if (fixed || added) broadcast({ t: 'platesFixed', clip: name, fixed, added });
+    return { ok: true, fixed, added };
+  }
+
+  /** 화면 글자(OSD)로 시각 맞추기·위치 채우기. 녹화 시작 시각은 파일 시각으로 잡아 몇 초 어긋날 수 있다 */
+  const insOsdGps = db.prepare("INSERT INTO gps (ts, src, fix, lat, lon, kmh) VALUES (?, 'osd', 1, ?, ?, ?)");
+  const gpsNear = db.prepare('SELECT 1 FROM gps WHERE fix = 1 AND ts BETWEEN ? AND ? LIMIT 1');
+  function applyOsd(r, osd) {
+    if (!Array.isArray(osd) || !osd.length) return 0;
+    const offs = osd.filter((x) => Number.isFinite(+x.epoch)).map((x) => +x.epoch - (r.ts + +x.off)).sort((a, b) => a - b);
+    let shift = 0;
+    if (offs.length >= 2) {
+      const med = offs[Math.floor(offs.length / 2)];
+      if (Math.abs(med) <= 900 && offs.filter((x) => Math.abs(x - med) <= 2).length >= Math.ceil(offs.length * 0.6)) shift = Math.round(med);
+    }
+    if (shift) db.prepare('UPDATE recs SET ts = ts + ?, shift = ? WHERE file = ?').run(shift, shift, r.file);
+    for (const x of osd) {
+      const ts = Math.round(r.ts + shift + +x.off);
+      if (!Number.isFinite(+x.lat) || !Number.isFinite(+x.lon) || Math.abs(+x.lat - 36) > 4 || Math.abs(+x.lon - 128) > 5) continue;
+      if (!gpsNear.get(ts - 3, ts + 3)) insOsdGps.run(ts, +x.lat, +x.lon, Number.isFinite(+x.kmh) ? +x.kmh : null);
+    }
+    return shift;
+  }
+
   function done(o) {
+    if (String(o.id || '').startsWith('clip:')) return doneClip(o);
     const r = db.prepare('SELECT * FROM recs WHERE file = ?').get(String(o.id || ''));
     if (!r) return { ok: false, error: '조각 없음' };
     const t = now();
@@ -105,6 +174,9 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
       status.lastError = { at: t, file: r.file, error: String(o.error).slice(0, 300) };
       return { ok: true };
     }
+    // 화면 시각으로 맞춘 만큼 결과의 시각도 옮긴다
+    const shift = o.error ? 0 : applyOsd(r, o.osd);
+    if (shift) { r.ts += shift; for (const x of o.plates || []) x.t = +x.t + shift; for (const x of o.objs || []) x[0] = +x[0] + shift; for (const x of o.boxes || []) x[0] = +x[0] + shift; }
     const plates = Array.isArray(o.plates) ? o.plates.slice(0, 200) : [];
     const objs = Array.isArray(o.objs) ? o.objs.slice(0, 7200) : [];
     const insP = db.prepare('INSERT INTO plates (ts, plate, conf, n, raw, side, file, lat, lon, img) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
@@ -215,14 +287,14 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
       const w2 = [`plate IN (${ph})`, ...(from ? ['ts >= ?'] : []), ...(to ? ['ts < ?'] : [])].join(' AND ');
       const a2 = [...cand.slice(0, 500), ...(from ? [from] : []), ...(to ? [to] : [])];
       if (group) return db.prepare(`SELECT plate, COUNT(*) AS times, MAX(ts) AS last, MIN(ts) AS first, MAX(id) AS id FROM plates WHERE ${w2} GROUP BY plate ORDER BY last DESC LIMIT ?`).all(...a2, limit);
-      return db.prepare(`SELECT id, ts, plate, conf, n, raw, side, lat, lon, img FROM plates WHERE ${w2} ORDER BY ts DESC LIMIT ?`).all(...a2, limit);
+      return db.prepare(`SELECT id, ts, plate, conf, n, raw, side, lat, lon, img, src FROM plates WHERE ${w2} ORDER BY ts DESC LIMIT ?`).all(...a2, limit);
     }
     if (qq) { where.push('plate LIKE ?'); args.push('%' + qq.replace(/[%_]/g, '') + '%'); }
     if (from) { where.push('ts >= ?'); args.push(from); }
     if (to) { where.push('ts < ?'); args.push(to); }
     const w = where.length ? 'WHERE ' + where.join(' AND ') : '';
     if (group) return db.prepare(`SELECT plate, COUNT(*) AS times, MAX(ts) AS last, MIN(ts) AS first, MAX(id) AS id FROM plates ${w} GROUP BY plate ORDER BY last DESC LIMIT ?`).all(...args, limit);
-    return db.prepare(`SELECT id, ts, plate, conf, n, raw, side, lat, lon, img FROM plates ${w} ORDER BY ts DESC LIMIT ?`).all(...args, limit);
+    return db.prepare(`SELECT id, ts, plate, conf, n, raw, side, lat, lon, img, src FROM plates ${w} ORDER BY ts DESC LIMIT ?`).all(...args, limit);
   }
   function objsRange(from, to) {
     return db.prepare('SELECT * FROM objs WHERE ts >= ? AND ts < ? ORDER BY ts LIMIT 20000').all(from, to).map((o) => [o.ts, o.side, ...OBJ_KEYS.map((k) => o[k] || 0), o.fv || 0, o.ph || 0]);
@@ -292,10 +364,11 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
   function stats() {
     const r = db.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes, MIN(ts) AS first, MAX(ts + dur) AS last, SUM(state = 0) AS queued, SUM(state = 3) AS failed FROM recs').get();
     const p = db.prepare('SELECT COUNT(*) AS n, COUNT(DISTINCT plate) AS uniq FROM plates').get();
-    return { recs: r, plates: p, worker: status.worker, workerAlive: !!status.worker && now() - status.worker < 120, lastDone: status.lastDone, lastError: status.lastError };
+    const cj = db.prepare('SELECT SUM(state IN (0, 2)) AS waiting, SUM(state = 3) AS done FROM cjobs').get();
+    return { clips: cj, recs: r, plates: p, worker: status.worker, workerAlive: !!status.worker && now() - status.worker < 120, lastDone: status.lastDone, lastError: status.lastError };
   }
 
-  return { boxRange, hazards, setKeep, day, filesFor, lastWriteAge, scan, next, done, list, plateList, objsRange, removePlate, retention, stats, checkToken, imgPath, recPath, setSideHint: (f) => { sideHint = f; }, token: () => token };
+  return { queueClip, applyOsd, boxRange, hazards, setKeep, day, filesFor, lastWriteAge, scan, next, done, list, plateList, objsRange, removePlate, retention, stats, checkToken, imgPath, recPath, setSideHint: (f) => { sideHint = f; }, token: () => token };
 }
 
 function normPlate(v) { const t = String(v || '').replace(/[\s-]/g, ''); return /^[가-힣]{0,2}\d{2,3}[가-힣]\d{4}$/.test(t) ? t : ''; }

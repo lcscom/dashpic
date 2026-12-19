@@ -41,12 +41,24 @@ function create({ env, log }) {
     } catch { hostTimer = setTimeout(() => setWebrtcHosts(hosts), 15000); }
   }
   /** 서버 녹화 켜고 끄기: 켜면 시청자가 없어도 폰 터널로 계속 당겨 녹화한다 */
+  let recKey = '';
   async function setRecording(on, s) {
-    if (on === rec && s === last) return false;
+    const key = `${!!on}|${(s || last)?.livePath}|${(s || last)?.livePath2}`;
+    if (key === recKey) return false;
+    recKey = key;
     rec = !!on; await apply(s || last);
     log(rec ? '서버 녹화 시작(라이브를 그대로 1분 조각으로 저장)' : '서버 녹화 멈춤');
     return true;
   }
-  return { apply, setRecording, recording: () => rec, setWebrtcHosts, stop: () => { clearTimeout(pendingTimer); clearTimeout(hostTimer); } };
+  /** 녹화 경로 상태(진단용): 소스가 붙었는지·받은 바이트 */
+  async function pathInfo(name = 'cam') {
+    try {
+      const r = await fetch(`${api}/v3/paths/get/${name}`, { signal: AbortSignal.timeout(3000) });
+      if (!r.ok) return { ok: false, error: 'HTTP ' + r.status };
+      const j = await r.json();
+      return { ok: true, ready: !!j.ready, bytes: j.bytesReceived || 0, readers: (j.readers || []).length, source: j.source?.type || null };
+    } catch (e) { return { ok: false, error: '라이브 변환기(MediaMTX) 응답 없음' }; }
+  }
+  return { pathInfo, apply, setRecording, recording: () => rec, setWebrtcHosts, stop: () => { clearTimeout(pendingTimer); clearTimeout(hostTimer); } };
 }
 module.exports = { create };

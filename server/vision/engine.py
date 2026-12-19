@@ -149,6 +149,67 @@ class PlateReader:
         return ''.join(s), (float(np.prod(cs)) ** (1 / len(cs)) if cs else 0.0)
 
 
+class OsdReader:
+    """70mai 화면 아래에 찍히는 글자(OSD): 'YYYY-MM-DD HH:MM:SS   35km/h   127°5.254'E,37°37.212'N'.
+    번호판처럼 '숫자 자리 형식'으로만 풀어(구분 기호는 빈칸 취급) 잘못 읽힘을 줄인다. 후방은 영상만 거꾸로이고 글자는 바로 찍힌다."""
+    def __init__(self, reader):
+        self.r = reader
+        if not hasattr(reader, 'D'): reader._setup_sets()
+
+    def _digits(self, img, n_list):
+        lp, raw, _ = self.r._run(img)
+        best = None
+        for n in n_list:
+            if n > lp.shape[0]: continue
+            sc, picks = self.r._viterbi(lp, [self.r.D] * n)
+            if not picks: continue
+            mx = lp.max(axis=1)
+            ev = float(np.exp(np.mean([lp[t, c] - mx[t] for c, t in picks])))
+            txt = ''.join(self.r.chars[c - 1] for c, _ in picks)
+            if not best or sc > best[1]: best = (txt, sc, ev)
+        return best, raw
+
+    def read(self, frame):
+        """{'epoch': 초(KST 기준 화면 시각), 'kmh': n, 'lat': x, 'lon': y} 중 읽힌 것만"""
+        import calendar
+        H, W = frame.shape[:2]
+        line = frame[int(H * 0.935):H, :]          # 맨 아래 줄
+        out = {}
+        g = cv2.cvtColor(line, cv2.COLOR_BGR2GRAY)
+        t, raw = self._digits(g[:, :int(W * 0.32)], [14])
+        if t and t[2] > 0.5:
+            d = t[0]
+            try:
+                Y, M, D, h, m, s2 = int(d[0:4]), int(d[4:6]), int(d[6:8]), int(d[8:10]), int(d[10:12]), int(d[12:14])
+                if 2020 <= Y <= 2100 and 1 <= M <= 12 and 1 <= D <= 31 and h < 24 and m < 60 and s2 < 60:
+                    out['epoch'] = calendar.timegm((Y, M, D, h, m, s2, 0, 0, 0)) - 9 * 3600   # 화면 시각은 한국 시간
+            except ValueError:
+                pass
+        votes = {}
+        for a0, b0 in ((0.5, 0.66), (0.5, 0.68), (0.48, 0.67), (0.52, 0.66)):   # 자르는 폭에 따라 흔들려서 여러 번 읽어 다수결
+            _, sraw, _ = self.r._run(g[:, int(W * a0):int(W * b0)])
+            m = re.search(r'(\d{1,3})\s*[kK][mn]', sraw)      # '35km/h' — 숫자 바로 뒤 km로 확인
+            if m and int(m.group(1)) <= 250: votes[int(m.group(1))] = votes.get(int(m.group(1)), 0) + 1
+        if votes:
+            v, n = max(votes.items(), key=lambda kv: kv[1])
+            if n >= 2: out['kmh'] = v
+        best = None
+        crop = g[:, int(W * 0.65):]
+        lp, _, _ = self.r._run(crop)
+        for a in (1, 2):
+            for b in (1, 2):
+                lay = [3, a, 3, 2, b, 3]
+                sc, picks = self.r._viterbi(lp, [self.r.D] * sum(lay)) if sum(lay) <= lp.shape[0] else (None, None)
+                if not picks: continue
+                txt = ''.join(self.r.chars[c - 1] for c, _ in picks); i = 0; parts = []
+                for n in lay: parts.append(txt[i:i + n]); i += n
+                lon_d, lon_m, lat_d, lat_m = int(parts[0]), float(parts[1] + '.' + parts[2]), int(parts[3]), float(parts[4] + '.' + parts[5])
+                if not (124 <= lon_d <= 132 and 33 <= lat_d <= 39 and lon_m < 60 and lat_m < 60): continue
+                if not best or sc > best[0]: best = (sc, lat_d + lat_m / 60, lon_d + lon_m / 60)
+        if best: out['lat'], out['lon'] = round(best[1], 6), round(best[2], 6)
+        return out
+
+
 class Engine:
     def __init__(self, objects=True, plates=True):
         from open_image_models.detection.factory import create_detector
@@ -156,6 +217,7 @@ class Engine:
         self.pdet = create_detector('yolo-v9-t-384-license-plate-end2end', conf_thresh=0.35) if plates else None
         self.reader = PlateReader() if plates else None
         self.clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(4, 8))
+        self.osd = OsdReader(self.reader if self.reader else PlateReader())
 
     @staticmethod
     def _boxes(dets):

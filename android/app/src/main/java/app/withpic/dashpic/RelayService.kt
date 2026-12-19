@@ -93,6 +93,8 @@ class RelayService : Service() {
         }
         // 서버에 연결될 때마다: 지난번 앱 오류 보고(보낸 것만 지움) + 폰 보유 클립 목록. 파일을 훑으므로 웹소켓 스레드를 막지 않게 따로 실행
         tunnel.onConnected = { ws ->
+            // 서버가 재시작되면 '대시캠 연결' 상태를 잃으므로 붙을 때마다 지금 상태를 다시 알린다(서버 녹화 시작 조건)
+            runCatching { ws.send(JSONObject().put("t", "cam").put("online", links.cam != null).put("ts", System.currentTimeMillis() / 1000).toString()) }
             scope.launch {
                 CrashLog.drain(this@RelayService) { ts, text ->
                     ws.send(JSONObject().put("t", "crash").put("ts", ts / 1000).put("text", text).toString())
@@ -514,10 +516,16 @@ class RelayService : Service() {
                 return JSONObject().put("ok", true).put("items", r.size)
             }
             "logs" -> return JSONObject().put("ok", true).put("lines", org.json.JSONArray(Bus.logs.value.take(300)))
+            "uploadAt" -> {
+                if (links.camHttp == null) return JSONObject().put("ok", false).put("error", "대시캠 Wi-Fi 미연결")
+                val name = clips.requestAt(o.optLong("ts"), o.optBoolean("rear"))
+                return if (name != null) JSONObject().put("ok", true).put("name", name)
+                else JSONObject().put("ok", false).put("error", "그 시각 원본이 대시캠에 없습니다(루프 녹화로 지워졌을 수 있음)")
+            }
             "upload" -> {
                 val a = o.optJSONArray("names") ?: org.json.JSONArray()
                 val n = clips.requestUpload((0 until a.length()).map { a.getString(it) })
-                return JSONObject().put("ok", n > 0).put("queued", n).apply { if (n == 0) put("error", "폰에 해당 클립이 없습니다(공간 정리로 삭제됐을 수 있음)") }
+                return JSONObject().put("ok", n > 0).put("queued", n).apply { if (n == 0) put("error", "폰에도 대시캠에도 해당 클립이 없습니다(대시캠 미연결이거나 지워짐)") }
             }
             "inventory" -> { tunnel.send(clips.inventory()); return JSONObject().put("ok", true) }
             "snapshot", "live", "clock", "adas", "parking", "quiet", "preserve", "record", "edog", "restore", "cfgbackup",

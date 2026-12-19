@@ -84,11 +84,21 @@ def process(eng, job):
     reads, objs, i, t0 = [], [], 0, time.time()
     boxes_at = []
     sec_obj = {}
+    osd = []          # 화면 글자(시각·속도·좌표): 10초마다, 돌리기 전 원래 화면에서(글자는 바로 찍힘)
+    next_osd = 0.0
     while True:
         ok = cap.grab()
         if not ok: break
         if i % step == 0:
             ok, frame = cap.retrieve()
+            off0 = i / fps
+            if ok and job.get('osd', True) and off0 >= next_osd:
+                next_osd = off0 + 10
+                try:
+                    r = eng.osd.read(frame)
+                    if r: osd.append({'off': round(off0, 2), **r})
+                except Exception as e:  # 글자 읽기 실패는 무시
+                    log('OSD 읽기 오류', e)
             if ok and rot: frame = cv2.rotate(frame, cv2.ROTATE_180)   # 후방이 거꾸로 찍히는 대시캠(A810): 똑바로 세워서 인식
             if ok:
                 off = i / fps
@@ -125,7 +135,7 @@ def process(eng, job):
     for b in boxes:   # 표에서 이긴 글자로 통일
         for k in keep:
             if similar(b[1], k): b[1] = k; break
-    return {'id': job['id'], 'plates': plates, 'objs': objs, 'boxes': boxes}
+    return {'id': job['id'], 'plates': plates, 'objs': objs, 'boxes': boxes, 'osd': osd}
 
 
 def main():

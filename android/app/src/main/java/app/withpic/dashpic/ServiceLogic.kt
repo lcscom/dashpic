@@ -119,6 +119,18 @@ object ServiceLogic {
         return nowMs - t in 0..(hours * 3_600_000L)
     }
 
+    /** 클립 이름의 녹화 시작 시각(초, epoch). 이름의 시각은 한국 시간 */
+    fun clipStartSec(name: String): Long? {
+        if (name.length < 17) return null
+        return runCatching { java.time.LocalDateTime.parse(name.substring(2, 17), java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")).atZone(KST).toEpochSecond() }.getOrNull()
+    }
+    /** 이 시각(초)을 담은 클립: 그 시각 이전에 시작한 것 중 가장 늦은 것(시작 뒤 75초 안). 전방 F / 후방 R */
+    fun clipAt(names: List<String>, tsSec: Long, rear: Boolean): String? =
+        names.filter { it.endsWith(if (rear) "R.MP4" else "F.MP4") }
+            .mapNotNull { n -> clipStartSec(n)?.let { n to it } }
+            .filter { (_, st) -> st <= tsSec && tsSec - st < 75 }
+            .maxByOrNull { it.second }?.first
+
     fun clipSortKey(name: String): String =
         if (name.length >= 17) name.substring(2, 17) + (if (name.endsWith("F.MP4")) "1" else "0") else name
 

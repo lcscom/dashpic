@@ -38,6 +38,7 @@
 .plc .pmeta { font-size:12px; color:var(--tx-2); }
 .plc .pact { display:flex; gap:6px; flex-wrap:wrap; margin-top:4px; }
 .plc .low { color:#f59e0b; }
+.plc .orig { color:#22c55e; }
 .plframe { max-width:100%; border-radius:10px; display:block; margin:0 auto; }
 /* 후방 뒤집어 보기(후방 카메라가 거꾸로 달린 대시캠) · 번호판 상자 */
 .flip180 { transform:rotate(180deg); }
@@ -1426,6 +1427,7 @@ function connect() {
       case 'status': st.phoneStatus = o; scheduleLive(); break;
       case 'telemetry': st.tele = o.data; $('tele').textContent = JSON.stringify(o.data, null, 1); scheduleLive(); break;
       case 'plates': addLivePlates(o.list || [], true); break;
+      case 'platesFixed': toast({ level:'info', title:'4K 원본으로 번호판 다시 읽음', detail:`고침 ${o.fixed} · 새로 찾음 ${o.added}` }); if (tab === 'plates') loadPlates(); break;
       case 'alert':
         toast(o);
         if (!isRead(o)) { unread++; badge(); }
@@ -1851,15 +1853,21 @@ async function loadPlates() {
   const from = d ? Math.floor(Date.now() / 1000) - d * 86400 : 0;
   const qs = new URLSearchParams({ q, limit:'300', ...(from ? { from:String(from) } : {}), ...(plGroup ? { group:'1' } : {}), ...(plFuzzy ? { fuzzy:'1' } : {}) });
   const [rows, st] = await Promise.all([api('/api/plates?' + qs), api('/api/vision/status').catch(() => null)]);
-  if (st && st.recs) $('plStat').textContent = `${st.recording ? '● 서버 녹화 중 · ' : ''}번호판 ${st.plates.n}건(${st.plates.uniq}대)${st.recs.queued ? ` · 분석 대기 ${st.recs.queued}개` : ''}${st.workerAlive ? '' : ' · 인식 작업자 응답 없음'}`;
+  if (st && st.recs) $('plStat').textContent = `${st.why?.length ? '⚠ ' + st.why[0] + ' · ' : st.recording ? '● 서버 녹화 중 · ' : ''}번호판 ${st.plates.n}건(${st.plates.uniq}대)${st.recs.queued ? ` · 분석 대기 ${st.recs.queued}개` : ''}${st.workerAlive ? '' : ' · 인식 작업자 응답 없음'}`;
   if (!Array.isArray(rows)) { $('plList').innerHTML = `<div class="mut">${esc(rows?.error || '불러오지 못했습니다')}</div>`; return; }
   if (!rows.length) { $('plList').innerHTML = `<div class="empty mut">${q ? '찾는 번호판이 없습니다' : '아직 인식한 번호판이 없습니다. 서버 녹화가 켜져 있고 폰이 대시캠에 붙어 있으면 1~2분 뒤부터 쌓입니다.'}</div>`; return; }
   const place = (r) => r.lat != null ? `<a href="https://www.openstreetmap.org/?mlat=${r.lat}&mlon=${r.lon}#map=17/${r.lat}/${r.lon}" target="_blank" rel="noopener">지도</a>` : '';
   $('plList').innerHTML = plGroup
     ? rows.map((r) => `<div class="plc"><div class="pshot" data-zoom="${+r.id}"><img src="/plates-img/${+r.id}.jpg" alt="" loading="lazy"></div><div class="pbody"><div class="pnum">${esc(r.plate)}</div><div class="pmeta">${+r.times}번 · 처음 ${esc(KST(r.first, true))} · 마지막 ${esc(KST(r.last, true))}</div><div class="pact"><button class="btn sm" data-q="${esc(r.plate)}">기록 보기</button></div></div></div>`).join('')
     : rows.map((r) => `<div class="plc"><div class="pshot" data-zoom="${+r.id}"><img src="/plates-img/${+r.id}.jpg" alt="" loading="lazy"></div><div class="pbody"><div class="pnum">${esc(r.plate)}</div>
-        <div class="pmeta">${esc(KST(r.ts, true))} · ${r.side === 'rear' ? '후방' : '전방'} · ${+r.n}장에서 읽음 · <span class="${r.conf < 0.5 ? 'low' : ''}">확신 ${Math.round(r.conf * 100)}%</span> ${place(r)}</div>
-        <div class="pact"><button class="btn sm pri" data-sim="${+r.ts}">그때 영상</button><button class="btn sm" data-zoom="${+r.id}">장면</button>${ROLE === 'admin' ? `<button class="btn sm" data-del="${+r.id}" aria-label="잘못 읽은 것 지우기">지우기</button>` : ''}</div></div></div>`).join('');
+        <div class="pmeta">${esc(KST(r.ts, true))} · ${r.side === 'rear' ? '후방' : '전방'} · ${+r.n}장에서 읽음 · <span class="${r.conf < 0.5 ? 'low' : ''}">확신 ${Math.round(r.conf * 100)}%</span> ${place(r)}${r.src === 'orig' ? ` · <b class="orig" title="${esc(r.raw || '')}">4K 원본 확인</b>` : ''}</div>
+        <div class="pact"><button class="btn sm pri" data-sim="${+r.ts}">그때 영상</button><button class="btn sm" data-zoom="${+r.id}">장면</button>${ROLE === 'admin' && r.src !== 'orig' ? `<button class="btn sm" data-reread="${+r.id}" title="폰이 대시캠에서 그 시각 4K 원본을 받아 올리면 그걸로 다시 읽어 고칩니다">원본으로 다시 읽기</button>` : ''}${ROLE === 'admin' ? `<button class="btn sm" data-del="${+r.id}" aria-label="잘못 읽은 것 지우기">지우기</button>` : ''}</div></div></div>`).join('');
+  $('plList').querySelectorAll('[data-reread]').forEach((b) => b.onclick = async () => {
+    b.disabled = true; b.textContent = '요청 중…';
+    const x = await api(`/api/plates/${b.dataset.reread}/reread`, { method:'POST' });
+    toast({ level:x.ok ? 'info' : 'warn', title:x.ok ? '원본 요청함' : '원본 요청 실패', detail:x.ok ? `${x.name} — 폰이 대시캠에서 받아 올리면(수 분) 자동으로 다시 읽어 고칩니다` : x.error });
+    b.textContent = x.ok ? '원본 기다리는 중' : '원본으로 다시 읽기'; b.disabled = !!x.ok;
+  });
   $('plList').querySelectorAll('[data-sim]').forEach((b) => b.onclick = () => { const t = +b.dataset.sim; openSim({ from:t - 90, to:t + 90, at:t - 4 }, `번호판 앞뒤 · ${KST(t, true)}`); });
   $('plList').querySelectorAll('[data-zoom]').forEach((b) => b.onclick = () => plZoom(+b.dataset.zoom));
   $('plList').querySelectorAll('[data-q]').forEach((b) => b.onclick = () => { $('plQ').value = b.dataset.q; plGroup = false; $('plGroup').setAttribute('aria-pressed', 'false'); loadPlates(); });
@@ -1877,10 +1885,12 @@ async function loadRecStat() {
   const st = await api('/api/vision/status').catch(() => null); if (!st || !st.recs) return;
   const gb = (b) => (b / 1e9).toFixed(1) + 'GB';
   const kv = (k, v) => `<div class="kv"><span class="mut">${k}</span><b>${v}</b></div>`;
-  $('recStat').innerHTML = kv('지금', st.recording ? '● 녹화 중' : '대기(폰이 대시캠에 붙으면 시작)')
+  $('recStat').innerHTML = (st.why?.length ? `<div class="kv"><span class="mut">확인할 것</span><b style="color:#f59e0b">${st.why.map(esc).join('<br>')}</b></div>` : kv('상태', '<span style="color:#22c55e">정상</span>'))
+    + kv('지금', st.recording ? `● 녹화 중${st.mtx?.ready ? ` · 라이브 받는 중(${(st.mtx.bytes / 1e6).toFixed(0)}MB)` : ''}` : '대기(폰이 대시캠에 붙으면 시작)')
     + kv('서버 녹화', `${st.recs.n}개 · ${gb(st.recs.bytes)}${st.recs.first ? ` · ${esc(KST(st.recs.first, true))} ~ ${esc(KST(st.recs.last, true))}` : ''}`)
     + kv('인식 작업자', st.workerAlive ? `동작 중 · 대기 ${st.recs.queued || 0}개${st.recs.failed ? ` · 실패 ${st.recs.failed}개` : ''}` : '응답 없음(vision 컨테이너 확인)')
     + kv('번호판', `${st.plates.n}건 · ${st.plates.uniq}대`)
+    + kv('원본 다시 읽기', `대기 ${st.clips?.waiting || 0} · 끝남 ${st.clips?.done || 0}`)
     + (st.lastError ? kv('마지막 오류', esc(st.lastError.error)) : '');
 }
 

@@ -107,6 +107,16 @@ class TeamBServiceLogicTest {
         assertEquals(0, ServiceLogic.downloadRank("NO20261219-100000-000001F.MP4", true).first)          // 고른 것은 맨 앞
     }
 
+    @Test fun clipAtTime() {
+        val names = listOf("NO20261219-140700-000100F.MP4", "NO20261219-140800-000101F.MP4", "NO20261219-140800-000101R.MP4", "EV20261219-140830-000102F.MP4", "NO20261219-140900-000103F.MP4")
+        val t = ServiceLogic.clipStartSec("NO20261219-140815-000000F.MP4")!!   // 14:08:15 KST
+        assertEquals(1797656895L, t)
+        assertEquals("NO20261219-140800-000101F.MP4", ServiceLogic.clipAt(names, t, false))
+        assertEquals("NO20261219-140800-000101R.MP4", ServiceLogic.clipAt(names, t, true))
+        assertEquals("EV20261219-140830-000102F.MP4", ServiceLogic.clipAt(names, t + 20, false))   // 충격 클립이 더 늦게 시작
+        assertEquals(null, ServiceLogic.clipAt(names, t + 3600, false))
+    }
+
     @Test fun backlogAndWindow() {
         // 전방·후방 쌍 35분 = 70개 → 최신 60개(30분 쌍)만 남김
         val l = (1..35).flatMap { listOf("NO20261219-10%02d00-0000%02dF.MP4".format(it, it), "NO20261219-10%02d00-0000%02dR.MP4".format(it, it)) }

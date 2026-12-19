@@ -135,6 +135,7 @@ const post = (p, body, type) => new Promise((ok, no) => { const r = http.request
     // 인식 탭: 번호판 카드·검색·묶기
     await page.evaluate(() => document.querySelector('[data-tab="plates"]').click()); await sleep(800);
     assert(await page.$eval('#plList', (e) => e.textContent.includes('12가3456') && e.querySelector('[data-sim]')), '번호판 카드');
+    assert(await page.$eval('#plList', (e) => !!e.querySelector('[data-reread]')), '원본으로 다시 읽기 버튼');
     await page.fill('#plQ', '9999'); await sleep(700);
     assert(await page.$eval('#plList', (e) => e.textContent.includes('찾는 번호판이 없습니다')), '검색');
     await page.fill('#plQ', '3456'); await sleep(700); await page.click('#plGroup'); await sleep(600);

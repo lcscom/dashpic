@@ -58,7 +58,8 @@ const telehist = require('./src/telehist').create({ db });
 const tiles = require('./src/tiles').create({ env, cfg, log, version: PKG.version });
 const garage = env.BASE_PATH ? null : require('./src/garage').create({ db, env, cfg, control, log });
 const mediamtx = require('./src/mediamtx').create({ env, log });
-const vision = require('./src/vision').create({ db, env, cfg, log, alerts, broadcast });
+const vision = require('./src/vision').create({ db, env, cfg, log, alerts, broadcast,
+  clipFile: (n) => { const c = db.prepare('SELECT on_server FROM clips WHERE name = ?').get(n); const f = c?.on_server ? media.fileOf(n) : null; return f && fs.existsSync(f) ? f : null; } });
 const snaps = require('./src/snaps').create({ db, env, log });
 const evidence = require('./src/evidence').create({ db, cfg, alerts, log });
 media.setProtect(evidence.protectedRanges);
@@ -122,7 +123,11 @@ function agentSend(o) {
 //  누군가 웹에서 반대쪽 라이브를 보면 그동안은 그 화면이 녹화된다(조각마다 어느 쪽인지 기록).
 function syncRec() {
   const s = cfg();
-  const on = s.liveRec && !!state.agent && state.camOnline === true;
+  // 대시캠 상태(10초마다, 대시캠에 붙어 있을 때만 옴)가 최근에 왔으면 붙어 있는 것 — '연결' 알림을 놓친 경우(서버 재시작)
+  const teleFresh = now() - (state.teleAt || 0) < 90 && (state.teleAt || 0) > (state.camOffAt || 0);
+  const camUp = state.camOnline === true || teleFresh;
+  const on = s.liveRec && !!state.agent && camUp;
+  state.recWhy = !s.liveRec ? '관리에서 서버 상시 녹화가 꺼져 있음' : !state.agent ? '폰이 서버에 연결돼 있지 않음' : !camUp ? '폰이 대시캠 Wi-Fi에 붙어 있지 않음(대시캠 상태가 90초 넘게 안 옴)' : '';
   if (on && state.recSideSent !== s.liveRecSide) {
     state.recSideSent = s.liveRecSide; state.liveRear = s.liveRecSide === 'rear';
     sendCmd('', {}, 'live', 30000, { rear: state.liveRear }).then((r) => { if (!r.ok) { state.recSideSent = null; log('녹화 화면 맞추기 실패', r.error || ''); } });
@@ -212,7 +217,9 @@ function onAgent(o, replay = false) {
       break;
     }
     case 'telemetry': {
-      state.telemetry = o;
+      state.telemetry = o; state.teleAt = now();
+      // 대시캠 상태가 오면 대시캠은 붙어 있는 것: 서버가 재시작돼 '대시캠 연결' 알림(변할 때만 옴)을 놓쳐도 녹화가 시작되게
+      if (!replay && !mediamtx.recording() && cfg().liveRec) setImmediate(syncRec);
       if (o.data && typeof o.data === 'object') { try { telehist.record(num(o.ts) || now(), '', o.data); } catch (e) { log('텔레메트리 기록 오류', e.message); } }
       const sd = o.data?.getsdstate?.Result?.sdstate ?? null;
       if (sd !== null && lastSd !== null && sd !== lastSd) alerts.raise({ type: 'sd', level: 'warn', title: 'SD 카드 상태 변경', detail: `${lastSd} → ${sd}` });
@@ -220,7 +227,7 @@ function onAgent(o, replay = false) {
       break;
     }
     case 'cam': {      // 대시캠 Wi-Fi 연결 상태(= 대시캠 전원)
-      const was = state.camOnline; state.camOnline = !!o.online;
+      const was = state.camOnline; state.camOnline = !!o.online; if (!o.online) state.camOffAt = now();
       if (!replay) setImmediate(syncRec);
       if (was === state.camOnline || replay || (was === null && !o.online)) break;
       if (!o.online) {
@@ -275,6 +282,7 @@ function onAgent(o, replay = false) {
         if (sc.liveRec && (sc.liveRecFetch === 'events' || (sc.liveRecFetch === 'impact' && c.kind === 'EV'))) {
           const names = [c.front, c.front.replace(/F\.MP4$/, 'R.MP4')];
           sendCmd('', {}, 'upload', 15000, { names }).then((r) => log('이벤트 원본 자동 요청', c.front, r.ok ? '성공' : r.error || '실패'));
+          if (sc.vision) for (const n of names) vision.queueClip(n, c.kind === 'EV' ? '충격' : '주차');   // 올라오면 4K 원본으로 번호판 다시 읽기
         }
         if (sc.liveRec && sc.liveRecKeepImpactS > 0) vision.setKeep(c.ts - sc.liveRecKeepImpactS, c.ts + sc.liveRecKeepImpactS, true);
         if (c.kind === 'EV') { const pk = evidence.makePackage({ kind: 'impact', ts: c.ts, title: '충격 ' + new Date((c.ts + 9 * 3600) * 1000).toISOString().slice(5, 16).replace('T', ' '), source: '충격 감지' }); broadcast({ t: 'package', pkg: pk }); }

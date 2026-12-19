@@ -96,6 +96,7 @@ const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch 
     const msgs = [];
     const ws = new WebSocket(A.replace('http', 'ws') + '/agent', { headers: H });
     ws.on('message', (d, bin) => { if (bin) return; const m = JSON.parse(d); msgs.push(m);
+      if (m.t === 'cmd' && m.op === 'uploadAt') { const nm = kstName('NO', m.ts - 10, 777); ws.send(JSON.stringify({ t: 'cmdres', id: m.id, ok: true, name: m.rear ? nm.replace('F.MP4', 'R.MP4') : nm })); return; }
       if (m.t === 'cmd' && m.op) ws.send(JSON.stringify({ t: 'cmdres', id: m.id, ok: true, result: m.op + ':' + (m.id ? 'ok' : '') + (m.op === 'unblock' ? ':' + m.extra?.id : '') })); });
     await new Promise((ok) => ws.on('open', ok)); await sleep(200);
     const send = (o) => ws.send(JSON.stringify(o));
@@ -226,6 +227,11 @@ const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch 
     r = await req(A, 'GET', r.json.recs[0].url, { headers: { range: 'bytes=0-99' } }); assert.strictEqual(r.code, 206, '녹화 재생(Range)');
     r = await req(A, 'GET', '/rec/cam/../control/vision.token'); assert.notStrictEqual(r.code, 200, '녹화 경로 밖 접근 막음');
     r = await req(A, 'GET', '/rec/cam/x.mp4', { ck: '' }); assert.strictEqual(r.code, 401);
+    // 원본으로 다시 읽기: 폰에 그 시각 원본을 요청 → 대기열(원본이 올라오면 작업자가 처리)
+    r = await req(A, 'POST', `/api/plates/${pl.id}/reread`); assert(r.json.ok && /^NO\d{8}-\d{6}-000777F\.MP4$/.test(r.json.name), JSON.stringify(r.json));
+    assert(msgs.some((m) => m.op === 'uploadAt' && m.ts === pl.ts && m.rear === false), '폰에 그 시각 원본 요청');
+    r = await req(A, 'GET', '/api/vision/status'); assert.strictEqual(r.json.clips.waiting, 1, '원본 대기');
+    r = await req(A, 'POST', '/api/plates/999999/reread'); assert.strictEqual(r.code, 404);
     r = await req(A, 'DELETE', '/api/plates/' + pl.id); assert(r.json.ok);
     r = await req(A, 'GET', '/api/plates'); assert.strictEqual(r.json.length, 0, '잘못 읽은 것 지우기');
     // 충격(서버 녹화 중): 원본 4K 전방+후방 자동 요청 · 앞뒤 서버 녹화 보관
@@ -254,8 +260,12 @@ const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch 
     // 설정으로 끄면 녹화 멈춤, 대시캠 끊겨도 멈춤
     send({ t: 'cam', online: false });
     assert(await until(async () => mtxLog.filter((x) => /cam$/.test(x.url)).pop().body.record === false, 15000), '대시캠 끊기면 녹화 멈춤');
+    await sleep(1100);
+    // 서버 재시작 등으로 '대시캠 연결' 알림을 놓쳐도: 대시캠 상태(텔레메트리)가 오면 녹화 시작
+    send({ t: 'telemetry', ts: Math.floor(Date.now() / 1000), data: { getdvrstate: { Result: 0, recordstate: 'recording' } } });
+    assert(await until(async () => mtxLog.filter((x) => /cam$/.test(x.url)).pop().body.record === true, 15000), '텔레메트리로 녹화 시작');
+    r = await req(A, 'GET', '/api/vision/status'); assert(Array.isArray(r.json.why) && r.json.recording, JSON.stringify(r.json.why));
     send({ t: 'cam', online: true });
-    assert(await until(async () => mtxLog.filter((x) => /cam$/.test(x.url)).pop().body.record === true, 15000));
     r = await req(A, 'PUT', '/api/admin/settings', jsonb({ liveRec: false })); assert.strictEqual(r.code, 200);
     assert(await until(async () => mtxLog.filter((x) => /cam$/.test(x.url)).pop().body.record === false, 15000), '설정으로 끄기');
     r = await req(A, 'PUT', '/api/admin/settings', jsonb({ liveRec: true, liveRecDays: 0 })); assert.strictEqual(r.code, 400, '보존 날수 검사');
