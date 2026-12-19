@@ -7,7 +7,9 @@
 <title>대시픽 · 증거 영상</title>
 <link rel="stylesheet" href="/vendor/leaflet.css">
 <style>
-.map-dark .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.92) contrast(.9) saturate(.6); }
+/* 지도 바탕은 회색 — 경로·속도·충격 색이 잘 보이게 */
+.leaflet-tile-pane { filter: grayscale(1) contrast(.88) brightness(1.05); }
+.map-dark .leaflet-tile-pane { filter: invert(1) grayscale(1) brightness(.82) contrast(.9); }
   :root { color-scheme: light dark; --bg:#f3f5f8; --card:#fff; --line:#dce1e8; --txt:#10151c; --mut:#5d6878; --acc:#1f6feb; --warn:#b4741a; }
   @media (prefers-color-scheme: dark) { :root { --bg:#0a0d12; --card:#12171f; --line:#242c38; --txt:#e9eef5; --mut:#8792a2; --acc:#3d8bff; --warn:#f2b54a; } }
   * { box-sizing:border-box; } body { margin:0; background:var(--bg); color:var(--txt); font:15px/1.5 -apple-system, "Pretendard", "Noto Sans KR", sans-serif; }

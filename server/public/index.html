@@ -105,7 +105,9 @@
 .carrow { width:22px; height:22px; border-radius:50%; background:#3b8bff; border:2.5px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.4); position:relative; }
 .carrow i { position:absolute; left:50%; top:-9px; width:0; height:0; margin-left:-6px; border-left:6px solid transparent; border-right:6px solid transparent; border-bottom:10px solid #3b8bff; }
 @media (max-width:860px) { .simvids, .simgrid { grid-template-columns:1fr; } #sMap { height:260px; } .simvids.zoom .sv.big { height:auto; aspect-ratio:16/9; } }
-[data-theme="dark"] .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.92) contrast(.9) saturate(.6); }
+/* 지도 바탕은 회색 — 경로·속도·충격 색이 잘 보이게 */
+.leaflet-tile-pane { filter: grayscale(1) contrast(.88) brightness(1.05); }
+[data-theme="dark"] .leaflet-tile-pane { filter: invert(1) grayscale(1) brightness(.82) contrast(.9); }
 :root {
   color-scheme: dark;
   --bg:#0a0d12; --bg-2:#0d1117; --s1:#11151c; --s2:#161b23; --s3:#1d232d; --line:#20262f; --line-2:#2c3441;
