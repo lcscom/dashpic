@@ -28,7 +28,7 @@ function create({ db, cfg, log }) {
     const list = subs().filter((s) => RANK[a.level] >= RANK[s.level || 'warn']);
     if (!list.length) return [];
     const base = cfg().publicUrl || '';
-    const payload = JSON.stringify({ title: a.level === 'critical' ? `🚨 ${a.title}` : a.title, body: a.detail || '', tag: a.type, url: a.clip ? `${base}/#clip=${encodeURIComponent(a.clip)}` : base || '/', ts: a.ts });
+    const payload = JSON.stringify({ title: a.level === 'critical' ? `🚨 ${a.title}` : a.title, body: a.detail || '', tag: a.type, url: a.clip ? `${base}/#clip=${encodeURIComponent(a.clip)}` : a.link ? `${base}/#${a.link}` : base || '/', image: a.image || undefined, ts: a.ts });
     const opts = { vapidDetails: { subject: base.startsWith('https://') ? base : 'mailto:admin@dashpic.local', publicKey: keys.publicKey, privateKey: keys.privateKey },
       TTL: a.level === 'critical' ? 86400 : 3600, urgency: a.level === 'critical' ? 'high' : 'normal', timeout: 10000 };
     const gone = new Set();

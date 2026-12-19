@@ -214,6 +214,12 @@ const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch 
     r = await req(A, 'POST', '/api/scene/events/1/describe'); assert.strictEqual(r.code, 400);
     r = await req(A, 'GET', `/api/scene/timelapse?day=${fk.slice(0, 10)}`); assert.strictEqual(r.code, 200, '타임랩스'); assert(r.raw.length > 1000 && r.raw.subarray(4, 8).toString() === 'ftyp');
     r = await req(A, 'GET', '/api/scene/timelapse?day=bad'); assert.strictEqual(r.code, 400);
+    r = await req(A, 'GET', `/api/scene/hourly?day=${fk.slice(0, 10)}`); assert.strictEqual(r.json.length, 24);
+    r = await req(A, 'GET', `/api/frames/export?from=${frs[0]}&to=${frs.at(-1) + 1}`); assert.strictEqual(r.code, 200); assert(r.raw.subarray(4, 8).toString() === 'ftyp' && r.raw.length > 1000, '1초 사진 구간 영상');
+    r = await req(A, 'GET', '/fimg/1797000000-1797000000-' + '0'.repeat(32) + '.jpg', { ck: '' }); assert.strictEqual(r.code, 404, '서명 안 맞는 사진 주소');
+    r = await req(A, 'PUT', '/api/admin/settings', jsonb({ sceneMask: '[[0,0,0.5,0.3],[0.9,0.9,0.95,0.95]]' })); assert.strictEqual(r.code, 200); assert.strictEqual(r.json.settings.sceneMask, '[[0,0,0.5,0.3],[0.9,0.9,0.95,0.95]]');
+    r = await req(A, 'PUT', '/api/admin/settings', jsonb({ sceneMask: '[[0,0,2,1]]' })); assert.strictEqual(r.code, 400, '제외 영역 값 검사');
+    r = await req(A, 'PUT', '/api/admin/settings', jsonb({ sceneMask: 'x' })); assert.strictEqual(r.code, 400);
     r = await req(A, 'PUT', '/api/admin/settings', jsonb({ aiBaseUrl: 'not a url' })); assert.strictEqual(r.code, 400, 'AI 주소 검사');
     console.log('OK 1초 사진(라이브 오는 동안 원래 크기로 쌓기·목록·하루·로그인) · 장면 분석 경로(요약·타임랩스)');
     // 녹화 조각 두 개(앞 것은 끝난 것) → 목록에 올라감

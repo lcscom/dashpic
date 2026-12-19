@@ -80,6 +80,18 @@ function create({ env, cfg, log, now = () => Math.floor(Date.now() / 1000), spaw
     return out.sort((a, b) => a - b);
   }
   const fileOf = (ts) => path.join(dirOf(ts), `${ts}.jpg`);
+  // 푸시 알림에 사진을 붙이기 위한 서명된 주소(로그인 없이 그 사진 한 장만, 기간 한정)
+  const keyFile = path.join(env.DATA_DIR, 'control', 'img.key');
+  let key = ''; try { key = fs.readFileSync(keyFile, 'utf8').trim(); } catch {}
+  if (key.length < 32) { key = require('crypto').randomBytes(32).toString('hex'); try { fs.mkdirSync(path.dirname(keyFile), { recursive: true }); fs.writeFileSync(keyFile, key, { mode: 0o600 }); } catch {} }
+  const sig = (ts, exp) => require('crypto').createHmac('sha256', key).update(`${ts}.${exp}`).digest('hex').slice(0, 32);
+  function signedPath(ts, ttl = 3 * 86400) { if (!fs.existsSync(fileOf(ts))) return null; const exp = now() + ttl; return `/fimg/${ts}-${exp}-${sig(ts, exp)}.jpg`; }
+  function verifySigned(p) {
+    const m = /^\/fimg\/(\d{10})-(\d{10})-([0-9a-f]{32})\.jpg$/.exec(p || ''); if (!m) return null;
+    const [, ts, exp, s] = m; if (+exp < now()) return null;
+    const want = sig(+ts, +exp); if (!require('crypto').timingSafeEqual(Buffer.from(want), Buffer.from(s))) return null;
+    const f = fileOf(+ts); return fs.existsSync(f) ? f : null;
+  }
   const urlOf = (ts) => `/frames/${kst(ts).slice(0, 10)}/${kst(ts).slice(11, 13)}/${ts}.jpg`;
   /** /frames/<날짜>/<시>/<epoch>.jpg → 파일 경로(형식이 맞을 때만) */
   function resolve(rel) {
@@ -137,7 +149,7 @@ function create({ env, cfg, log, now = () => Math.floor(Date.now() / 1000), spaw
     return { active: want, running: !!proc, lastAgo: last, error: lastErr, ...usage() };
   }
 
-  return { setActive, list, fileOf, urlOf, resolve, day, retention, status, moveCur, stop: () => { want = false; stop(); clearInterval(mover); } };
+  return { signedPath, verifySigned, setActive, list, fileOf, urlOf, resolve, day, retention, status, moveCur, stop: () => { want = false; stop(); clearInterval(mover); } };
 }
 
 module.exports = { create };

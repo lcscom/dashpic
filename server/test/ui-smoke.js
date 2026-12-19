@@ -147,6 +147,18 @@ const post = (p, body, type) => new Promise((ok, no) => { const r = http.request
     const scx = await page.$eval('#scList', (e) => ({ t: e.textContent, img: e.querySelector('img')?.getAttribute('src') }));
     assert(scx.t.includes('사람 91%') && scx.t.includes('위험') && scx.t.includes('접촉') && scx.t.includes('손잡이') && /^\/frames\//.test(scx.img), '장면 카드: ' + JSON.stringify(scx));
     assert(await page.$eval('#scSum', (e) => e.textContent.includes('주차 중 움직임 1건')), '하루 요약');
+    assert(await page.$eval('#scHour', (e) => e.querySelectorAll('rect').length === 24), '시간대별 움직임');
+    assert(await page.$eval('#scList a[download]', (e) => /\/api\/frames\/export\?from=\d+&to=\d+/.test(e.getAttribute('href'))), '영상 받기');
+    // 제외 영역 편집: 끌어서 그리기 → 저장
+    await page.click('#scMask'); await sleep(800);
+    if (await page.evaluate(() => $('maskDlg').classList.contains('on'))) {
+      const bb = await page.$eval('#mkImg', (e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; });
+      await page.mouse.move(bb.x + bb.w * 0.1, bb.y + bb.h * 0.1); await page.mouse.down(); await page.mouse.move(bb.x + bb.w * 0.5, bb.y + bb.h * 0.4, { steps: 5 }); await page.mouse.up();
+      assert.strictEqual(await page.$$eval('#mkWrap .mkr:not(.draft)', (l) => l.length), 1, '영역 그리기: ' + JSON.stringify(bb) + ' ' + await page.evaluate(() => JSON.stringify(mkRects) + ' ' + $('mkImg').naturalWidth + ' ' + $('mkImg').src));
+      await page.click('#mkSave'); await sleep(600);
+      const sm = await page.evaluate(() => fetch('/api/admin/settings').then((r) => r.json()).then((j) => JSON.parse(j.settings.sceneMask)));
+      assert(sm.length === 1 && Math.abs(sm[0][0] - 0.1) < 0.02 && Math.abs(sm[0][3] - 0.4) < 0.02, '저장: ' + JSON.stringify(sm));
+    } else errors.push('제외 영역 창이 안 열림');
     await page.click('#scList [data-ssim]'); await sleep(900);
     assert(await page.evaluate(() => $('sim').classList.contains('on') && $('sEvents').textContent.includes('주차 중 사람')), '장면 → 시뮬레이터');
     await page.evaluate(() => closeSim());

@@ -18,6 +18,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const f = fr.fileOf(ts[0]); assert(fs.existsSync(f), '날짜·시 폴더로 옮김: ' + f);
   const wh = cp.execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', f]).toString().trim();
   assert.strictEqual(wh, '640,360', '원래 크기 그대로');
+  // 푸시 알림용 서명 주소: 맞는 것만, 위조·만료는 거절
+  const sp = fr.signedPath(ts[0], 60); assert(/^\/fimg\/\d{10}-\d{10}-[0-9a-f]{32}\.jpg$/.test(sp), sp);
+  assert.strictEqual(fr.verifySigned(sp), fr.fileOf(ts[0]));
+  assert.strictEqual(fr.verifySigned(sp.replace(/-([0-9a-f])/, (m, c) => '-' + (c === 'a' ? 'b' : 'a'))), null, '위조');
+  assert.strictEqual(fr.verifySigned(sp.replace(String(ts[0]), String(ts[0] + 1))), null, '다른 사진');
+  fake = Math.floor(Date.now() / 1000) + 120; assert.strictEqual(fr.verifySigned(sp), null, '만료'); fake = null;
+  assert.strictEqual(fr.signedPath(123), null, '없는 사진');
   const url = fr.urlOf(ts[0]); assert.strictEqual(fr.resolve(url.slice(8)), f); assert.strictEqual(fr.resolve('../x.jpg'), null); assert.strictEqual(fr.resolve('2026-01-01/00/123.jpg'), null);
   const kd = new Date((ts[0] + 9 * 3600) * 1000).toISOString(); const day = fr.day(kd.slice(0, 10));
   assert.strictEqual(Object.values(day).reduce((a, b) => a + b, 0), fr.list(Date.parse(kd.slice(0, 10) + 'T00:00:00+09:00') / 1000, Date.parse(kd.slice(0, 10) + 'T00:00:00+09:00') / 1000 + 86400).length);

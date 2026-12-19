@@ -59,7 +59,7 @@ const tiles = require('./src/tiles').create({ env, cfg, log, version: PKG.versio
 const garage = env.BASE_PATH ? null : require('./src/garage').create({ db, env, cfg, control, log });
 const mediamtx = require('./src/mediamtx').create({ env, log });
 const frames = require('./src/frames').create({ env, cfg, log });
-const scene = require('./src/scene').create({ db, env, cfg, log, frames, alerts, broadcast });
+const scene = require('./src/scene').create({ db, env, cfg, log, frames, alerts, broadcast, imageUrl: (ts) => (ts ? frames.signedPath(ts) : null) });
 const vision = require('./src/vision').create({ frameJobs: scene, db, env, cfg, log, alerts, broadcast,
   clipFile: (n) => { const c = db.prepare('SELECT on_server FROM clips WHERE name = ?').get(n); const f = c?.on_server ? media.fileOf(n) : null; return f && fs.existsSync(f) ? f : null; } });
 const snaps = require('./src/snaps').create({ db, env, log });
@@ -677,6 +677,7 @@ const server = http.createServer(async (req, res) => {
 
     // 지도 타일(API 키 없음, OSM을 서버가 중계·캐시) — 공유 링크 화면도 쓰므로 로그인 없이
     if (p.startsWith('/tiles/') && req.method === 'GET') return await tiles.handle(req, res, p);
+    if (p.startsWith('/fimg/') && req.method === 'GET') { const f = frames.verifySigned(p); return f ? serveFile(req, res, f, 'private, max-age=3600') : json(res, 404, {}); }
     // 인식 작업자(vision 컨테이너) 전용: 세션 대신 데이터 폴더의 비밀 값
     if (p.startsWith('/internal/vision/')) {
       if (!vision.checkToken(req.headers['x-vision-token'])) return json(res, 401, { error: 'token' });
@@ -999,7 +1000,7 @@ const timers = [
   setInterval(safe('서버 녹화 목록', () => vision.scan()), 20e3),
   setInterval(safe('서버 녹화 정리', () => vision.retention()), 3600e3),
   setInterval(safe('1초 사진 정리', () => { frames.retention(); scene.retention(); }), 3600e3),
-  setInterval(safe('장면 분석 대기열', () => scene.enqueue()), 20e3),
+  setInterval(safe('장면 분석 대기열', () => scene.enqueue()), 5e3),
   setInterval(safe('하루 요약', () => { scene.tick().catch((e) => log('하루 요약 오류', e.message)); }), 300e3),
   setInterval(safe('서버 녹화 상태', () => syncRec()), 30e3),
   setTimeout(safe('정리', () => { media.retention(); db.maintain(); }), 10000),

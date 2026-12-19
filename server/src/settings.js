@@ -20,6 +20,7 @@ const DEFAULTS = {
   vision: true, visionFps: 2, visionObjects: true, visionPlates: true, plateMinConf: 30, plateDays: 90, followAlert: true, recGapAlert: true, liveRecFetch: 'impact', liveRecKeepImpactS: 120, rearRotate180: true,
   // 장면 분석(헤이홈 방식): 1초 사진 움직임 → 주차 중 이벤트 → 사물 확정 → (선택) AI 판독 → 알림·하루 요약
   sceneEnabled: true, motionSens: 1.5, motionMinSec: 2, motionEndSec: 5, motionMaxSec: 300, sceneAlert: true, sceneAlertTargets: 'person,moto,bike',
+  sceneMask: '[]',
   aiDescribe: false, aiBaseUrl: '', aiModel: '', aiApiKey: '', aiTimeoutSec: 40, dailySummary: true,
   frameGrab: true, frameQuality: 3, frameDays: 7, frameMaxGb: 200, tailgateKmh: 40, tailgateRatio: 30, pedestrianRatio: 40,
   // 폰 앱에 내려보내는 동작 설정
@@ -158,6 +159,11 @@ function validate(s) {
     motionMaxSec: int(s.motionMaxSec ?? 300, 30, 3600, '이벤트 최대 길이(초)'),
     sceneAlert: s.sceneAlert !== false,
     sceneAlertTargets: String(s.sceneAlertTargets ?? 'person,moto,bike').split(',').map((x) => x.trim()).filter((x) => ['person', 'car', 'truck', 'bus', 'moto', 'bike', 'dog', 'cat'].includes(x)).join(','),
+    sceneMask: (() => {   // 감지 제외 영역: [[x1,y1,x2,y2], ...] 화면 비율(0~1), 최대 12개
+      let m; try { m = JSON.parse(String(s.sceneMask ?? '[]') || '[]'); } catch { throw new Error('감지 제외 영역 형식 오류'); }
+      if (!Array.isArray(m) || m.length > 12) throw new Error('감지 제외 영역: 최대 12개');
+      return JSON.stringify(m.map((r) => { if (!Array.isArray(r) || r.length !== 4 || !r.every((x) => Number.isFinite(+x) && +x >= 0 && +x <= 1)) throw new Error('감지 제외 영역 값 오류'); const [a, b, c, d] = r.map((x) => Math.round(+x * 1000) / 1000); return [Math.min(a, c), Math.min(b, d), Math.max(a, c), Math.max(b, d)]; }).filter((r) => r[2] - r[0] > 0.01 && r[3] - r[1] > 0.01));
+    })(),
     aiDescribe: !!s.aiDescribe,
     aiBaseUrl: url(s.aiBaseUrl, 'AI 주소'),
     aiModel: String(s.aiModel ?? '').trim().slice(0, 120),

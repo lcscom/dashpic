@@ -147,6 +147,22 @@ def gray96(img, mask_bottom):
     return cv2.GaussianBlur(cv2.resize(g, (96, gh), interpolation=cv2.INTER_AREA), (3, 3), 0)
 
 
+def keep_mask(shape, rects, mask_bottom):
+    """감지할 곳=1(제외 영역=0). rects는 원래 화면 비율 — 축소 흑백(아래 띠를 뺀 화면) 좌표로 옮긴다"""
+    import numpy as np
+    h, w = shape
+    m = np.ones((h, w), np.uint8)
+    vis = 1 - mask_bottom
+    for x1, y1, x2, y2 in rects or []:
+        m[int(min(1, y1 / vis) * h):int(np.ceil(min(1, y2 / vis) * h)), int(x1 * w):int(np.ceil(x2 * w))] = 0
+    return m
+
+
+def in_rects(b, rects):
+    cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+    return any(x1 <= cx <= x2 and y1 <= cy <= y2 for x1, y1, x2, y2 in rects or [])
+
+
 def process_frames(eng, job):
     """1초 사진 1분치: 사진마다 움직임 세기(바뀐 픽셀 %) + 주차 중 움직임이 큰 사진(최대 12장)만 사물 인식"""
     pix, thr, mb = int(job.get('pixThr', 25)), float(job.get('sens', 1.5)), float(job.get('maskBottom', 0.1))
@@ -157,13 +173,16 @@ def process_frames(eng, job):
         im = cv2.imread(os.path.join(DATA, job['prev']))
         if im is not None: prev = gray96(im, mb)
     motion, cand = [], []
+    rects = job.get('mask') or []
+    km, kn = None, 0
     for f in job['files']:
         im = cv2.imread(os.path.join(DATA, f['file']))
         if im is None: continue
         g = gray96(im, mb)
+        if km is None or km.shape != g.shape: km = keep_mask(g.shape, rects, mb); kn = max(1, int(km.sum()))
         r = 0.0
         if prev is not None and prev.shape == g.shape:
-            r = round(float((cv2.absdiff(g, prev) > pix).mean() * 100), 2)
+            r = round(float(((cv2.absdiff(g, prev) > pix) & (km > 0)).sum() * 100 / kn), 2)   # 제외 영역 빼고 바뀐 비율
         prev = g
         motion.append([f['ts'], r])
         if f.get('parked', True) and thr <= r < drive: cand.append((r, f))
@@ -175,7 +194,7 @@ def process_frames(eng, job):
             if rot: im = cv2.rotate(im, cv2.ROTATE_180)
             d = eng.detect(im)
             if rot: d = [(k, s, (round(1 - b[2], 4), round(1 - b[3], 4), round(1 - b[0], 4), round(1 - b[1], 4))) for k, s, b in d]
-            dets.append([f['ts'], [[k, s, *b] for k, s, b in d]])
+            dets.append([f['ts'], [[k, s, *b] for k, s, b in d if not in_rects(b, rects)]])   # 제외 영역 안의 대상은 무시
     log(f"1초 사진 {job['id']}: {len(motion)}장, 움직임 후보 {len(cand)} · 인식 {len(dets)}장")
     return {'id': job['id'], 'motion': motion, 'dets': dets}
 
@@ -188,7 +207,7 @@ def main():
         try:
             job = call('/internal/vision/next')
             if not job:
-                time.sleep(idle); idle = min(15, idle + 2); continue
+                time.sleep(idle); idle = min(3, idle + 1); continue   # 장면 분석이 10초 묶음이라 자주 묻는다
             idle = 2
             if eng is None:
                 eng = Engine(); log('모델 준비 완료')

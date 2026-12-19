@@ -10,9 +10,11 @@ const fs = require('fs'), path = require('path'), cp = require('child_process'),
 
 const LABEL_KO = { person: '사람', car: '차량', truck: '차량', bus: '차량', moto: '오토바이', bike: '자전거', dog: '강아지', cat: '고양이' };
 
-function create({ db, env, cfg, log, frames, alerts = null, broadcast = () => {}, now = () => Math.floor(Date.now() / 1000), fetchImpl = (...a) => fetch(...a), ffmpeg = 'ffmpeg' }) {
+const WIN = 10;   // 분석 묶음(초): 짧을수록 알림이 빠름(사진이 쌓이고 몇 초 뒤 분석)
+
+function create({ db, env, cfg, log, frames, alerts = null, broadcast = () => {}, now = () => Math.floor(Date.now() / 1000), fetchImpl = (...a) => fetch(...a), ffmpeg = 'ffmpeg', imageUrl = () => null }) {
   db.exec(`
-    CREATE TABLE IF NOT EXISTS fjobs (minute INTEGER PRIMARY KEY, state INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0, at INTEGER, n INTEGER, err TEXT);
+    CREATE TABLE IF NOT EXISTS fwin (w INTEGER PRIMARY KEY, state INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0, at INTEGER, n INTEGER, err TEXT);
     CREATE TABLE IF NOT EXISTS fmotion (ts INTEGER PRIMARY KEY, r REAL NOT NULL);
     CREATE TABLE IF NOT EXISTS fevents (
       id INTEGER PRIMARY KEY AUTOINCREMENT, start INTEGER NOT NULL, end INTEGER, peak REAL, thumb INTEGER,
@@ -23,17 +25,19 @@ function create({ db, env, cfg, log, frames, alerts = null, broadcast = () => {}
     set: (k, v) => db.prepare('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').run(k, JSON.stringify(v)) };
   const ai = { error: null, ms: null };
 
-  // ---------- 1분 묶음 작업 ----------
-  /** 사진이 있는 끝난 분을 대기열에. 처음엔 최근 6시간만(그 전은 거슬러 분석 안 함) */
+  // ---------- 10초 묶음 작업 ----------
+  /** 사진이 있는 끝난 10초 구간을 대기열에(사진이 들어오고 2초 뒤). 처음엔 최근 6시간만 */
   function enqueue() {
     const c = cfg(); if (!c.vision || !c.sceneEnabled) return 0;
-    const t = now(), last = Math.floor((t - 70) / 60);
-    let m = kv.get('scene.lastMinute', null);
-    if (m == null || m < last - 360) m = last - 360;
+    const t = now(), last = Math.floor((t - 2) / WIN) - 1;
+    let w = kv.get('scene.lastWin', null);
+    if (w == null || w < last - 6 * 360) w = last - 6 * 360;
+    if (last <= w) return 0;
+    const have = new Set(frames.list((w + 1) * WIN, (last + 1) * WIN).map((x) => Math.floor(x / WIN)));
+    const ins = db.prepare('INSERT OR IGNORE INTO fwin (w) VALUES (?)');
     let n = 0;
-    const ins = db.prepare('INSERT OR IGNORE INTO fjobs (minute) VALUES (?)');
-    for (let k = m + 1; k <= last; k++) if (frames.list(k * 60, k * 60 + 60).length) { ins.run(k); n++; }
-    kv.set('scene.lastMinute', last);
+    for (const k of have) { ins.run(k); n++; }
+    kv.set('scene.lastWin', last);
     return n;
   }
   const kmhAt = db.prepare('SELECT kmh FROM gps WHERE fix = 1 AND kmh IS NOT NULL AND ts BETWEEN ? AND ? ORDER BY ts DESC LIMIT 1');
@@ -42,22 +46,25 @@ function create({ db, env, cfg, log, frames, alerts = null, broadcast = () => {}
   function next(sideHint = 'front') {
     const c = cfg(); if (!c.vision || !c.sceneEnabled) return null;
     const t = now();
-    const backlog = db.prepare('SELECT COUNT(*) AS n FROM fjobs WHERE state = 0').get().n;
-    const j = db.prepare(`SELECT * FROM fjobs WHERE state = 0 OR (state = 1 AND at < ? AND tries < 3) ORDER BY minute ${backlog > 15 ? 'DESC' : ''} LIMIT 1`).get(t - 600);
+    const backlog = db.prepare('SELECT COUNT(*) AS n FROM fwin WHERE state = 0').get().n;
+    // 밀리면(3분 넘게) 최신 것부터 — 지금 일어나는 일을 먼저 알리고 지난 것은 한가할 때
+    const j = db.prepare(`SELECT * FROM fwin WHERE state = 0 OR (state = 1 AND at < ? AND tries < 3) ORDER BY w ${backlog > 18 ? 'DESC' : ''} LIMIT 1`).get(t - 300);
     if (!j) return null;
-    db.prepare('UPDATE fjobs SET state = 1, at = ?, tries = tries + 1 WHERE minute = ?').run(t, j.minute);
-    const from = j.minute * 60, ts = frames.list(from, from + 60);
+    db.prepare('UPDATE fwin SET state = 1, at = ?, tries = tries + 1 WHERE w = ?').run(t, j.w);
+    const from = j.w * WIN, ts = frames.list(from, from + WIN);
     const rel = (x) => path.relative(env.DATA_DIR, frames.fileOf(x));
     const prev = frames.list(from - 5, from).pop();
-    return { kind: 'frames', id: 'fr:' + j.minute, files: ts.map((x) => ({ ts: x, file: rel(x), parked: parkedAt(x) })), prev: prev ? rel(prev) : null,
-      sens: c.motionSens, pixThr: 25, maskBottom: 0.1, driveRatio: 30, objects: c.visionObjects, rotate: sideHint === 'rear' && c.rearRotate180 ? 180 : 0 };
+    return { kind: 'frames', id: 'fr:' + j.w, files: ts.map((x) => ({ ts: x, file: rel(x), parked: parkedAt(x) })), prev: prev ? rel(prev) : null,
+      sens: c.motionSens, pixThr: 25, maskBottom: 0.1, driveRatio: 30, objects: c.visionObjects, rotate: sideHint === 'rear' && c.rearRotate180 ? 180 : 0, mask: masks() };
   }
+  /** 감지 제외 영역(화면 비율 사각형들) */
+  function masks() { try { const m = JSON.parse(cfg().sceneMask || '[]'); return Array.isArray(m) ? m : []; } catch { return []; } }
 
   // ---------- 이벤트 만들기(분 묶음을 넘어 이어짐) ----------
   function done(o) {
-    const minute = +String(o.id).slice(3), j = db.prepare('SELECT * FROM fjobs WHERE minute = ?').get(minute);
+    const w = +String(o.id).slice(3), j = db.prepare('SELECT * FROM fwin WHERE w = ?').get(w);
     if (!j) return { ok: false, error: '작업 없음' };
-    if (o.error) { db.prepare('UPDATE fjobs SET state = CASE WHEN tries >= 3 THEN 3 ELSE 0 END, err = ? WHERE minute = ?').run(String(o.error).slice(0, 300), minute); return { ok: true }; }
+    if (o.error) { db.prepare('UPDATE fwin SET state = CASE WHEN tries >= 3 THEN 3 ELSE 0 END, err = ? WHERE w = ?').run(String(o.error).slice(0, 300), w); return { ok: true }; }
     const motion = (Array.isArray(o.motion) ? o.motion : []).filter((m) => Array.isArray(m) && Number.isFinite(+m[0]) && Number.isFinite(+m[1])).map((m) => [Math.round(+m[0]), +m[1]]).sort((a, b) => a[0] - b[0]);
     const dets = new Map((Array.isArray(o.dets) ? o.dets : []).filter((d) => Array.isArray(d) && Array.isArray(d[1])).map((d) => [Math.round(+d[0]), d[1].slice(0, 30)]));
     const insM = db.prepare('INSERT OR REPLACE INTO fmotion (ts, r) VALUES (?, ?)');
@@ -84,8 +91,13 @@ function create({ db, env, cfg, log, frames, alerts = null, broadcast = () => {}
       }
       if (st.cur && dets.has(ts) && st.cur.dets.length < 30) st.cur.dets.push([ts, dets.get(ts)]);
     }
+    // 진행 중 이벤트: 대상이 확정되는 대로 바로 알림(끝날 때까지 안 기다림 — 헤이홈 start/tick 알림)
+    if (st.cur && !st.cur.alerted) {
+      const objs = confirm(st.cur.dets);
+      if (notify(st.cur.id, objs, null, { early: true, thumb: bestThumb(st.cur, objs) })) st.cur.alerted = true;
+    }
     kv.set('scene.state', st);
-    db.prepare('UPDATE fjobs SET state = 2, at = ?, n = ?, err = NULL WHERE minute = ?').run(now(), motion.length, minute);
+    db.prepare('UPDATE fwin SET state = 2, at = ?, n = ?, err = NULL WHERE w = ?').run(now(), motion.length, w);
     for (const ev of finished) finalize(ev).catch((e) => log('장면 이벤트 마무리 오류', e.message));
     return { ok: true, events: finished.length };
   }
@@ -110,31 +122,46 @@ function create({ db, env, cfg, log, frames, alerts = null, broadcast = () => {}
     return out;
   }
 
-  async function finalize(ev) {
-    const objs = confirm(ev.dets);
-    // 대표 사진: 사람 > 이륜차 > 차 순으로 가장 확실한 장면, 없으면 움직임이 가장 큰 순간
+  /** 대표 사진: 사람 > 이륜차 > 차 순으로 가장 확실한 장면, 없으면 움직임이 가장 큰 순간 */
+  function bestThumb(ev, objs) {
     let thumb = ev.peakTs, bestS = -1;
     for (const [ts, ds] of ev.dets) for (const [k, s] of ds) { const w = (k === 'person' ? 2 : k === 'moto' || k === 'bike' ? 1.5 : 1) * s; if (objs[k] && w > bestS) { bestS = w; thumb = ts; } }
+    return thumb;
+  }
+  async function finalize(ev) {
+    const objs = confirm(ev.dets);
+    const thumb = bestThumb(ev, objs);
     const noise = Object.keys(objs).length === 0 && ev.peak < cfg().motionSens * 3 ? 1 : 0;   // 대상 없이 약한 움직임(빛·그림자·비)
     db.prepare('UPDATE fevents SET objects = ?, thumb = ?, noise = ? WHERE id = ?').run(JSON.stringify(objs), thumb, noise, ev.id);
     broadcast({ t: 'scene', id: ev.id, start: ev.start, end: ev.end, objects: objs });
     let scene = null;
     if (!noise && aiOn()) scene = await describe(ev.id).catch(() => null);
-    notify(ev.id, objs, scene);
+    notify(ev.id, objs, scene, { thumb });
   }
 
-  function notify(id, objs, scene) {
-    const c = cfg(); if (!alerts || !c.sceneAlert) return;
-    const e = db.prepare('SELECT * FROM fevents WHERE id = ?').get(id); if (!e || e.notified) return;
+  /** 알림: 대상(사람 등)이 확정되면 한 번. AI가 접촉·위험으로 보면(먼저 알렸어도) 한 번 더 긴급으로 */
+  function notify(id, objs, scene, { early = false, thumb = null } = {}) {
+    const c = cfg(); if (!alerts || !c.sceneAlert) return false;
+    const e = db.prepare('SELECT * FROM fevents WHERE id = ?').get(id); if (!e) return false;
     const want = (c.sceneAlertTargets || 'person,moto,bike').split(',');
     const hit = Object.keys(objs).filter((k) => want.includes(k));
-    const risky = scene && (scene.contact || scene.risk === '위험' || scene.risk === '주의');
-    if (!hit.length && !risky) return;
-    db.prepare('UPDATE fevents SET notified = 1 WHERE id = ?').run(id);
+    const danger = !!(scene && (scene.contact || scene.risk === '위험'));
+    const risky = danger || scene?.risk === '주의';
     const who = [...new Set(hit.map((k) => LABEL_KO[k]))].join('·') || '움직임';
-    alerts.raise({ type: 'parkscene', level: scene?.risk === '위험' || scene?.contact ? 'critical' : 'warn',
-      title: `주차 중 차 주변 ${who}${scene?.contact ? ' · 차에 접촉' : ''}`, detail: scene?.caption || `${new Date((e.start + 9 * 3600) * 1000).toISOString().slice(11, 19)}부터 ${Math.max(1, e.end - e.start)}초`,
-      key: 'parkscene:' + id, dedupe: 60 });
+    const at = new Date((e.start + 9 * 3600) * 1000).toISOString().slice(11, 19);
+    const img = imageUrl(thumb || e.thumb), link = 'sim=' + e.start;
+    if (e.notified === 0 && (hit.length || risky)) {
+      db.prepare('UPDATE fevents SET notified = ? WHERE id = ?').run(danger ? 2 : 1, id);
+      alerts.raise({ type: 'parkscene', level: danger ? 'critical' : 'warn', title: `주차 중 차 주변 ${who}${scene?.contact ? ' · 차에 접촉' : ''}${early ? ' (지금)' : ''}`,
+        detail: scene?.caption || `${at}부터${e.end ? ` ${Math.max(1, e.end - e.start)}초` : ' 진행 중'}`, image: img, link, key: 'parkscene:' + id, dedupe: 60 });
+      return true;
+    }
+    if (e.notified === 1 && danger) {
+      db.prepare('UPDATE fevents SET notified = 2 WHERE id = ?').run(id);
+      alerts.raise({ type: 'parkscene', level: 'critical', title: `주차 중 차에 접촉${scene?.risk ? ' · ' + scene.risk : ''}`, detail: scene.caption, image: img, link, key: 'parkscene-ai:' + id, dedupe: 60 });
+      return true;
+    }
+    return false;
   }
 
   // ---------- AI 장면 판독(OpenAI 호환) ----------
@@ -252,18 +279,27 @@ function create({ db, env, cfg, log, frames, alerts = null, broadcast = () => {}
   function retention() {
     const c = cfg(), cut = now() - c.frameDays * 86400;
     db.prepare('DELETE FROM fmotion WHERE ts < ?').run(cut);
-    db.prepare('DELETE FROM fjobs WHERE minute < ?').run(Math.floor(cut / 60));
+    db.prepare('DELETE FROM fwin WHERE w < ?').run(Math.floor(cut / WIN));
     db.prepare('DELETE FROM fevents WHERE start < ?').run(now() - c.plateDays * 86400);
     for (const f of fs.readdirSync(tlDir)) { const m = /^(\d{4}-\d{2}-\d{2})\.mp4$/.exec(f); if (m && dayRange(m[1])[1] < cut) try { fs.unlinkSync(path.join(tlDir, f)); } catch {} }
   }
   function motionRange(from, to) { return db.prepare('SELECT ts, r FROM fmotion WHERE ts >= ? AND ts < ? ORDER BY ts LIMIT 50000').all(from, to).map((x) => [x.ts, x.r]); }
   function stats() {
-    const j = db.prepare('SELECT SUM(state = 0) AS queued, SUM(state = 2) AS done, SUM(state = 3) AS failed FROM fjobs').get();
+    const j = db.prepare('SELECT SUM(state = 0) AS queued, SUM(state = 2) AS done, SUM(state = 3) AS failed FROM fwin').get();
+    const lag = db.prepare('SELECT MIN(w) AS w FROM fwin WHERE state = 0').get().w;
     const e = db.prepare('SELECT COUNT(*) AS n FROM fevents WHERE noise = 0 AND start >= ?').get(now() - 86400);
-    return { jobs: j, events24h: e.n, ai: { on: aiOn(), error: ai.error, ms: ai.ms } };
+    return { jobs: j, lagSec: lag != null ? now() - lag * WIN : 0, events24h: e.n, ai: { on: aiOn(), error: ai.error, ms: ai.ms } };
   }
 
-  return { enqueue, next, done, confirm, events, describe, daily, tick, timelapse, retention, motionRange, stats, chat, aiOn };
+  /** 하루 시간대별 움직임(평균·상위)·이벤트 수 */
+  function hourly(d) {
+    const [a] = dayRange(d); const out = Array.from({ length: 24 }, (_, h) => ({ h, avg: 0, max: 0, n: 0, events: 0, people: 0 }));
+    for (const r of db.prepare('SELECT ts, r FROM fmotion WHERE ts >= ? AND ts < ?').all(a, a + 86400)) { const o = out[Math.floor((r.ts - a) / 3600)]; o.avg += r.r; o.n++; o.max = Math.max(o.max, r.r); }
+    for (const o of out) o.avg = o.n ? Math.round((o.avg / o.n) * 100) / 100 : 0;
+    for (const e of db.prepare('SELECT start, objects FROM fevents WHERE noise = 0 AND start >= ? AND start < ?').all(a, a + 86400)) { const o = out[Math.floor((e.start - a) / 3600)]; o.events++; if ((e.objects || '').includes('person')) o.people++; }
+    return out;
+  }
+  return { hourly, masks, enqueue, next, done, confirm, events, describe, daily, tick, timelapse, retention, motionRange, stats, chat, aiOn };
 }
 
 module.exports = { create, LABEL_KO };

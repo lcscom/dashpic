@@ -6,7 +6,7 @@ self.addEventListener('push', (e) => {
   try { d = e.data ? e.data.json() : {}; } catch { d = { title: e.data ? e.data.text() : '대시픽' }; }
   e.waitUntil(self.registration.showNotification(d.title || '대시픽', {
     body: d.body || '', tag: d.tag || 'dashpic', renotify: true, icon: '/icon.svg', badge: '/icon.svg',
-    data: { url: d.url || '/' }, timestamp: d.ts ? d.ts * 1000 : Date.now(),
+    ...(d.image ? { image: d.image } : {}), data: { url: d.url || '/' }, timestamp: d.ts ? d.ts * 1000 : Date.now(),
   }));
 });
 self.addEventListener('notificationclick', (e) => {

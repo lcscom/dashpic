@@ -63,6 +63,28 @@ function create(ctx) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return json(res, 400, { error: 'day' });
       return json(res, 200, await ctx.scene.daily(d, { force: u.searchParams.get('refresh') === '1' }));
     }
+    if (p === '/api/scene/hourly' && req.method === 'GET') {
+      const d = String(u.searchParams.get('day') || '');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return json(res, 400, { error: 'day' });
+      return json(res, 200, ctx.scene.hourly(d));
+    }
+    // 1초 사진 구간을 실제 시간 그대로 MP4로(서버 녹화가 없는 구간·장면 이벤트 증거용), 최대 30분
+    if (p === '/api/frames/export' && req.method === 'GET') {
+      let from = num(u.searchParams.get('from')), to = num(u.searchParams.get('to'));
+      if (!from || !to || to <= from) return json(res, 400, { error: 'from·to(초)' });
+      if (to - from > 1800) to = from + 1800;
+      const ts = ctx.frames.list(from, to);
+      if (ts.length < 1) return json(res, 404, { error: '이 구간에 1초 사진이 없습니다' });
+      const list = path.join(require('os').tmpdir(), `dp-fx-${process.pid}-${Date.now()}.txt`);
+      require('fs').writeFileSync(list, ts.map((t, i) => `file '${ctx.frames.fileOf(t)}'\nduration ${Math.min(5, (ts[i + 1] || t + 1) - t)}`).join('\n') + `\nfile '${ctx.frames.fileOf(ts.at(-1))}'\n`);
+      const kst = new Date((from + 9 * 3600) * 1000).toISOString().replace(/[-:]/g, '').replace('T', '_').slice(0, 15);
+      res.writeHead(200, { 'content-type': 'video/mp4', 'content-disposition': `attachment; filename="dashpic_photos_${kst}.mp4"`, 'cache-control': 'no-store' });
+      const ff = require('child_process').spawn('ffmpeg', ['-v', 'error', '-f', 'concat', '-safe', '0', '-i', list, '-vf', 'fps=2,format=yuv420p', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', '-f', 'mp4', 'pipe:1'], { stdio: ['ignore', 'pipe', 'pipe'] });
+      ff.stdout.pipe(res);
+      ff.on('close', () => { try { require('fs').unlinkSync(list); } catch {} res.end(); });
+      req.on('close', () => { try { ff.kill('SIGKILL'); } catch {} });
+      return;
+    }
     if (p === '/api/scene/timelapse' && req.method === 'GET') {
       const d = String(u.searchParams.get('day') || '');
       if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return json(res, 400, { error: 'day' });

@@ -11,21 +11,22 @@ function create({ db, broadcast, cfg, log }) {
   async function push(a) {
     const env = cfg();
     const base = env.publicUrl || '';
-    const link = a.clip ? `${base}/#clip=${encodeURIComponent(a.clip)}` : base;
+    const link = a.clip ? `${base}/#clip=${encodeURIComponent(a.clip)}` : a.link ? `${base}/#${a.link}` : base;
+    const image = a.image && base ? base + a.image : null;   // 서명된 사진 주소(로그인 없이 그 한 장만, 3일)
     const tasks = [];
     if (env.ntfyUrl) {
       tasks.push(fetch(env.ntfyUrl, {
         method: 'POST', signal: AbortSignal.timeout(10000), body: a.detail ? `${a.title}\n${a.detail}` : a.title,
         headers: {
           Title: encodeURIComponent('대시픽'), Priority: a.level === 'critical' ? '5' : a.level === 'warn' ? '4' : '3',
-          Tags: a.level === 'critical' ? 'rotating_light' : a.level === 'warn' ? 'warning' : 'car', Click: link,
+          Tags: a.level === 'critical' ? 'rotating_light' : a.level === 'warn' ? 'warning' : 'car', Click: link, ...(image ? { Attach: image, Filename: 'dashpic.jpg' } : {}),
           ...(env.ntfyToken ? { Authorization: `Bearer ${env.ntfyToken}` } : {}),
         },
       }));
     }
     if (env.webhookUrl) {
       tasks.push(fetch(env.webhookUrl, { method: 'POST', signal: AbortSignal.timeout(10000), headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ...a, text: `[대시픽] ${a.title}${a.detail ? ' — ' + a.detail : ''}`, link }) }));
+        body: JSON.stringify({ ...a, image, text: `[대시픽] ${a.title}${a.detail ? ' — ' + a.detail : ''}`, link }) }));
     }
     const names = [env.ntfyUrl && 'ntfy', env.webhookUrl && '웹훅'].filter(Boolean);
     const extra = (await Promise.allSettled(sinks.map((f) => f(a)))).flatMap((r) => (r.status === 'fulfilled' ? r.value || [] : []));
