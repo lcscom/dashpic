@@ -100,7 +100,7 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
       const f = clipFile(j.name);
       if (!f) { if (t - (j.at || t) > 3 * 86400) db.prepare('UPDATE cjobs SET state = 4, err = ? WHERE name = ?').run('원본이 3일 안에 올라오지 않음', j.name); else if (!j.at) db.prepare('UPDATE cjobs SET at = ? WHERE name = ?').run(t, j.name); continue; }
       db.prepare('UPDATE cjobs SET state = 2, at = ?, tries = tries + 1 WHERE name = ?').run(t, j.name);
-      return { file: path.relative(env.DATA_DIR, f), id: 'clip:' + j.name, side: j.side, ts: j.ts, dur: 60, fps: Math.max(3, c.visionFps), objects: false, plates: true, osd: false, minConf: c.plateMinConf / 100, rotate: j.side === 'rear' && c.rearRotate180 ? 180 : 0, clip: true };
+      return { file: path.relative(env.DATA_DIR, f), id: 'clip:' + j.name, side: j.side, ts: j.ts, dur: 60, fps: Math.max(3, c.visionFps), objects: false, plates: true, osd: false, minConf: c.plateMinConf / 100, rotate: j.side === 'rear' && c.rearRotate180 ? 180 : 0, clip: true, osdBand: c.plateOsdBand / 100 };
     }
     // 1초 사진 장면 분석(1분 묶음) — 녹화 조각보다 먼저(주차 감시는 늦으면 의미가 줄어듦)
     if (frameJobs) { const fj = frameJobs.next(sideHint()); if (fj) { status.worker = t; return fj; } }
@@ -110,7 +110,7 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
     status.worker = t;
     if (!r) return null;
     db.prepare('UPDATE recs SET state = 1, at = ?, tries = tries + 1 WHERE file = ?').run(t, r.file);
-    return { file: 'rec/' + r.file, id: r.file, side: r.side, ts: r.ts, dur: r.dur, fps: c.visionFps, objects: c.visionObjects, plates: c.visionPlates, minConf: c.plateMinConf / 100, rotate: r.side === 'rear' && c.rearRotate180 ? 180 : 0 };
+    return { file: 'rec/' + r.file, id: r.file, side: r.side, ts: r.ts, dur: r.dur, fps: c.visionFps, objects: c.visionObjects, plates: c.visionPlates, minConf: c.plateMinConf / 100, rotate: r.side === 'rear' && c.rearRotate180 ? 180 : 0, osdBand: c.plateOsdBand / 100 };
   }
 
   const gpsAt = db.prepare('SELECT lat, lon FROM gps WHERE fix = 1 AND ts BETWEEN ? AND ? ORDER BY ABS(ts - ?) LIMIT 1');
@@ -347,6 +347,16 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
     return db.prepare('SELECT file, ts, dur FROM recs WHERE side = ? AND ts < ? AND ts + dur > ? AND dur > 0 ORDER BY ts').all(side, to, from)
       .map((r) => ({ path: recPath(r.file), ts: r.ts, dur: r.dur })).filter((x) => x.path && fs.existsSync(x.path));
   }
+  /** 화면 아래 글자 띠(OSD)에서 읽힌 가짜 번호판 정리 — 상자 가운데가 띠 안이면 지움(재생 화면 기준이라 전·후방 같음) */
+  function purgeOsd(band) {
+    if (!(band > 0)) return 0;
+    const ids = db.prepare(`SELECT DISTINCT p.id FROM plates p JOIN pbox b ON b.plate = p.plate AND b.ts BETWEEN p.ts - 3 AND p.ts + 3
+      WHERE (b.y1 + b.y2) / 2 >= ?`).all(1 - band).map((r) => r.id);
+    for (const id of ids) removePlate(id);
+    const nb = db.prepare('DELETE FROM pbox WHERE (y1 + y2) / 2 >= ?').run(1 - band).changes;
+    if (ids.length || nb) log('화면 아래 글자를 번호판으로 잘못 읽은 기록 정리', ids.length + '건');
+    return ids.length;
+  }
   function removePlate(id) {
     for (const f of [imgPath(id, false), imgPath(id, true)]) if (f) try { fs.unlinkSync(f); } catch {}
     return db.prepare('DELETE FROM plates WHERE id = ?').run(id).changes;
@@ -378,7 +388,7 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
     return { clips: cj, recs: r, plates: p, worker: status.worker, workerAlive: !!status.worker && now() - status.worker < 120, lastDone: status.lastDone, lastError: status.lastError };
   }
 
-  return { dropOldestRec, queueClip, applyOsd, boxRange, hazards, setKeep, day, filesFor, lastWriteAge, scan, next, done, list, plateList, objsRange, removePlate, retention, stats, checkToken, imgPath, recPath, setSideHint: (f) => { sideHint = f; }, token: () => token };
+  return { purgeOsd, dropOldestRec, queueClip, applyOsd, boxRange, hazards, setKeep, day, filesFor, lastWriteAge, scan, next, done, list, plateList, objsRange, removePlate, retention, stats, checkToken, imgPath, recPath, setSideHint: (f) => { sideHint = f; }, token: () => token };
 }
 
 function normPlate(v) { const t = String(v || '').replace(/[\s-]/g, ''); return /^[가-힣]{0,2}\d{2,3}[가-힣]\d{4}$/.test(t) ? t : ''; }

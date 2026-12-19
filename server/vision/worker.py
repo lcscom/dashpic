@@ -80,6 +80,7 @@ def process(eng, job):
     step = max(1, int(round(fps / max(1, job.get('fps') or 2))))
     want_obj, want_plate = job.get('objects', True), job.get('plates', True)
     min_conf = float(job.get('minConf', 0.3))
+    osd_band = min(0.4, max(0.0, float(job.get('osdBand', 0.15))))
     rot = int(job.get('rotate') or 0) == 180
     reads, objs, i, t0 = [], [], 0, time.time()
     boxes_at = []
@@ -99,6 +100,9 @@ def process(eng, job):
                     if r: osd.append({'off': round(off0, 2), **r})
                 except Exception as e:  # 글자 읽기 실패는 무시
                     log('OSD 읽기 오류', e)
+            # 화면 아래 글자 띠(70mai 로고·날짜·시각·속도·좌표)는 번호판처럼 읽히므로 지운다 — 돌리기 전(글자는 늘 원래 화면 아래)
+            if ok and osd_band > 0:
+                frame[int(frame.shape[0] * (1 - osd_band)):, :] = 0
             if ok and rot: frame = cv2.rotate(frame, cv2.ROTATE_180)   # 후방이 거꾸로 찍히는 대시캠(A810): 똑바로 세워서 인식
             if ok:
                 off = i / fps

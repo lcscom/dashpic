@@ -76,5 +76,13 @@ const gps = db.prepare("INSERT OR REPLACE INTO gps (ts, src, fix, lat, lon, kmh)
   m.setNote('12가 3456', '옆집 <b>'); assert.strictEqual(m.notes()['12가3456'], '옆집 b');
   assert.strictEqual(m.frequent(30)[0].note, '옆집 b');
   assert.throws(() => m.setNote('abc', 'x')); m.setNote('12가3456', ''); assert.strictEqual(m.noteOf('12가3456'), null, '비우면 지움');
+  // ---- 화면 아래 글자 띠(OSD)에서 읽힌 가짜 번호판 정리 ----
+  const pid = (pl, ts) => Number(db.prepare('INSERT INTO plates (ts, plate, conf, n, side) VALUES (?, ?, 0.4, 2, ?)').run(ts, pl, 'front').lastInsertRowid);
+  const box = db.prepare('INSERT INTO pbox (ts, side, plate, x1, y1, x2, y2) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  const fake = pid('191우5619', T - 10), real = pid('34나5678', T - 10);
+  box.run(T - 10, 'front', '191우5619', 0.05, 0.9, 0.4, 0.97); box.run(T - 10, 'front', '34나5678', 0.4, 0.55, 0.5, 0.6);
+  assert.strictEqual(vision.purgeOsd(0.15), 1);
+  assert(!db.prepare('SELECT 1 FROM plates WHERE id = ?').get(fake) && db.prepare('SELECT 1 FROM plates WHERE id = ?').get(real), '띠 안만 지움');
+  assert.strictEqual(vision.purgeOsd(0), 0, '0이면 끔');
   console.log('MORE UNIT PASS'); process.exit(0);
 })().catch((e) => { console.error('MORE UNIT FAIL', e); process.exit(1); });

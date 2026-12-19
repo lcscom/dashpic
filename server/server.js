@@ -63,6 +63,7 @@ const scene = require('./src/scene').create({ db, env, cfg, log, frames, alerts,
 const guard = { pending: true };
 const vision = require('./src/vision').create({ frameJobs: scene, db, env, cfg, log, alerts, broadcast,
   clipFile: (n) => { const c = db.prepare('SELECT on_server FROM clips WHERE name = ?').get(n); const f = c?.on_server ? media.fileOf(n) : null; return f && fs.existsSync(f) ? f : null; } });
+setTimeout(() => { try { vision.purgeOsd(cfg().plateOsdBand / 100); } catch (e) { log('OSD 번호판 정리 오류', e.message); } }, 5000);   // 화면 아래 글자로 잘못 읽은 기존 번호판
 const snaps = require('./src/snaps').create({ db, env, log });
 const evidence = require('./src/evidence').create({ db, cfg, alerts, log });
 media.setProtect(evidence.protectedRanges);
@@ -84,6 +85,7 @@ settings.onChange((s, prev) => {
   syncHost(s);
   if (s.webrtcHosts !== prev.webrtcHosts) mediamtx.setWebrtcHosts(webrtcHosts(s));
   if (s.livePath !== prev.livePath || s.livePath2 !== prev.livePath2) mediamtx.apply(s);
+  if (s.plateOsdBand !== prev.plateOsdBand) try { vision.purgeOsd(s.plateOsdBand / 100); } catch {}
   if (s.liveRec !== prev.liveRec || s.liveRecSide !== prev.liveRecSide || s.frameGrab !== prev.frameGrab) { state.recSideSent = null; syncRec(); }
   if (JSON.stringify(s.phone) !== JSON.stringify(prev.phone) || s.liveRec !== prev.liveRec || s.liveRecSide !== prev.liveRecSide || s.liveRecOtherLite !== prev.liveRecOtherLite || ['watchNtfyUrl', 'watchNtfyToken', 'watchAfterMin', 'ntfyUrl', 'ntfyToken'].some((k) => s[k] !== prev[k])) sendConfig();
 });

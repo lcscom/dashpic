@@ -2868,6 +2868,7 @@ const SECTIONS = {
     ['visionPlates', '번호판 인식', 'bool'], ['visionObjects', '차·이륜차·사람 수 세기', 'bool'],
     ['visionFps', '번호판 분석 장수 (초당)', 'number', null, '높일수록 스쳐 가는 번호판을 더 잡지만 CPU를 더 씁니다. 차·사람 수는 초당 1장.', { min:1, max:10 }],
     ['plateMinConf', '번호판 최소 확신도 (%)', 'number', null, '낮추면 더 많이 남기지만 잘못 읽은 것도 늘어납니다.', { min:5, max:95 }],
+    ['plateOsdBand', '번호판 인식에서 뺄 화면 아래 띠 (%)', 'number', null, '대시캠이 화면 아래에 찍는 로고·날짜·시각·속도 글자를 번호판으로 읽지 않게 이만큼은 보지 않습니다(바꾸면 그 띠에서 읽힌 기존 기록도 지움). 0=끔.', { min:0, max:40 }],
     ['plateDays', '번호판 기록 보존 (일)', 'number', null, null, { min:1, max:3650 }],
     ['liveRecFetch', '이벤트 원본 자동 받기', 'select', [['impact', '충격만(4K 전방+후방)'], ['events', '충격·주차'], ['none', '안 함']], '서버 녹화 중엔 폰이 파일을 올리지 않으므로, 이벤트가 나면 그 원본만 바로 올리게 합니다.'],
     ['liveRecKeepImpactS', '충격 앞뒤 서버 녹화 보관 (초)', 'number', null, '이 범위의 서버 녹화는 보존 기간·용량과 상관없이 남습니다. 0이면 안 함.', { min:0, max:1800 }],
