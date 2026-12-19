@@ -47,6 +47,41 @@ const post = (p, body, type) => new Promise((ok, no) => { const r = http.request
     const p2 = await ctx.newPage(); p2.on('pageerror', (e) => errors.push('login pageerror: ' + e.message));
     await p2.goto(BASE + '/login?step=otp&e=otp'); await sleep(300);
     assert(await p2.$eval('#f2', (e) => !e.hidden) && await p2.$eval('#err2', (e) => e.textContent.length > 0), '2단계 입력 화면');
+    // 주행 시뮬레이터: 위치·상태 이력을 DB에 넣고 열어서 시각을 옮기면 지도·속도·상태가 바뀌는지
+    const t0 = Math.floor(Date.now() / 1000) - 3600;
+    const { DatabaseSync } = require('node:sqlite'); const sdb = new DatabaseSync(path.join(DATA, 'dashpic.db'));
+    const ig = sdb.prepare('INSERT INTO gps (ts, src, fix, lat, lon, kmh, acc, bearing, alt, clip, raw) VALUES (?, ?, 1, ?, ?, ?, NULL, ?, NULL, NULL, NULL)');
+    for (let i = 0; i <= 120; i++) ig.run(t0 + i, 'cam', 37.5 + i * 0.0002, 127.0 + i * 0.0001, i < 60 ? 30 : 80, 25);
+    const it = sdb.prepare('INSERT INTO tele (ts, k, v) VALUES (?, ?, ?)');
+    it.run(t0, 'getadasattr.adas_fcw', '1'); it.run(t0, 'getdvrstate.recordstate', 'recording'); it.run(t0 + 90, 'getdvrstate.recordstate', 'stopped');
+    // 전방·후방 클립(4초짜리 견본)을 t0+40에 하나씩
+    const kn = (ts, cam) => `NO${new Date((ts + 9 * 3600) * 1000).toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15)}-000777${cam}.MP4`;
+    for (const cam of ['F', 'R']) {
+      const nm = kn(t0 + 40, cam), day = `${nm.slice(2, 6)}-${nm.slice(6, 8)}-${nm.slice(8, 10)}`;
+      fs.mkdirSync(path.join(DATA, 'clips', day), { recursive: true });
+      fs.copyFileSync(path.join(__dirname, 'sample.mp4'), path.join(DATA, 'clips', day, nm));
+      sdb.prepare('INSERT INTO clips (name, counter, kind, cam, ts, day, size, on_phone, on_server) VALUES (?, 777, ?, ?, ?, ?, ?, 0, 1)').run(nm, 'NO', cam, t0 + 40, day, fs.statSync(path.join(__dirname, 'sample.mp4')).size);
+    }
+    sdb.close();
+    await page.evaluate((q) => openSim(q, '테스트'), { from: t0 - 5, to: t0 + 130 }); await sleep(1200);
+    await page.evaluate(() => simPlay(false));
+    await page.evaluate((t) => simSeek(t), t0 + 30); await sleep(200);
+    const a1 = await page.evaluate(() => ({ kmh: $('sKmh').textContent, st: $('sState').textContent, nov: $('sVid').classList.contains('nov'), tl: $('sTl').innerHTML.length }));
+    await page.evaluate((t) => simSeek(t), t0 + 100); await sleep(200);
+    const a2 = await page.evaluate(() => ({ kmh: $('sKmh').textContent, st: $('sState').textContent, ll: SIM.mk.getLatLng() }));
+    assert(a1.kmh === '30' && a2.kmh === '80', '속도 변화 ' + a1.kmh + '→' + a2.kmh);
+    assert(a1.st.includes('recording') && a2.st.includes('stopped') && a1.st.includes('fcw'), '상태 변화: ' + a2.st.slice(0, 200));
+    assert(a1.nov && a1.tl > 200 && a2.ll.lat > 37.51, '영상 없음 표시·타임라인·마커 이동');
+    // 영상 구간: 전방·후방이 같은 시각으로 함께 재생
+    await page.evaluate((t) => simSeek(t), t0 + 41); await page.evaluate(() => simPlay(true)); await sleep(1500);
+    const vv = await page.evaluate(() => ({ f: $('sV').currentTime, r: $('sVR').currentTime, fp: !$('sV').paused, rp: !$('sVR').paused, nf: $('svF').classList.contains('nov'), nr: $('svR').classList.contains('nov'), msg: $('sMsg').textContent, t: SIM.t }));
+    assert(!vv.nf && !vv.nr && vv.f > 0.5 && vv.r > 0.5 && Math.abs(vv.f - vv.r) < 0.6, '전방·후방 동시 재생: ' + JSON.stringify(vv));
+    assert(vv.msg.includes('전방') && vv.msg.includes('후방'), vv.msg);
+    await page.evaluate(() => $('sSide').click()); await sleep(200);
+    assert(await page.evaluate(() => $('svF').classList.contains('pip') && !$('svR').classList.contains('pip')), '후방 크게 바꾸기');
+    await page.evaluate(() => simPlay(false));
+    if (process.env.UI_SHOT) await page.screenshot({ path: process.env.UI_SHOT });
+    await page.evaluate(() => closeSim());
     console.log(`탭 ${tabs.length}개, 관리 섹션 ${n}개 열어 봄`);
     if (errors.length) throw new Error('화면 오류:\n' + errors.join('\n'));
     console.log('UI SMOKE PASS');

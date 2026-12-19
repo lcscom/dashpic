@@ -4,7 +4,7 @@
 const { NEXT } = require('./next');
 
 function create(ctx) {
-  const { cfg, clipGroups, dayParam, db, decode, evidence, extras, journal, json, kstDay, log, now, num, path, pkgDetail, readJson, sendCmd, sendConfig, serveFile, snaps } = ctx;
+  const { telehist, cfg, clipGroups, dayParam, db, decode, evidence, extras, journal, json, kstDay, log, now, num, path, pkgDetail, readJson, sendCmd, sendConfig, serveFile, snaps } = ctx;
   return async function route(req, res, p, u, sess) {
     // ---------- 기능(대시캠 API 조합) ----------
     if (p === '/api/feature' && req.method === 'POST') {   // 폰에 기능 실행 요청: snapshot | live | clock | adas | parking | quiet
@@ -29,6 +29,25 @@ function create(ctx) {
       const r = await sendCmd('', {}, o.op, ops[o.op], extra);
       log('기능 실행', o.op, r.ok ? '성공' : r.error || '실패');
       return json(res, 200, r);
+    }
+    // ---------- 주행 기록 시뮬레이터: 한 구간의 위치·속도·방향 + 대시캠/폰 상태 이력 + 이벤트 + 클립 ----------
+    if (p === '/api/replay') {
+      let from = num(u.searchParams.get('from')), to = num(u.searchParams.get('to'));
+      const tripId = num(u.searchParams.get('trip'));
+      if (tripId) { const t = db.prepare('SELECT * FROM trips WHERE id = ?').get(tripId); if (!t) return json(res, 404, { error: '주행 없음' }); from = t.start_ts - 30; to = (t.end_ts || now()) + 30; }
+      if (!from || !to || to <= from) return json(res, 400, { error: 'from·to(초) 또는 trip 필요' });
+      if (to - from > 12 * 3600) to = from + 12 * 3600;   // 한 번에 12시간까지
+      const rows = db.prepare('SELECT ts, src, lat, lon, kmh, bearing FROM gps WHERE fix = 1 AND ts >= ? AND ts < ? ORDER BY ts').all(from, to);
+      // 대시캠 GPS가 있는 초는 대시캠 값, 없으면 폰 값. 같은 초는 하나만
+      const bySec = new Map();
+      for (const r of rows) { const o = bySec.get(r.ts); if (!o || (o.src !== 'cam' && r.src === 'cam')) bySec.set(r.ts, r); }
+      let pts = [...bySec.values()].sort((a, b) => a.ts - b.ts).map((r) => [r.ts, +r.lat.toFixed(6), +r.lon.toFixed(6), r.kmh == null ? null : +r.kmh.toFixed(1), r.bearing == null ? null : Math.round(r.bearing)]);
+      const step = Math.max(1, Math.ceil(pts.length / 20000)); if (step > 1) pts = pts.filter((_, i) => i % step === 0);
+      const events = db.prepare('SELECT ts, type, level, title, detail, clip FROM alerts WHERE ts >= ? AND ts < ? ORDER BY ts LIMIT 2000').all(from, to);
+      const snapsIn = snaps.between(from, to).filter((x) => x.persons || x.vehicles).slice(0, 500).map((x) => ({ ts: x.ts, file: x.file, note: x.note, persons: x.persons || 0, vehicles: x.vehicles || 0 }));
+      const clips = clipGroups('ts >= ? AND ts < ?', [from - 60, to]).filter((c) => c.front?.server || c.rear?.server || c.front?.phone || c.rear?.phone).sort((a, b) => a.ts - b.ts);
+      const harsh = require('../telehist').harsh(pts, { speeding: cfg().replaySpeedKmh || 0 });
+      return json(res, 200, { from, to, gps: pts, tele: telehist.range(from, to), events, snaps: snapsIn, clips, harsh });
     }
     if (p === '/api/camverify') return json(res, 200, db.kv.get('camVerify') || { ts: 0, items: [] });
     // ---------- 3차: 주차·주행 기록 ----------

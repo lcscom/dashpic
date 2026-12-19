@@ -157,6 +157,28 @@ const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch 
     r = await req(A, 'GET', '/api/logbook.xlsx?from=2026-13&to=2026-14'); assert.strictEqual(r.code, 400);
     console.log('OK 9 운행기록부(국세청 서식 ①~⑬·업무 거리·기준 계기판·요약)');
 
+    // ---------------- 주행 시뮬레이터: 상태 이력 + 위치·방향 + 이벤트 ----------------
+    send({ t: 'telemetry', ts: t0 + 10, data: { getadasattr: { Result: 0, adas_fcw: '1', adas_ldw: '0' }, getdvrstate: { Result: 0, recordstate: 'recording' }, getsystime: { time: 'x' } } });
+    send({ t: 'telemetry', ts: t0 + 20, data: { getadasattr: { Result: 0, adas_fcw: '1', adas_ldw: '0' }, getdvrstate: { Result: 0, recordstate: 'recording' } } });
+    send({ t: 'telemetry', ts: t0 + 60, data: { getadasattr: { Result: 0, adas_fcw: '1', adas_ldw: '1' }, getdvrstate: { Result: 0, recordstate: 'stopped' } } });
+    send({ t: 'gps', src: 'cam', ts: t0 + 300, fix: true, lat: 37.52, lon: 127.0, kmh: 90, raw: '$GNRMC,010203.00,A,3731.200,N,12700.000,E,48.6,87.5,191226,,,A*00' });
+    send({ t: 'gps', src: 'cam', ts: t0 + 302, fix: true, lat: 37.5201, lon: 127.0, kmh: 50 });
+    await sleep(600);
+    r = await req(A, 'GET', `/api/replay?from=${t0}&to=${t0 + 400}`);
+    assert.strictEqual(r.code, 200, JSON.stringify(r.json));
+    const T = r.json.tele;
+    assert.deepStrictEqual(T['getadasattr.adas_ldw'], [[t0 + 10, '0'], [t0 + 60, '1']], '바뀐 값만 기록: ' + JSON.stringify(T['getadasattr.adas_ldw']));
+    assert.deepStrictEqual(T['getdvrstate.recordstate'].map((x) => x[1]), ['recording', 'stopped']);
+    assert(!Object.keys(T).some((k) => k.startsWith('getsystime')), '시계 값은 기록 안 함');
+    const g300 = r.json.gps.find((p) => p[0] === t0 + 300); assert(g300 && g300[4] === 88, 'RMC 진행 방향: ' + JSON.stringify(g300));
+    assert(r.json.harsh.some((h) => h[1] === 'brake' && h[0] >= t0 + 300 && h[0] <= t0 + 302), '급제동 도출: ' + JSON.stringify(r.json.harsh));
+    r = await req(A, 'GET', `/api/replay?from=${t0 + 30}&to=${t0 + 40}`);
+    assert.deepStrictEqual(r.json.tele['getadasattr.adas_ldw'], [[t0 + 10, '0']], '구간 앞 마지막 값 포함');
+    r = await req(A, 'GET', '/api/replay?trip=' + trip.id); assert.strictEqual(r.code, 200); assert(r.json.gps.length >= 30);
+    r = await req(A, 'GET', '/api/replay?trip=999999'); assert.strictEqual(r.code, 404);
+    r = await req(A, 'GET', '/api/replay?from=10&to=5'); assert.strictEqual(r.code, 400);
+    console.log('OK 주행 시뮬레이터(상태 이력 변화분·구간 앞 값·RMC 방향·급제동·주행 단위)');
+
     // ---------------- 5 외부 사본(폴더) · 복원 점검 ----------------
     r = await req(A, 'PUT', '/api/admin/settings', jsonb({ offsiteType: 'dir', offsiteDir: path.join(DA, 'offsite') })); assert.strictEqual(r.code, 400, '암호 없이 켜면 거부');
     r = await req(A, 'PUT', '/api/admin/settings', jsonb({ offsiteType: 'dir', offsiteDir: path.join(DA, 'offsite'), offsitePass: 'short' })); assert.strictEqual(r.code, 400, '짧은 암호 거부');

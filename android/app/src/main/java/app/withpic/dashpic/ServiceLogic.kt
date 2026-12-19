@@ -110,7 +110,7 @@ object ServiceLogic {
         return group to key.map { (0xFFFF - it.code).toChar() }.joinToString("")   // 시각 내림차순
     }
     /** 밀린 주행 클립이 너무 많으면 오래된 것부터 대기열에서 뺀다(대시캠 SD에는 그대로 남아 앨범에서 받을 수 있음) */
-    fun backlogDrop(normalPending: List<String>, keep: Int = 40): List<String> =
+    fun backlogDrop(normalPending: List<String>, keep: Int = 60): List<String> =
         if (normalPending.size <= keep) emptyList() else normalPending.sortedByDescending { clipSortKey(it) }.drop(keep)
     /** 연결 직후 거슬러 받을 주행 클립인지: 녹화 시각이 지금부터 hours시간 안 */
     fun withinBacklog(name: String, nowMs: Long, hours: Long): Boolean {

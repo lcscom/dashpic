@@ -108,11 +108,13 @@ class TeamBServiceLogicTest {
     }
 
     @Test fun backlogAndWindow() {
-        val l = (1..45).map { "NO20261219-10%02d00-0000%02dF.MP4".format(it % 60, it) }
+        // 전방·후방 쌍 35분 = 70개 → 최신 60개(30분 쌍)만 남김
+        val l = (1..35).flatMap { listOf("NO20261219-10%02d00-0000%02dF.MP4".format(it, it), "NO20261219-10%02d00-0000%02dR.MP4".format(it, it)) }
         val drop = ServiceLogic.backlogDrop(l)
-        assertEquals(5, drop.size)
-        assertTrue(drop.all { d -> l.sortedByDescending { ServiceLogic.clipSortKey(it) }.take(40).none { it == d } })   // 오래된 것만 뺌
-        assertTrue(ServiceLogic.backlogDrop(l.take(40)).isEmpty())
+        assertEquals(10, drop.size)
+        assertTrue(drop.all { d -> l.sortedByDescending { ServiceLogic.clipSortKey(it) }.take(60).none { it == d } })   // 오래된 것만 뺌
+        assertTrue("앞뒤가 같은 분끼리 같이 빠짐", drop.map { it.substring(0, 17) }.toSet().size == 5)
+        assertTrue(ServiceLogic.backlogDrop(l.take(60)).isEmpty())
         val now = 1797651600000L   // 2026-12-19 12:40 KST
         assertTrue(ServiceLogic.withinBacklog("NO20261219-103000-000001F.MP4", now, 3))
         assertFalse(ServiceLogic.withinBacklog("NO20261219-090000-000001F.MP4", now, 3))

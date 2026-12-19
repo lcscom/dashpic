@@ -54,6 +54,7 @@ const media = require('./src/media').create({ db, env, cfg, log, broadcast });
 const auth = require('./src/auth').create({ db, settings, env, log });
 const control = require('./src/control').create({ env, log });
 // 5차 8 관문(첫 차 허브만). 차 허브(BASE_PATH 있음)는 다른 차를 묶지 않는다
+const telehist = require('./src/telehist').create({ db });
 const tiles = require('./src/tiles').create({ env, cfg, log, version: PKG.version });
 const garage = env.BASE_PATH ? null : require('./src/garage').create({ db, env, cfg, control, log });
 const mediamtx = require('./src/mediamtx').create({ env, log });
@@ -187,6 +188,7 @@ function onAgent(o, replay = false) {
     }
     case 'telemetry': {
       state.telemetry = o;
+      if (o.data && typeof o.data === 'object') { try { telehist.record(num(o.ts) || now(), '', o.data); } catch (e) { log('텔레메트리 기록 오류', e.message); } }
       const sd = o.data?.getsdstate?.Result?.sdstate ?? null;
       if (sd !== null && lastSd !== null && sd !== lastSd) alerts.raise({ type: 'sd', level: 'warn', title: 'SD 카드 상태 변경', detail: `${lastSd} → ${sd}` });
       lastSd = sd ?? lastSd;
@@ -334,6 +336,7 @@ function onAgent(o, replay = false) {
       const { t, ...rest } = o;
       if (!replay) { if (o.parked && !state.feat?.parked) journal.parkStart(now(), 'phone'); else if (!o.parked && state.feat?.parked) journal.parkEnd(now()); }
       state.feat = { ...rest, at: now() };
+      try { telehist.record(now(), 'phone', rest); } catch {}
       broadcast({ t: 'featstate', feat: state.feat });
       return;
     }
@@ -617,7 +620,7 @@ function accessLog(user, p) {
 
 // ---------- 라우터 ----------
 const { NEXT } = require('./src/routes/next');
-const routeCtx = () => ({ tier, garage, PKG, accessLog, alerts, auth, body, cfg, clipGroups, control, dayParam, db, decode, env, evidence, extras, fs, handoffToken, hostOf, http, journal, json, kstDay, log, logs, media, mediamtx, now, num, ops, parseClip, path, pending, pipeline, pkgDetail, readJson, sendCmd, sendConfig, serveFile, settings, snaps, snapshot, sse, state, tunnel, uploading, wpush });
+const routeCtx = () => ({ telehist, track, tier, garage, PKG, accessLog, alerts, auth, body, cfg, clipGroups, control, dayParam, db, decode, env, evidence, extras, fs, handoffToken, hostOf, http, journal, json, kstDay, log, logs, media, mediamtx, now, num, ops, parseClip, path, pending, pipeline, pkgDetail, readJson, sendCmd, sendConfig, serveFile, settings, snaps, snapshot, sse, state, tunnel, uploading, wpush });
 let routes = [];
 const STATE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const server = http.createServer(async (req, res) => {

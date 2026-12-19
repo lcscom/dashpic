@@ -183,13 +183,14 @@ class Tunnel(
 
     /** 관리 UI의 '폰 동작' 설정을 적용(서버가 연결 시·변경 시 보냄) */
     private fun applyConfig(o: JSONObject) {
-        val before = listOf(prefs.uploadPolicy, prefs.dailyCapMb, prefs.uploadRearOnNormal, prefs.downloadNormal, prefs.maxLocalGb, prefs.phoneGps, prefs.telemetrySec, prefs.syncLatest, prefs.syncOriginal)
+        val before = listOf(prefs.uploadPolicy, prefs.dailyCapMb, prefs.uploadRearOnNormal, prefs.downloadNormal, prefs.maxLocalGb, prefs.phoneGps, prefs.telemetrySec, prefs.syncLatest, prefs.syncOriginal, prefs.syncRear)
         o.optString("uploadPolicy").takeIf { it in setOf("events", "all", "none") }?.let { prefs.uploadPolicy = it }
         if (o.has("dailyCapMb")) prefs.dailyCapMb = o.optLong("dailyCapMb", prefs.dailyCapMb).coerceAtLeast(0)
         if (o.has("uploadRearOnNormal")) prefs.uploadRearOnNormal = o.optBoolean("uploadRearOnNormal")
         if (o.has("downloadNormal")) prefs.downloadNormal = o.optBoolean("downloadNormal")
         if (o.has("syncLatest")) prefs.syncLatest = o.optBoolean("syncLatest")
         if (o.has("syncOriginal")) prefs.syncOriginal = o.optBoolean("syncOriginal")
+        if (o.has("syncRear")) prefs.syncRear = o.optBoolean("syncRear")
         if (o.has("syncBacklogHours")) prefs.syncBacklogHours = o.optLong("syncBacklogHours", 3).coerceIn(0, 48)
         if (o.has("maxLocalGb")) prefs.maxLocalGb = o.optLong("maxLocalGb", prefs.maxLocalGb).coerceAtLeast(1)
         if (o.has("phoneGps")) prefs.phoneGps = o.optBoolean("phoneGps")
@@ -201,7 +202,7 @@ class Tunnel(
         if (o.has("watchAfterMin")) prefs.watchAfterMin = o.optLong("watchAfterMin", 10).coerceIn(3, 240)
         o.optJSONObject("features")?.let { applyFeatures(it) }
         prefs.managed = true
-        val after = listOf(prefs.uploadPolicy, prefs.dailyCapMb, prefs.uploadRearOnNormal, prefs.downloadNormal, prefs.maxLocalGb, prefs.phoneGps, prefs.telemetrySec, prefs.syncLatest, prefs.syncOriginal)
+        val after = listOf(prefs.uploadPolicy, prefs.dailyCapMb, prefs.uploadRearOnNormal, prefs.downloadNormal, prefs.maxLocalGb, prefs.phoneGps, prefs.telemetrySec, prefs.syncLatest, prefs.syncOriginal, prefs.syncRear)
         if (before != after) { Bus.log("서버 설정 적용: 업로드 ${prefs.uploadPolicy}, 한도 ${prefs.dailyCapMb}MB"); Bus.set { it.copy(toast = "관리자 설정이 적용되었습니다") } }
     }
 

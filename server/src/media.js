@@ -128,6 +128,7 @@ function create({ db, env, cfg, log, broadcast }) {
     // 위치·알림 기록 보존(한 번에 너무 많이 지워 DB를 오래 잠그지 않도록 나눠서)
     const cut = t - s.retainDaysGps * 86400;
     for (let i = 0; i < 200; i++) { const r = db.prepare('DELETE FROM gps WHERE (src, ts) IN (SELECT src, ts FROM gps WHERE ts < ? LIMIT 20000)').run(cut); if (r.changes < 20000) break; }
+    try { db.prepare('DELETE FROM tele WHERE ts < ? AND (k, ts) NOT IN (SELECT k, MAX(ts) FROM tele GROUP BY k)').run(cut); } catch {}   // 텔레메트리 이력도 위치 보존 기간을 따름
     db.prepare('DELETE FROM alerts WHERE ts < ?').run(t - Math.max(s.retainDaysEvent, 30) * 86400);
     const nAlerts = db.prepare('SELECT COUNT(*) n FROM alerts').get().n;
     if (nAlerts > 50000) db.prepare('DELETE FROM alerts WHERE id <= (SELECT id FROM alerts ORDER BY id DESC LIMIT 1 OFFSET 50000)').run();

@@ -81,7 +81,10 @@ function create({ db, alerts, broadcast }) {
     const fix = o.fix && lat !== null ? 1 : 0;
     const clip = typeof o.clip === 'string' && o.clip ? o.clip.slice(0, 64) : null;
     const raw = typeof o.raw === 'string' ? o.raw.slice(0, 2000) : null;
-    const p = { ts, src, fix, lat, lon, kmh: fin(o.kmh), acc: fin(o.acc), bearing: fin(o.bearing), alt: fin(o.alt), clip };
+    // 진행 방향: 폰 GPS는 bearing, 대시캠은 NMEA RMC의 8번째 칸(진행 방위, 도)
+    let bearing = fin(o.bearing);
+    if (bearing === null && raw) { const m = /\$G[NPL]RMC,[^,]*,A,[^,]*,[NS],[^,]*,[EW],[^,]*,([\d.]+)/.exec(raw); if (m) bearing = fin(m[1]); }
+    const p = { ts, src, fix, lat, lon, kmh: fin(o.kmh), acc: fin(o.acc), bearing: bearing !== null && bearing >= 0 && bearing <= 360 ? bearing : null, alt: fin(o.alt), clip };
     insGps.run(ts, src, fix, p.lat, p.lon, p.kmh, p.acc, p.bearing, p.alt, p.clip, raw);
     if (!fix) return p;
     if (src === 'cam') lastCamFix = Math.max(lastCamFix, ts);

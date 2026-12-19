@@ -13,6 +13,38 @@
 <script src="/vendor/leaflet.js"></script>
 <script src="/vendor/hls.min.js"></script>
 <style>
+
+/* 주행 시뮬레이터 */
+.sheet.sim { max-width:1280px; }
+.simgrid { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(0,1fr); gap:12px; margin:12px 0; }
+.simvid { position:relative; background:#000; border-radius:12px; overflow:hidden; aspect-ratio:16/9; }
+.simvid video { width:100%; height:100%; object-fit:contain; display:block; background:#000; }
+.simvid .sv { position:absolute; inset:0; }
+.simvid .sv.pip { inset:auto; left:12px; top:12px; width:34%; aspect-ratio:16/9; border:2px solid rgba(255,255,255,.85); border-radius:8px; overflow:hidden; z-index:2; cursor:pointer; box-shadow:0 2px 10px rgba(0,0,0,.5); }
+.simvid .sv .svl { position:absolute; left:8px; bottom:6px; color:#fff; font-size:11px; background:rgba(0,0,0,.55); padding:1px 6px; border-radius:5px; }
+.simvid .sv:not(.pip) .svl { left:auto; right:8px; bottom:8px; }
+.simvid .sv.pip .svl { bottom:4px; left:4px; }
+.simvid .sv .svn { position:absolute; inset:0; display:none; place-items:center; color:#94a3b8; font-size:12px; text-align:center; padding:8px; background:#0b0f17; }
+.simvid .sv.nov .svn { display:grid; }
+.simvid .sv.nov.pip { opacity:.6; }
+.simnov { position:absolute; inset:0; display:none; place-items:center; color:#cbd5e1; font-size:14px; text-align:center; padding:16px; }
+.simvid.nov .simnov { display:grid; z-index:3; background:#000; }
+.simhud { position:absolute; left:12px; bottom:12px; background:rgba(0,0,0,.55); color:#fff; border-radius:10px; padding:6px 12px; display:flex; gap:8px; align-items:baseline; font-variant-numeric:tabular-nums; }
+.simhud b { font-size:28px; }
+.simhud .dir { font-size:12px; opacity:.85; }
+.simclock { position:absolute; right:12px; top:12px; background:rgba(0,0,0,.55); color:#fff; border-radius:8px; padding:4px 10px; font-size:13px; font-variant-numeric:tabular-nums; }
+#sMap { height:100%; min-height:300px; }
+.simtl { width:100%; height:96px; display:block; cursor:pointer; user-select:none; touch-action:none; }
+.simbottom { display:grid; grid-template-columns:minmax(0,1.3fr) minmax(0,1fr); gap:12px; margin-top:12px; }
+.simbottom h3 { margin:0 0 6px; font-size:13px; color:var(--tx-2); font-weight:600; }
+.simstate .kv span:first-child { color:var(--tx-2); min-width:84px; }
+.simstate .chg { color:var(--acc); font-weight:600; }
+.simev { max-height:260px; overflow:auto; }
+.simev .kv { cursor:pointer; }
+.simev .kv.now { background:var(--s3); border-radius:8px; }
+.carrow { width:22px; height:22px; border-radius:50%; background:#3b8bff; border:2.5px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.4); position:relative; }
+.carrow i { position:absolute; left:50%; top:-9px; width:0; height:0; margin-left:-6px; border-left:6px solid transparent; border-right:6px solid transparent; border-bottom:10px solid #3b8bff; }
+@media (max-width:860px) { .simgrid, .simbottom { grid-template-columns:1fr; } #sMap { min-height:240px; } }
 [data-theme="dark"] .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.92) contrast(.9) saturate(.6); }
 :root {
   color-scheme: dark;
@@ -954,6 +986,7 @@ body.saving main { padding-bottom:120px; }
         <button class="btn pri" id="pFetch" style="display:none"><i data-ic="cloudDown"></i>폰에서 가져오기</button>
         <a class="btn" id="pDlF" download><i data-ic="download"></i>전방</a>
         <a class="btn" id="pDlR" download><i data-ic="download"></i>후방</a>
+        <button class="btn" id="pSim">시뮬레이터</button>
       </div>
       <button class="btn icon" id="pClose" aria-label="닫기 (Esc)"><i data-ic="x"></i></button>
     </div>
@@ -977,6 +1010,40 @@ body.saving main { padding-bottom:120px; }
         <div class="kbd"><kbd>Space</kbd> 재생 · <kbd>←</kbd><kbd>→</kbd> 5초 이동 · <kbd>Esc</kbd> 닫기</div>
       </div>
     </div>
+  </div>
+</div>
+<div class="modal" id="sim" role="dialog" aria-modal="true" aria-labelledby="sTitle">
+  <div class="sheet sim">
+    <div class="sheet-h">
+      <div class="ptitle" id="sTitle">주행 시뮬레이터</div>
+      <div class="pacts">
+        <button class="btn sm" id="sSide" aria-pressed="false">후방 크게</button>
+        <button class="btn sm" id="sFollow" aria-pressed="true">지도 따라가기</button>
+      </div>
+      <button class="btn icon" id="sClose" aria-label="닫기 (Esc)"><i data-ic="x"></i></button>
+    </div>
+    <div class="simgrid">
+      <div class="simvid" id="sVid">
+        <div class="sv" id="svF"><video id="sV" playsinline muted aria-label="전방 영상"></video><span class="svl">전방</span><span class="svn">전방 영상 없음</span></div>
+        <div class="sv pip" id="svR" title="눌러서 크게"><video id="sVR" playsinline muted aria-label="후방 영상"></video><span class="svl">후방</span><span class="svn">후방 영상 없음</span></div>
+        <div class="simnov" id="sNoV">이 시각에는 서버에 영상이 없습니다 — 위치·상태만 재생합니다</div>
+        <div class="simhud"><b id="sKmh">-</b><span>km/h</span><span class="dir" id="sDir"></span></div>
+        <div class="simclock" id="sClock">-</div>
+      </div>
+      <div id="sMap" class="map" role="region" aria-label="재생 위치 지도"></div>
+    </div>
+    <div class="pctl">
+      <button class="btn icon pri" id="sPlay" aria-label="재생/일시정지 (Space)"><i data-ic="play"></i></button>
+      <span class="num" id="sCur">-</span>
+      <select id="sRate" aria-label="재생 속도"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="16">16×</option></select>
+      <span class="mut" id="sMsg"></span>
+    </div>
+    <svg class="simtl" id="sTl" viewBox="0 0 1000 96" preserveAspectRatio="none" role="slider" aria-label="재생 위치(눌러서 이동)" tabindex="0"></svg>
+    <div class="simbottom">
+      <div class="simstate"><h3>이 시각의 상태(대시캠·폰)</h3><div id="sState"></div></div>
+      <div><h3>이벤트(눌러서 이동)</h3><div class="simev" id="sEvents"></div></div>
+    </div>
+    <div class="kbd"><kbd>Space</kbd> 재생 · <kbd>←</kbd><kbd>→</kbd> 10초 · <kbd>Esc</kbd> 닫기</div>
   </div>
 </div>
 <div id="toasts" aria-live="polite"></div>
@@ -1660,7 +1727,7 @@ async function loadReport(id) {
     + `<div class="row"><select id="tripTag" aria-label="주행 목적">${TAGS.map((x) => `<option value="${x}" ${x === (dt.tag || '') ? 'selected' : ''}>${x || (dt.tag_auto ? `자동: ${dt.tag_auto}` : '목적 없음')}</option>`).join('')}</select>
        <input id="tripNote" placeholder="메모(운행기록부에 들어감)" maxlength="120" value="${esc(dt.note || '')}" style="flex:1; min-width:120px"><button class="btn sm" id="tripTagSave">저장</button></div>`
     + `<div class="mut">${esc(dt.from_place || '출발지')} → ${esc(dt.to_place || '도착지')}</div>`
-    + `<div class="replay"><div class="row"><button class="btn sm" id="rpPlay">▶ 경로 리플레이</button><select id="rpSpeed" aria-label="재생 속도"><option value="1">1×</option><option value="10" selected>10×</option><option value="30">30×</option></select><span class="mut num" id="rpTxt"></span><button class="btn sm" id="rpClip" hidden>이 시각 영상</button></div><input type="range" id="rpBar" min="0" max="1000" value="0" aria-label="재생 위치"></div>`
+    + `<div class="replay"><div class="row"><button class="btn sm pri" id="rpSim">영상 시뮬레이터</button><button class="btn sm" id="rpPlay">▶ 경로 리플레이</button><select id="rpSpeed" aria-label="재생 속도"><option value="1">1×</option><option value="10" selected>10×</option><option value="30">30×</option></select><span class="mut num" id="rpTxt"></span><button class="btn sm" id="rpClip" hidden>이 시각 영상</button></div><input type="range" id="rpBar" min="0" max="1000" value="0" aria-label="재생 위치"></div>`
     + kv('거리', esc(km(+t.dist_m || 0))) + kv('시간 / 움직인 시간', `${esc(dur(r.durationS))} / ${esc(dur(r.movingS))}`)
     + kv('평균 · 최고 속도', `${r.avgKmh ?? '-'} · ${Math.round(+t.max_kmh || 0)} km/h`)
     + kv('운전 점수', r.score.score == null ? '폰 GPS 기록 부족' : `<span style="color:${r.score.score >= 80 ? '#3ddc97' : r.score.score >= 60 ? '#f2b54a' : '#f43f5e'}">${r.score.score}점</span>`)
@@ -1675,8 +1742,175 @@ async function loadReport(id) {
   for (const ev of r.score.events || []) L.circleMarker([ev.lat, ev.lon], { radius:6, color:'#fff', weight:2, fillColor:EVC[ev.type][0], fillOpacity:1 }).bindTooltip(`${EVC[ev.type][1]} ${KST(ev.ts)} (${ev.v})`).addTo(tripMarks);
   $('tripTagSave').onclick = async () => { const r2 = await api('/api/trips/' + t.id, { method:'PUT', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ tag:$('tripTag').value, note:$('tripNote').value }) }); toast({ level:r2.ok ? 'info' : 'warn', title:r2.ok ? '주행 목적 저장됨' : '저장 실패', detail:r2.error }); if (r2.ok) { loadDay(curDay); loadMonthly(); } };
   setupReplay(t);
+  $('rpSim').onclick = () => openSim({ trip:t.id }, `주행 시뮬레이터 · ${hhmm(t.start_ts)} → ${hhmm(t.end_ts)}`);
   box.querySelectorAll('[data-rclip]').forEach((b) => b.onclick = () => { const c = r.clips.find((x) => (x.front || x.rear).name === b.dataset.rclip); if (c) openClip(c); });
 }
+
+// ======================= 주행 시뮬레이터 =======================
+// 서버의 /api/replay(위치·속도·방향, 대시캠·폰 상태 이력, 이벤트, 클립)를 한 시계에 맞춰 재생한다.
+//  영상이 있는 구간은 영상 시각이 시계가 되고, 없는 구간은 타이머로 진행(지도·상태는 계속 바뀜)
+const SIM = { d:null, t:0, t0:0, t1:0, play:false, rate:1, side:'front', follow:true, map:null, mk:null, clip:null, last:0, raf:0, durs:{} };
+const TELE_LABEL = { getdvrstate:'녹화', getsdstate:'SD 카드', getgpsstatus:'GPS', getsatelitestatus:'위성', getadasattr:'ADAS 설정', getusbsupplystate:'전원',
+  getparkingattr:'주차 감시', getparkingwire:'주차 배선', getbacksensor:'후방 카메라', gettpmsinfo:'TPMS', getedogattr:'단속 안내', getdeviceattr:'기기', getspeedunit:'속도 단위', getAllMenu:'메뉴', phone:'폰 기능' };
+const TELE_ORDER = ['phone', 'getadasattr', 'getdvrstate', 'getgpsstatus', 'getsatelitestatus', 'gettpmsinfo', 'getusbsupplystate', 'getparkingattr', 'getsdstate', 'getbacksensor', 'getedogattr', 'getparkingwire', 'getdeviceattr', 'getspeedunit', 'getAllMenu'];
+const EVCOL = { EV:'#f43f5e', PA:'#f59e0b', brake:'#f43f5e', accel:'#fb923c', speed:'#facc15', person:'#a78bfa', critical:'#f43f5e', warn:'#f59e0b', info:'#60a5fa' };
+const bsearch = (arr, t, get) => { let lo = 0, hi = arr.length - 1, r = -1; while (lo <= hi) { const m = (lo + hi) >> 1; if (get(arr[m]) <= t) { r = m; lo = m + 1; } else hi = m - 1; } return r; };
+const dirName = (b) => b == null ? '' : ['북', '북동', '동', '남동', '남', '남서', '서', '북서'][Math.round(((b % 360) + 360) % 360 / 45) % 8];
+function simGps(t) {
+  const g = SIM.d.gps, i = bsearch(g, t, (x) => x[0]);
+  if (i < 0) return g[0] ? { lat:g[0][1], lon:g[0][2], kmh:null, b:null, stale:true } : null;
+  const a = g[i], b = g[i + 1];
+  if (b && b[0] - a[0] <= 6) { const f = (t - a[0]) / (b[0] - a[0]); return { lat:a[1] + (b[1] - a[1]) * f, lon:a[2] + (b[2] - a[2]) * f, kmh:a[3] == null || b[3] == null ? a[3] : a[3] + (b[3] - a[3]) * f, b:a[4] ?? b[4] }; }
+  return { lat:a[1], lon:a[2], kmh:t - a[0] > 6 ? null : a[3], b:a[4], stale:t - a[0] > 6 };
+}
+const simDur = (c) => SIM.durs[c.ts] || 60;
+function simClipAt(t, side) {
+  for (let i = SIM.d.clips.length - 1; i >= 0; i--) { const c = SIM.d.clips[i]; if (c[side]?.server && c.ts <= t && t < c.ts + simDur(c)) return c; }
+  return null;
+}
+const SIMV = { front:'sV', rear:'sVR' };
+function simTeleAt(t) {
+  const out = {};
+  for (const [k, arr] of Object.entries(SIM.d.tele)) { const i = bsearch(arr, t, (x) => x[0]); if (i >= 0) out[k] = { v:arr[i][1], since:arr[i][0] }; }
+  return out;
+}
+function simDrawTl() {
+  const d = SIM.d, W = 1000, H = 96, span = Math.max(1, SIM.t1 - SIM.t0), X = (t) => ((t - SIM.t0) / span) * W;
+  const vmax = Math.max(30, ...d.gps.map((p) => p[3] || 0));
+  let path = ''; let pen = false;
+  for (const p of d.gps) { if (p[3] == null) { pen = false; continue; } path += `${pen ? 'L' : 'M'}${X(p[0]).toFixed(1)} ${(70 - (p[3] / vmax) * 56).toFixed(1)}`; pen = true; }
+  const clipBands = d.clips.map((c) => ['front', 'rear'].map((s, j) => !c[s]?.server ? '' : `<rect x="${X(c.ts).toFixed(1)}" y="${74 + j * 10}" width="${Math.max(1.5, X(c.ts + simDur(c)) - X(c.ts)).toFixed(1)}" height="7" fill="${c.kind === 'EV' ? EVCOL.EV : c.kind === 'PA' ? EVCOL.PA : 'var(--acc)'}" opacity="${c[s].lite ? .5 : .85}"><title>${KIND[c.kind]} ${s === 'front' ? '전방' : '후방'} ${KST(c.ts)}${c[s].lite ? ' (경량본)' : ''}</title></rect>`).join('')).join('');
+  const ticks = SIM.ev.map((e) => `<line x1="${X(e.ts).toFixed(1)}" x2="${X(e.ts).toFixed(1)}" y1="6" y2="72" stroke="${e.color}" stroke-width="2" opacity=".9"><title>${esc(KST(e.ts))} ${esc(e.title)}</title></line>`).join('');
+  $('sTl').innerHTML = `<rect x="0" y="0" width="${W}" height="${H}" fill="var(--s2)"/><line x1="0" x2="${W}" y1="70" y2="70" stroke="var(--line)"/>${ticks}<path d="${path}" fill="none" stroke="var(--tx-2)" stroke-width="1.5" vector-effect="non-scaling-stroke"/>${clipBands}<text x="4" y="14" font-size="11" fill="var(--tx-2)">${Math.round(vmax)} km/h</text><text x="${W - 4}" y="81" font-size="9" text-anchor="end" fill="var(--tx-2)">전방</text><text x="${W - 4}" y="91" font-size="9" text-anchor="end" fill="var(--tx-2)">후방</text><line id="sCursor" x1="0" x2="0" y1="0" y2="${H}" stroke="var(--tx)" stroke-width="2" vector-effect="non-scaling-stroke"/>`;
+}
+function simRenderState(t) {
+  const now = simTeleAt(t), g = simGps(t);
+  const groups = {};
+  for (const [k, o] of Object.entries(now)) { const [pre, ...rest] = k.split('.'); const name = rest.filter((x) => x !== 'Result').join('.') || pre; (groups[pre] ||= []).push([name, o]); }
+  const rows = [['위치', g ? `${g.lat.toFixed(5)}, ${g.lon.toFixed(5)}${g.stale ? ' <span class="mut">(GPS 끊김)</span>' : ''}` : '기록 없음'], ['속도', g?.kmh == null ? '-' : `${Math.round(g.kmh)} km/h`], ['방향', g?.b == null ? '-' : `${dirName(g.b)} (${g.b}°)`]];
+  const order = [...TELE_ORDER.filter((x) => groups[x]), ...Object.keys(groups).filter((x) => !TELE_ORDER.includes(x)).sort()];
+  for (const pre of order) {
+    let items = groups[pre];
+    if (pre === 'getadasattr') { const on = items.filter(([, o]) => o.v === '1').map(([n]) => n.replace(/^adas_/, '')); rows.push([TELE_LABEL[pre], on.length ? on.map((n) => items.find(([m]) => m.replace(/^adas_/, '') === n)[1]).map((o, i) => `<span class="${t - o.since < 15 ? 'chg' : ''}">${esc(on[i])}</span>`).join(' · ') + ' 켜짐' : '모두 꺼짐']); continue; }
+    items = items.slice(0, 14);
+    rows.push([TELE_LABEL[pre] || pre, items.map(([n, o]) => `<span class="${t - o.since < 15 ? 'chg' : ''}">${esc(n)}=${esc(o.v)}</span>`).join(' · ')]);
+  }
+  $('sState').innerHTML = rows.map(([k, v]) => `<div class="kv"><span>${esc(k)}</span><span>${v}</span></div>`).join('')
+    + (Object.keys(now).length ? '' : '<div class="mut">이 구간에는 대시캠 상태 기록이 없습니다(폰이 대시캠에 붙어 있을 때 10초마다 쌓입니다)</div>');
+}
+function simMarkEvents(t) {
+  const i = bsearch(SIM.ev, t, (e) => e.ts);
+  $('sEvents').querySelectorAll('.kv').forEach((el, j) => el.classList.toggle('now', j === i && t - SIM.ev[i].ts < 30));
+}
+// 전방·후방을 같은 시계에 맞춰 각각 재생(한쪽만 있으면 그쪽만, 둘 다 없으면 위치·상태만)
+function simSetVideo(t, force) {
+  let any = false; const msg = [];
+  for (const side of ['front', 'rear']) {
+    const c = simClipAt(t, side), v = $(SIMV[side]), box = $(side === 'front' ? 'svF' : 'svR');
+    box.classList.toggle('nov', !c);
+    if (!c) { if (!v.paused) v.pause(); SIM.cur[side] = null; continue; }
+    any = true;
+    const name = c[side].name, want = t - c.ts;
+    if (SIM.cur[side]?.name !== name) {
+      SIM.cur[side] = { name, c };
+      v.src = '/clips/' + encodeURIComponent(name);
+      v.onloadedmetadata = () => { if (side === 'front' || !simClipAt(SIM.t, 'front')) { if (isFinite(v.duration) && v.duration > 1 && Math.abs((SIM.durs[c.ts] || 0) - v.duration) > 0.5) { SIM.durs[c.ts] = Math.max(SIM.durs[c.ts] || 0, v.duration); simDrawTl(); } } v.currentTime = Math.max(0, SIM.t - c.ts); v.playbackRate = Math.min(16, SIM.rate); if (SIM.play) v.play().catch(() => {}); };
+      v.onended = () => { SIM.cur[side] = null; };
+      v.onerror = () => { SIM.cur[side] = { name, c, bad:true }; box.classList.add('nov'); box.querySelector('.svn').textContent = '브라우저에서 재생 안 됨(H.265)'; };
+    } else if (!SIM.cur[side].bad && (force || Math.abs(v.currentTime - want) > (SIM.rate > 2 ? 2.5 : 1.2))) { if (v.readyState >= 1) v.currentTime = Math.max(0, want); }
+    if (SIM.cur[side].bad) continue;
+    v.playbackRate = Math.min(16, SIM.rate);
+    if (SIM.play && v.paused && v.readyState >= 2) v.play().catch(() => {});
+    if (!SIM.play && !v.paused) v.pause();
+    msg.push(`${side === 'front' ? '전방' : '후방'}${c[side].lite ? ' 720p' : ''}`);
+    if (!SIM.kindMsg) SIM.kindMsg = KIND[c.kind];
+  }
+  $('sVid').classList.toggle('nov', !any);
+  const c0 = simClipAt(t, 'front') || simClipAt(t, 'rear');
+  $('sMsg').textContent = any ? `${KIND[c0.kind]} · ${msg.join(' + ')}` : '이 시각 영상 없음';
+}
+function simMaster() {   // 시계를 맡을 영상: 재생 중인 전방, 없으면 후방
+  for (const side of ['front', 'rear']) { const cu = SIM.cur[side], v = $(SIMV[side]); if (cu && !cu.bad && !v.paused && v.readyState >= 2) return cu.c.ts + v.currentTime; }
+  return null;
+}
+function simUpdate(force) {
+  const t = SIM.t, g = simGps(t);
+  $('sCur').textContent = `${KST(t)} / ${KST(SIM.t1)}`; { const k = new Date((t + 9 * 3600) * 1000).toISOString(); $('sClock').textContent = `${k.slice(5, 7)}/${k.slice(8, 10)} ${k.slice(11, 19)}`; }
+  $('sKmh').textContent = g?.kmh == null ? '-' : Math.round(g.kmh); $('sDir').textContent = g?.b == null ? '' : dirName(g.b);
+  if (g) {
+    SIM.mk.setLatLng([g.lat, g.lon]);
+    const el = SIM.mk.getElement()?.querySelector('.carrow'); if (el) { el.style.transform = `rotate(${g.b ?? 0}deg)`; el.querySelector('i').style.display = g.b == null ? 'none' : ''; }
+    if (SIM.follow && (force || !SIM.map.getBounds().pad(-0.25).contains([g.lat, g.lon]))) SIM.map.panTo([g.lat, g.lon], { animate:!force });
+  }
+  const cx = ((t - SIM.t0) / Math.max(1, SIM.t1 - SIM.t0)) * 1000; const cur = $('sCursor'); if (cur) { cur.setAttribute('x1', cx); cur.setAttribute('x2', cx); }
+  if (force || !SIM.lastState || Math.abs(t - SIM.lastState) >= 1) { SIM.lastState = t; simRenderState(t); simMarkEvents(t); }
+  simSetVideo(t, force);
+}
+function simTick(ts) {
+  SIM.raf = requestAnimationFrame(simTick);
+  const dt = SIM.last ? Math.min(0.25, (ts - SIM.last) / 1000) : 0; SIM.last = ts;
+  if (!SIM.play) return;
+  const m = simMaster();
+  if (m != null && m >= SIM.t - 0.5) SIM.t = m;   // 영상이 시계(앞으로만)
+  else SIM.t += dt * SIM.rate;
+  if (SIM.t >= SIM.t1) { SIM.t = SIM.t1; simPlay(false); }
+  simUpdate(false);
+}
+function simSeek(t) { SIM.t = Math.max(SIM.t0, Math.min(SIM.t1, t)); simUpdate(true); }
+function simPlay(on) { SIM.play = on; setIc($('sPlay'), on ? 'pause' : 'play'); if (!on) { $('sV').pause(); $('sVR').pause(); } else if (SIM.t >= SIM.t1) SIM.t = SIM.t0; simUpdate(false); }
+async function openSim(q, title) {
+  $('sim').classList.add('on'); $('sTitle').textContent = title || '주행 시뮬레이터'; $('sMsg').textContent = '불러오는 중…';
+  const d = await api('/api/replay?' + new URLSearchParams(q));
+  if (!d || !Array.isArray(d.gps)) { $('sMsg').textContent = d?.error || '불러오지 못했습니다'; return; }
+  SIM.d = d; SIM.durs = {}; SIM.cur = { front:null, rear:null }; SIM.lastState = 0;
+  const ts = [...d.gps.map((p) => p[0]), ...d.clips.map((c) => c.ts)];
+  SIM.t0 = ts.length ? Math.max(d.from, Math.min(...ts) - 5) : d.from; SIM.t1 = ts.length ? Math.min(d.to, Math.max(...ts, ...d.clips.map((c) => c.ts + 60)) + 5) : d.to;
+  SIM.ev = [
+    ...d.clips.filter((c) => c.kind !== 'NO').map((c) => ({ ts:c.ts, title:`${KIND[c.kind]} 녹화`, color:EVCOL[c.kind] })),
+    ...d.harsh.map(([ts, type, title]) => ({ ts, title, color:EVCOL[type] })),
+    ...d.snaps.map((x) => ({ ts:x.ts, title:`사람 ${x.persons}${x.vehicles ? ` · 차 ${x.vehicles}` : ''} 감지`, color:EVCOL.person })),
+    ...d.events.filter((e) => !['clip'].includes(e.type)).map((e) => ({ ts:e.ts, title:e.title, color:EVCOL[e.level] || EVCOL.info })),
+  ].filter((e) => e.ts >= SIM.t0 && e.ts <= SIM.t1).sort((a, b) => a.ts - b.ts);
+  if (!SIM.map) {
+    SIM.map = makeMap('sMap'); SIM.line = L.layerGroup().addTo(SIM.map);
+    SIM.mk = L.marker([0, 0], { icon:L.divIcon({ className:'', html:'<div class="carrow"><i></i></div>', iconSize:[22, 22], iconAnchor:[11, 11] }), keyboard:false, zIndexOffset:1000 }).addTo(SIM.map);
+  }
+  SIM.line.clearLayers();
+  const ll = d.gps.map((p) => [p[1], p[2]]);
+  if (ll.length) { L.polyline(ll, { color:'#3d8bff', weight:4, opacity:.75 }).addTo(SIM.line); SIM.map.fitBounds(L.latLngBounds(ll).pad(0.15)); }
+  for (const e of SIM.ev) { const g = simGps(e.ts); if (g && !g.stale) L.circleMarker([g.lat, g.lon], { radius:5, color:'#fff', weight:1.5, fillColor:e.color, fillOpacity:1 }).bindTooltip(`${KST(e.ts)} ${esc(e.title)}`).addTo(SIM.line); }
+  setTimeout(() => SIM.map.invalidateSize(), 50);
+  $('sEvents').innerHTML = SIM.ev.map((e) => `<div class="kv" data-t="${e.ts}"><span><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${e.color};margin-right:6px"></i>${esc(KST(e.ts))}</span><span>${esc(e.title)}</span></div>`).join('') || '<div class="mut">이벤트 없음</div>';
+  $('sEvents').querySelectorAll('[data-t]').forEach((el) => el.onclick = () => simSeek(+el.dataset.t - 5));
+  $('sMsg').textContent = `${d.gps.length ? '' : '위치 기록 없음 · '}영상 전방 ${d.clips.filter((c) => c.front?.server).length} · 후방 ${d.clips.filter((c) => c.rear?.server).length}개 · 이벤트 ${SIM.ev.length}개`;
+  simDrawTl(); simSeek(q.at ? +q.at : SIM.t0);
+  cancelAnimationFrame(SIM.raf); SIM.last = 0; SIM.raf = requestAnimationFrame(simTick);
+  simPlay(true);
+}
+function closeSim() { simPlay(false); cancelAnimationFrame(SIM.raf); for (const id of ['sV', 'sVR']) { $(id).removeAttribute('src'); $(id).load(); } $('sim').classList.remove('on'); }
+$('sClose').onclick = closeSim;
+$('sim').onclick = (e) => { if (e.target.id === 'sim') closeSim(); };
+$('sPlay').onclick = () => simPlay(!SIM.play);
+$('sRate').onchange = () => { SIM.rate = +$('sRate').value; $('sV').playbackRate = $('sVR').playbackRate = Math.min(16, SIM.rate); };
+const simSwap = () => { SIM.side = SIM.side === 'front' ? 'rear' : 'front'; $('svF').classList.toggle('pip', SIM.side === 'rear'); $('svR').classList.toggle('pip', SIM.side !== 'rear'); $('sSide').setAttribute('aria-pressed', String(SIM.side === 'rear')); $('sSide').textContent = SIM.side === 'rear' ? '전방 크게' : '후방 크게'; };
+$('sSide').onclick = simSwap; $('svF').onclick = () => { if ($('svF').classList.contains('pip')) simSwap(); }; $('svR').onclick = () => { if ($('svR').classList.contains('pip')) simSwap(); };
+$('sFollow').onclick = () => { SIM.follow = !SIM.follow; $('sFollow').setAttribute('aria-pressed', String(SIM.follow)); };
+(() => {
+  const tl = $('sTl'); let drag = false;
+  const at = (e) => { const r = tl.getBoundingClientRect(); return SIM.t0 + Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (SIM.t1 - SIM.t0); };
+  tl.addEventListener('pointerdown', (e) => { drag = true; tl.setPointerCapture(e.pointerId); simSeek(at(e)); });
+  tl.addEventListener('pointermove', (e) => { if (drag) simSeek(at(e)); });
+  tl.addEventListener('pointerup', () => { drag = false; });
+  tl.addEventListener('keydown', (e) => { if (e.key === 'ArrowRight') simSeek(SIM.t + 10); if (e.key === 'ArrowLeft') simSeek(SIM.t - 10); });
+})();
+document.addEventListener('keydown', (e) => {
+  if (!$('sim').classList.contains('on') || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+  if (e.key === 'Escape') closeSim();
+  else if (e.key === ' ') { e.preventDefault(); simPlay(!SIM.play); }
+  else if (e.key === 'ArrowRight') simSeek(SIM.t + 10);
+  else if (e.key === 'ArrowLeft') simSeek(SIM.t - 10);
+});
+
 async function drawTrack(url) {
   const seq = ++tripSeq;
   const pts = await api(url);
@@ -1921,6 +2155,7 @@ async function openClip(c) {
     else pendingFetch = new Set(missing);
   };
   pendingFetch = null; openedClip = c;
+  $('pSim').onclick = () => { closePlayer(); openSim({ from:c.ts - 300, to:c.ts + 360, at:c.ts }, `주행 시뮬레이터 · ${KST(c.ts, true)} 앞뒤`); };
   $('pMsg').textContent = (!f?.server && !r?.server)
     ? (missing.length ? '이 클립은 폰에만 있습니다. "폰에서 가져오기"를 누르면 폰이 LTE로 올립니다.' : '이 클립은 서버에도 폰에도 없습니다(폰 저장 공간 정리로 삭제됨).')
     : main?.lite ? '720p 경량본입니다. 4K 원본은 폰에 있으면 "원본 가져오기"로 올릴 수 있습니다.'
@@ -2059,6 +2294,7 @@ const SECTIONS = {
     ['phone.monthBudgetMb', '월 LTE 데이터 예산 (MB, 0=없음)', 'number', null, '80%부터 일반·후방 업로드를 멈추고, 100%를 넘으면 충격·주차도 720p 경량본만 올립니다(원본은 다음 달 1일에). 요금제 데이터보다 조금 낮게.', { min:0, max:10000000 }],
     ['phone.uploadRearOnNormal', '일반 클립 중 후방만 업로드', 'bool'],
     ['phone.syncLatest', '최신 주행 영상 연속 동기화', 'bool', null, '대시캠에 붙으면 방금 끝난 주행 영상부터 계속 받아 서버로 보냅니다. 일반 주행은 720p 경량본(1분 약 15MB)으로 올리고, 원본은 폰에 두었다가 클립에서 \'원본 가져오기\'를 누르면 올립니다. 충격·주차는 원본까지.'],
+    ['phone.syncRear', '연속 동기화에 후방도 함께', 'bool', null, '같은 분의 전방·후방을 이어서 받아 올립니다(경량본 기준 1분 약 30MB씩 두 개). 끄면 전방만.'],
     ['phone.syncOriginal', '일반 주행도 원본까지 올리기', 'bool', null, '4K 원본은 1분 약 260MB라 LTE 데이터를 많이 씁니다(1시간 약 15GB). 월 예산을 꼭 함께 정하세요.'],
     ['phone.syncBacklogHours', '연결됐을 때 거슬러 받을 시간(시간)', 'number', null, '0이면 연결된 뒤 새로 끝난 주행만.', { min:0, max:48 }],
     ['phone.downloadNormal', '일반 주행 클립도 폰에 받기(동기화 끔일 때)', 'bool'],
@@ -2128,6 +2364,7 @@ const SECTIONS = {
     ['retainDaysGps', '위치 기록 보존 (일)', 'number', null, null, { min:1, max:36500 }], ['maxClipsGb', '클립 전체 용량 상한 (GB, 0=무제한)', 'number', null, null, { min:0, max:100000 }],
   ],
   secMap: [
+    ['replaySpeedKmh', '시뮬레이터 과속 표시 (km/h)', 'number', null, '주행 시뮬레이터에서 이 속도를 넘은 구간을 \'과속\' 이벤트로 표시합니다. 0이면 표시 안 함.', { min:0, max:250 }],
     ['mapCacheMb', '지도 캐시 상한 (MB)', 'number', null, 'OpenStreetMap 타일(API 키 없음)을 서버가 받아 7일 이상 보관합니다. 넘으면 오래 안 본 것부터 지웁니다.', { min:50, max:100000 }],
   ],
   secCar: [['carName', '이 차 이름', 'text', null, '차가 여러 대일 때 위의 차 고르기에 보입니다.']],
