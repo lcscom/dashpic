@@ -66,6 +66,7 @@
 .plc .pact { display:flex; gap:6px; flex-wrap:wrap; margin-top:4px; }
 .plc .low { color:#f59e0b; }
 .plc .orig { color:#22c55e; }
+.plc .pnote { font-size:13px; color:var(--tx); background:var(--s3); border-radius:6px; padding:2px 8px; justify-self:start; }
 .plframe { max-width:100%; border-radius:10px; display:block; margin:0 auto; }
 /* 후방 뒤집어 보기(후방 카메라가 거꾸로 달린 대시캠) · 번호판 상자 */
 .flip180 { transform:rotate(180deg); }
@@ -696,15 +697,19 @@ body.saving main { padding-bottom:120px; }
             <button class="btn" id="liveStop"><i data-ic="stop"></i>정지</button>
             <button class="btn" id="livePip" aria-pressed="false"><i data-ic="pip"></i>PiP</button>
             <button class="btn" id="liveFlip" aria-pressed="true" title="거꾸로 찍히는 후방 화면을 180° 돌려 봅니다">후방 180°</button>
+            <button class="btn" id="saveNow" data-admin title="지금 앞 2분·뒤 30초를 증거로 보존(녹화·1초 사진이 지워지지 않음)">지금 보존</button>
+            <select id="privSel" data-admin aria-label="서버 녹화 잠시 멈춤" title="서버 녹화·1초 사진 잠시 멈춤(프라이버시)"><option value="">녹화 멈춤…</option><option value="30">30분 멈춤</option><option value="60">1시간 멈춤</option><option value="180">3시간 멈춤</option><option value="0">멈춤 해제</option></select>
             <button class="btn icon" id="liveFs" aria-label="전체 화면"><i data-ic="expand"></i></button>
             <span class="mut" id="liveMsg" aria-live="polite"></span>
           </div>
+          <div class="mut" id="privTxt" style="font-size:13px;margin-top:6px" hidden></div>
           <div class="lplates" id="livePlates" hidden><span class="mut lpl-h">최근 인식</span><div class="lpl-row" id="livePlateRow"></div></div>
         </section>
         <section class="card o-car">
           <div class="card-h"><h2><i data-ic="car"></i>내 차</h2><span class="mut num" id="carAge"></span></div>
           <div class="kv" id="car"></div>
           <a id="parkPhotoA" target="_blank" rel="noopener" hidden><img class="parkph" id="parkPhoto" alt="주차 위치 사진"></a>
+          <div class="mut" id="parkNav" style="margin-top:6px;font-size:13px"></div>
           <div class="row" style="margin-top:10px">
             <input id="parkNote" placeholder="주차 메모 (예: B2 · 기둥 C-14)" aria-label="주차 메모" style="flex:1; min-width:140px" maxlength="80">
             <button class="btn" id="parkNoteSave">저장</button>
@@ -733,6 +738,11 @@ body.saving main { padding-bottom:120px; }
   <!-- 주행 기록 -->
   <section class="tab" id="tab-trips" aria-label="주행 기록">
     <div class="stats" id="stats"></div>
+    <section class="card" style="margin-bottom:12px">
+      <div class="card-h"><h2><i data-ic="gauge"></i>운전 점수 <small class="mut" id="scoreSum"></small></h2></div>
+      <svg class="schr" id="scoreChart" viewBox="0 0 900 90" preserveAspectRatio="none" role="img" aria-label="최근 30일 운전 점수"></svg>
+      <div class="mut" style="font-size:12px">급제동·급가속·과속(위치 기록) + 앞차 근접·보행자 근접(영상)을 주행 거리로 나눠 100점에서 뺍니다. 1km 미만 주행한 날은 빈칸.</div>
+    </section>
     <section class="card" style="margin-bottom:12px">
       <div class="card-h"><h2><i data-ic="route"></i>월간 주행</h2>
         <span class="row"><input type="month" id="expMonth" aria-label="내보낼 달"><button class="btn sm" id="expBtn">주행 CSV</button></span></div>
@@ -821,6 +831,7 @@ body.saving main { padding-bottom:120px; }
       <select id="plRange" aria-label="기간"><option value="1">오늘</option><option value="7" selected>7일</option><option value="30">30일</option><option value="0">전체</option></select>
       <button class="btn" id="plGroup" aria-pressed="false">차별로 묶기</button>
       <button class="btn" id="plFuzzy" aria-pressed="false" title="한 글자 잘못 읽힌 번호판까지 찾기(4글자 이상)">비슷한 번호도</button>
+      <button class="btn" id="plFreq" aria-pressed="false" title="최근 30일, 서로 다른 날 2일 이상 본 차">자주 본 차</button>
       <span class="sp"></span>
       <span class="mut" id="plStat"></span>
     </div>
@@ -1297,7 +1308,7 @@ function show(t) {
   document.querySelectorAll('[data-tab]').forEach((b) => { const on = b.dataset.tab === t; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   document.querySelectorAll('.tab').forEach((s) => s.classList.toggle('on', s.id === 'tab-' + t));
   setTimeout(() => { for (const m of [liveMap, tripMap, fenceMap]) m && m.invalidateSize(); }, 50);
-  if (t === 'trips') loadTrips();
+  if (t === 'trips') { loadTrips(); loadScore().catch(() => {}); }
   if (t === 'clips') { loadClips(); loadRecDay().catch(() => {}); }
   if (t === 'alerts') loadAlerts();
   if (t === 'plates') { loadPlates(); loadScenes().catch(() => {}); }
@@ -1744,8 +1755,13 @@ loadSnaps(); renderFeat(); loadPkgs();
 function renderPark() {
   const sp = st.parkSpot, t = st.parkTimer;
   const a = $('parkPhotoA');
-  if (sp && sp.photo) { a.hidden = false; a.href = '/snaps/' + encodeURIComponent(sp.photo); $('parkPhoto').src = '/snaps/' + encodeURIComponent(sp.photo); $('parkPhoto').title = '주차 사진 ' + KST(sp.ts, true); }
-  else a.hidden = true;
+  if (sp && sp.photo) {
+    const fr = /^frame:(\d{10})$/.exec(sp.photo);   // 폰 사진이 없으면 주차 직전 1초 사진
+    const url = fr ? '/frames/' + new Date((+fr[1] + 9 * 3600) * 1000).toISOString().slice(0, 13).replace('T', '/') + '/' + fr[1] + '.jpg' : '/snaps/' + encodeURIComponent(sp.photo);
+    a.hidden = false; a.href = url; $('parkPhoto').src = url; $('parkPhoto').title = '주차 사진 ' + KST(sp.ts, true);
+  } else a.hidden = true;
+  const car = st.car, pc = st.parkCur;
+  $('parkNav').innerHTML = car?.lat != null ? `${pc?.from ? `<span class="mut">주차한 지 ${dur(Math.floor(Date.now() / 1000) - pc.from)}</span> · ` : ''}<a href="https://map.kakao.com/link/to/내 차,${car.lat},${car.lon}" target="_blank" rel="noopener">카카오맵 길찾기</a> · <a href="https://www.google.com/maps/dir/?api=1&destination=${car.lat},${car.lon}&travelmode=walking" target="_blank" rel="noopener">구글 걸어서</a>` : '';
   if (document.activeElement !== $('parkNote')) $('parkNote').value = sp?.note || '';
   $('parkTimerTxt').textContent = t ? `알림 ${hhmm(t.due)} (${Math.max(0, Math.round((t.due - Date.now() / 1000) / 60))}분 남음)` : '주차 타이머';
   $('parkTimerOff').hidden = !t;
@@ -1755,7 +1771,7 @@ document.querySelectorAll('[data-ptimer]').forEach((b) => b.onclick = async () =
 $('parkTimerOff').onclick = async () => { await api('/api/park/timer', { method:'DELETE' }); st.parkTimer = null; renderPark(); };
 async function loadParks() {
   const r = await api('/api/parks'); if (!r || !Array.isArray(r.sessions)) return;
-  st.parkSpot = r.spot; st.parkTimer = r.timer; renderPark();
+  st.parkSpot = r.spot; st.parkTimer = r.timer; st.parkCur = r.current; renderPark();
   const dur = (s) => s >= 3600 ? `${Math.floor(s / 3600)}시간 ${Math.round(s % 3600 / 60)}분` : `${Math.round(s / 60)}분`;
   $('parkList').innerHTML = (r.current ? `<div class="kv"><span>지금 주차 중</span><b>${esc(KST(r.current.from, true))}부터</b></div>` : '')
     + (r.sessions.map((x) => `<div class="kv"><span>${esc(KST(x.from, true))} · ${dur(x.to - x.from)}</span><b>${x.total ? [x.impact && `충격 ${x.impact}`, x.person && `사람 ${x.person}`, x.vehicle && `차량 ${x.vehicle}`, x.motion && `모션 ${x.motion}`].filter(Boolean).join(' · ') || `${x.total}건` : '사건 없음'}</b></div>`).join('') || '<div class="mut">아직 기록이 없습니다</div>');
@@ -1897,6 +1913,30 @@ async function loadRecDay() {
 }
 $('recDay').onchange = loadRecDay;
 
+// ======================= 지금 보존 · 녹화 멈춤 · 운전 점수 =======================
+$('saveNow').onclick = async () => {
+  const t = Math.floor(Date.now() / 1000);
+  const r = await api('/api/packages', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ from:t - 120, to:t + 30, title:'지금 보존 ' + KST(t, true) }) });
+  toast({ level:r.ok ? 'info' : 'warn', title:r.ok ? '지금 보존함' : '보존 실패', detail:r.ok ? '앞 2분·뒤 30초 — 알림 탭 증거 패키지에서 공유 링크를 만들 수 있습니다' : r.error });
+};
+$('privSel').onchange = async () => {
+  const v = $('privSel').value; if (v === '') return;
+  const r = await api('/api/privacy/pause', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ minutes:+v }) });
+  $('privSel').value = ''; if (r.error) toast({ level:'warn', title:'실패', detail:r.error }); loadPrivacy();
+};
+async function loadPrivacy() {
+  const p = await api('/api/privacy').catch(() => null); if (!p) return;
+  $('privTxt').hidden = !p.on; $('privTxt').textContent = p.on ? `🔒 서버 녹화·1초 사진 멈춤 — ${p.why}` : '';
+}
+async function loadScore() {
+  const l = await api('/api/score?days=30'); if (!Array.isArray(l)) return;
+  const W = 900 / l.length, v = l.filter((x) => x.score != null);
+  $('scoreSum').textContent = v.length ? `30일 평균 ${Math.round(v.reduce((s, x) => s + x.score, 0) / v.length)}점 · ${Math.round(l.reduce((s, x) => s + x.km, 0))}km` : '주행 기록이 쌓이면 표시';
+  $('scoreChart').innerHTML = l.map((x, i) => x.score == null ? `<rect x="${i * W + 2}" y="86" width="${W - 4}" height="2" fill="var(--line)"/>` : `<g><rect x="${i * W + 2}" y="${(86 - x.score * 0.8).toFixed(1)}" width="${W - 4}" height="${(x.score * 0.8).toFixed(1)}" rx="2" fill="${x.score >= 80 ? '#22c55e' : x.score >= 60 ? '#f59e0b' : '#f43f5e'}"/><title>${x.day} · ${x.score}점 · ${x.km}km · 급제동 ${x.n.brake} 급가속 ${x.n.accel} 과속 ${x.n.speed} 앞차 근접 ${x.n.tailgate} 보행자 근접 ${x.n.pedestrian}</title></g>`).join('');
+}
+setInterval(() => { if (tab === 'live') loadPrivacy().catch(() => {}); }, 30000);
+loadPrivacy().catch(() => {});
+
 // ======================= 장면(주차 중 움직임 · 하루 요약) =======================
 const OBJKO = { person:'사람', car:'차량', truck:'차량', bus:'차량', moto:'오토바이', bike:'자전거', dog:'강아지', cat:'고양이' };
 async function loadScenes() {
@@ -1979,22 +2019,30 @@ function addLivePlates(list, fresh) {
   $('livePlateRow').querySelectorAll('[data-t]').forEach((b) => b.onclick = () => { const t = +b.dataset.t; openSim({ from:t - 90, to:t + 90, at:t - 4 }, `번호판 앞뒤 · ${KST(t, true)}`); });
 }
 api('/api/plates?limit=12&from=' + (Math.floor(Date.now() / 1000) - 86400)).then((l) => Array.isArray(l) && addLivePlates(l, false)).catch(() => {});
-let plGroup = false, plTimer = 0, plFuzzy = false;
+let plGroup = false, plTimer = 0, plFuzzy = false, plFreq = false;
 const plDays = () => +$('plRange').value;
 async function loadPlates() {
   const q = $('plQ').value.trim(), d = plDays();
   const from = d ? Math.floor(Date.now() / 1000) - d * 86400 : 0;
   const qs = new URLSearchParams({ q, limit:'300', ...(from ? { from:String(from) } : {}), ...(plGroup ? { group:'1' } : {}), ...(plFuzzy ? { fuzzy:'1' } : {}) });
-  const [rows, st] = await Promise.all([api('/api/plates?' + qs), api('/api/vision/status').catch(() => null)]);
+  const [rows0, st] = await Promise.all([api(plFreq ? '/api/plates/frequent?days=30' : '/api/plates?' + qs), api('/api/vision/status').catch(() => null)]);
+  const rows = plFreq && Array.isArray(rows0) ? rows0.filter((r) => !q || r.plate.includes(q.replace(/\s/g, ''))) : rows0;
+  const wasGroup = plGroup; if (plFreq) plGroup = true;
   if (st && st.recs) $('plStat').textContent = `${st.why?.length ? '⚠ ' + st.why[0] + ' · ' : st.recording ? '● 서버 녹화 중 · ' : ''}번호판 ${st.plates.n}건(${st.plates.uniq}대)${st.recs.queued ? ` · 분석 대기 ${st.recs.queued}개` : ''}${st.workerAlive ? '' : ' · 인식 작업자 응답 없음'}`;
   if (!Array.isArray(rows)) { $('plList').innerHTML = `<div class="mut">${esc(rows?.error || '불러오지 못했습니다')}</div>`; return; }
   if (!rows.length) { $('plList').innerHTML = `<div class="empty mut">${q ? '찾는 번호판이 없습니다' : '아직 인식한 번호판이 없습니다. 서버 녹화가 켜져 있고 폰이 대시캠에 붙어 있으면 1~2분 뒤부터 쌓입니다.'}</div>`; return; }
   const place = (r) => r.lat != null ? `<a href="https://www.openstreetmap.org/?mlat=${r.lat}&mlon=${r.lon}#map=17/${r.lat}/${r.lon}" target="_blank" rel="noopener">지도</a>` : '';
   $('plList').innerHTML = plGroup
-    ? rows.map((r) => `<div class="plc"><div class="pshot" data-zoom="${+r.id}"><img src="/plates-img/${+r.id}.jpg" alt="" loading="lazy"></div><div class="pbody"><div class="pnum">${esc(r.plate)}</div><div class="pmeta">${+r.times}번 · 처음 ${esc(KST(r.first, true))} · 마지막 ${esc(KST(r.last, true))}</div><div class="pact"><button class="btn sm" data-q="${esc(r.plate)}">기록 보기</button></div></div></div>`).join('')
-    : rows.map((r) => `<div class="plc"><div class="pshot" data-zoom="${+r.id}"><img src="/plates-img/${+r.id}.jpg" alt="" loading="lazy"></div><div class="pbody"><div class="pnum">${esc(r.plate)}</div>
+    ? rows.map((r) => `<div class="plc"><div class="pshot" data-zoom="${+r.id}"><img src="/plates-img/${+r.id}.jpg" alt="" loading="lazy"></div><div class="pbody"><div class="pnum">${esc(r.plate)}</div>${r.note ? `<div class="pnote">📝 ${esc(r.note)}</div>` : ''}<div class="pmeta">${r.days ? `${+r.days}일에 걸쳐 ` : ''}${+r.times}번 · 처음 ${esc(KST(r.first, true))} · 마지막 ${esc(KST(r.last, true))}</div><div class="pact"><button class="btn sm" data-q="${esc(r.plate)}">기록 보기</button>${ROLE === 'admin' ? `<button class="btn sm" data-note="${esc(r.plate)}" data-cur="${esc(r.note || '')}">메모</button>` : ''}</div></div></div>`).join('')
+    : rows.map((r) => `<div class="plc"><div class="pshot" data-zoom="${+r.id}"><img src="/plates-img/${+r.id}.jpg" alt="" loading="lazy"></div><div class="pbody"><div class="pnum">${esc(r.plate)}</div>${r.note ? `<div class="pnote">📝 ${esc(r.note)}</div>` : ''}
         <div class="pmeta">${esc(KST(r.ts, true))} · ${r.side === 'rear' ? '후방' : '전방'} · ${+r.n}장에서 읽음 · <span class="${r.conf < 0.5 ? 'low' : ''}">확신 ${Math.round(r.conf * 100)}%</span> ${place(r)}${r.src === 'orig' ? ` · <b class="orig" title="${esc(r.raw || '')}">4K 원본 확인</b>` : ''}</div>
         <div class="pact"><button class="btn sm pri" data-sim="${+r.ts}">그때 영상</button><button class="btn sm" data-zoom="${+r.id}">장면</button>${ROLE === 'admin' && r.src !== 'orig' ? `<button class="btn sm" data-reread="${+r.id}" title="폰이 대시캠에서 그 시각 4K 원본을 받아 올리면 그걸로 다시 읽어 고칩니다">원본으로 다시 읽기</button>` : ''}${ROLE === 'admin' ? `<button class="btn sm" data-del="${+r.id}" aria-label="잘못 읽은 것 지우기">지우기</button>` : ''}</div></div></div>`).join('');
+  plGroup = wasGroup;
+  $('plList').querySelectorAll('[data-note]').forEach((b) => b.onclick = async () => {
+    const v = prompt(`${b.dataset.note} 메모(비우면 지움) — 예: 옆집, 같은 주차장`, b.dataset.cur || ''); if (v === null) return;
+    const r = await api('/api/plates/note', { method:'PUT', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ plate:b.dataset.note, note:v }) });
+    if (r.error) toast({ level:'warn', title:'메모 실패', detail:r.error }); loadPlates();
+  });
   $('plList').querySelectorAll('[data-reread]').forEach((b) => b.onclick = async () => {
     b.disabled = true; b.textContent = '요청 중…';
     const x = await api(`/api/plates/${b.dataset.reread}/reread`, { method:'POST' });
@@ -2012,6 +2060,7 @@ function plZoom(id) {
 }
 $('plQ').oninput = () => { clearTimeout(plTimer); plTimer = setTimeout(loadPlates, 300); };
 $('plRange').onchange = loadPlates;
+$('plFreq').onclick = () => { plFreq = !plFreq; $('plFreq').setAttribute('aria-pressed', String(plFreq)); loadPlates(); };
 $('plFuzzy').onclick = () => { plFuzzy = !plFuzzy; $('plFuzzy').setAttribute('aria-pressed', String(plFuzzy)); loadPlates(); };
 $('plGroup').onclick = () => { plGroup = !plGroup; $('plGroup').setAttribute('aria-pressed', String(plGroup)); loadPlates(); };
 document.addEventListener('click', async (e) => {
@@ -2021,7 +2070,7 @@ document.addEventListener('click', async (e) => {
   $('aiTestMsg').textContent = r.ok ? `응답: ${r.reply} (${(r.ms / 1000).toFixed(1)}초)` : `실패: ${r.error}`;
 });
 async function loadRecStat() {
-  const [st, pl] = await Promise.all([api('/api/vision/status').catch(() => null), api('/api/pipeline').catch(() => null)]); if (!st || !st.recs) return;
+  const [st, pl, du, ch] = await Promise.all([api('/api/vision/status').catch(() => null), api('/api/pipeline').catch(() => null), api('/api/datausage?days=31').catch(() => null), api('/api/camhealth').catch(() => null)]); if (!st || !st.recs) return;
   const plHtml = pl?.stages ? `<div class="pipe">${pl.stages.map((s) => `<div class="pst ${s.ok === null ? 'na' : s.ok ? 'ok' : 'bad'}" title="${esc(s.detail)}"><b>${s.ok === null ? '–' : s.ok ? '✓' : '!'}</b>${esc(s.label)}<small>${esc(s.detail)}</small></div>`).join('')}</div>` : '';
   const gb = (b) => (b / 1e9).toFixed(1) + 'GB';
   const kv = (k, v) => `<div class="kv"><span class="mut">${k}</span><b>${v}</b></div>`;
@@ -2031,6 +2080,8 @@ async function loadRecStat() {
     + kv('인식 작업자', st.workerAlive ? `동작 중 · 대기 ${st.recs.queued || 0}개${st.recs.failed ? ` · 실패 ${st.recs.failed}개` : ''}` : '응답 없음(vision 컨테이너 확인)')
     + kv('번호판', `${st.plates.n}건 · ${st.plates.uniq}대`)
     + kv('1초 사진', st.frames ? `${st.frames.running ? '● 쌓는 중' : st.frames.active ? '라이브 기다리는 중' : '대기'}${st.frames.lastAgo != null ? ` · 마지막 ${st.frames.lastAgo}초 전` : ''} · ${st.frames.hours}시간분 · ${(st.frames.bytes / 1e9).toFixed(1)}GB${st.frames.first ? ` · ${esc(st.frames.first)}부터` : ''}` : '-')
+    + kv('라이브 데이터', du ? `이번 달 ${(du.monthBytes / 1e9).toFixed(1)}GB${du.budgetGb ? ` / 예산 ${du.budgetGb}GB` : ''} · 오늘 ${((du.days.at(-1)?.bytes || 0) / 1e9).toFixed(2)}GB` : '-')
+    + kv('카메라 상태', ch && ch.at ? `선명도 ${Math.round(ch.sharp)} · 밝기 ${Math.round(ch.bright)}${ch.frozen ? ' · <span style="color:#f59e0b">화면 멈춤</span>' : ''} (${esc(KST(ch.at))})` : '아직 없음')
     + kv('장면 분석', st.scene ? `대기 ${st.scene.jobs?.queued || 0}분 · 끝남 ${st.scene.jobs?.done || 0}분 · 최근 24시간 이벤트 ${st.scene.events24h}건` : '-')
     + kv('AI 판독', st.scene?.ai?.on ? `켜짐${st.scene.ai.ms ? ` · 응답 ${(st.scene.ai.ms / 1000).toFixed(1)}초` : ''}${st.scene.ai.error ? ` · <span style="color:#f59e0b">${esc(st.scene.ai.error)}</span>` : ''}` : '꺼짐')
     + `<div class="row" style="margin:6px 0"><button class="btn sm" id="aiTest">AI 연결 시험</button><span class="mut" id="aiTestMsg"></span></div>`
@@ -2731,6 +2782,13 @@ const SECTIONS = {
   secRec: [
     ['liveRec', '서버 상시 녹화', 'bool', null, '켜면 폰은 녹화 파일을 올리지 않고, 서버가 라이브 화면을 그대로 1분씩 녹화합니다(LTE로 라이브가 계속 흐름). 원본이 필요하면 클립에서 \'폰에서 가져오기\'.'],
     ['driveCaptionMin', 'AI 주행 일지 간격 (분, 0=끔)', 'number', null, 'AI 장면 판독이 켜져 있으면 주행 중 이 간격마다 사진 한 장을 설명해(도로·날씨·교통) 검색할 수 있게 쌓습니다.', { min:0, max:120 }],
+    ['privacyZones', '프라이버시 구역(지오펜스 이름, 쉼표로)', 'text', null, '이 지오펜스 안에서는 서버 녹화·1초 사진을 자동으로 멈춥니다(예: 집, 회사). 지오펜스는 관리 → 장소에서 만듭니다.'],
+    ['liveMonthGb', '라이브 데이터 월 예산 (GB, 0=무제한)', 'number', null, '서버 녹화로 이번 달 라이브가 이만큼 오면 서버 녹화를 멈춥니다(충격 원본은 계속). 폰 요금제에 맞추세요.', { min:0, max:100000 }],
+    ['camHealthAlert', '카메라 상태 알림(가림·흐림·멈춤)', 'bool'],
+    ['camDarkLevel', '어두움 기준(밝기 0~255)', 'number', null, '낮인데 5분 넘게 이보다 어두우면 렌즈 가림으로 알립니다.', { min:1, max:100 }],
+    ['camBlurLevel', '흐림 기준(선명도)', 'number', null, '낮 주행 10분 동안 선명도 중간값이 이보다 낮으면 알립니다(정상 화면은 보통 수백 이상).', { min:1, max:5000 }],
+    ['restAlertMin', '휴식 알림: 연속 운전 (분, 0=끔)', 'number', null, '10분 넘게 멈추지 않고 이만큼 운전하면 알리고, 그 뒤 1시간마다 다시.', { min:0, max:600 }],
+    ['weeklyAlert', '주간 요약 알림(일요일 21시)', 'bool'],
     ['diskMinFreeGb', '최소 남길 디스크 (GB)', 'number', null, '남은 공간이 이보다 적으면 가장 오래된 1초 사진 → 보관 안 한 서버 녹화 순으로 지웁니다(충격·주차 클립과 보관한 녹화는 남김).', { min:1, max:10000 }],
     ['pipelineAlert', '파이프라인 점검 알림', 'bool', null, '폰·대시캠이 붙어 있는데 라이브·녹화·1초 사진·인식·디스크 중 하나가 2분 넘게 이상하면 알립니다.'],
     ['frameGrab', '1초 사진 쌓기', 'bool', null, '라이브가 서버로 오는 동안 화면을 원래 크기 그대로 1초에 한 장씩 JPEG로 저장합니다(영상 녹화와 별도).'],

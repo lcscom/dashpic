@@ -10,7 +10,8 @@ const fs = require('fs'), path = require('path'), cp = require('child_process'),
 
 const LABEL_KO = { person: '사람', car: '차량', truck: '차량', bus: '차량', moto: '오토바이', bike: '자전거', dog: '강아지', cat: '고양이' };
 
-const WIN = 10;   // 분석 묶음(초): 짧을수록 알림이 빠름(사진이 쌓이고 몇 초 뒤 분석)
+const WIN = 10;
+let healthHook = () => {};   // 분석 묶음(초): 짧을수록 알림이 빠름(사진이 쌓이고 몇 초 뒤 분석)
 
 function create({ db, env, cfg, log, frames, alerts = null, broadcast = () => {}, now = () => Math.floor(Date.now() / 1000), fetchImpl = (...a) => fetch(...a), ffmpeg = 'ffmpeg', imageUrl = () => null }) {
   db.exec(`
@@ -68,6 +69,7 @@ function create({ db, env, cfg, log, frames, alerts = null, broadcast = () => {}
     if (o.error) { db.prepare('UPDATE fwin SET state = CASE WHEN tries >= 3 THEN 3 ELSE 0 END, err = ? WHERE w = ?').run(String(o.error).slice(0, 300), w); return { ok: true }; }
     const motion = (Array.isArray(o.motion) ? o.motion : []).filter((m) => Array.isArray(m) && Number.isFinite(+m[0]) && Number.isFinite(+m[1])).map((m) => [Math.round(+m[0]), +m[1]]).sort((a, b) => a[0] - b[0]);
     const dets = new Map((Array.isArray(o.dets) ? o.dets : []).filter((d) => Array.isArray(d) && Array.isArray(d[1])).map((d) => [Math.round(+d[0]), d[1].slice(0, 30)]));
+    if (o.health) try { healthHook(w * WIN, o.health); } catch {}
     const insM = db.prepare('INSERT OR REPLACE INTO fmotion (ts, r) VALUES (?, ?)');
     for (const [ts, r] of motion) insM.run(ts, r);
     const c = cfg(), need = Math.max(1, c.motionMinSec), finished = [];
@@ -338,7 +340,7 @@ function create({ db, env, cfg, log, frames, alerts = null, broadcast = () => {}
     for (const e of db.prepare('SELECT start, objects FROM fevents WHERE noise = 0 AND start >= ? AND start < ?').all(a, a + 86400)) { const o = out[Math.floor((e.start - a) / 3600)]; o.events++; if ((e.objects || '').includes('person')) o.people++; }
     return out;
   }
-  return { driveTick, driveLog, search, hourly, masks, enqueue, next, done, confirm, events, describe, daily, tick, timelapse, retention, motionRange, stats, chat, aiOn };
+  return { setHealthHook: (f) => { healthHook = f; }, driveTick, driveLog, search, hourly, masks, enqueue, next, done, confirm, events, describe, daily, tick, timelapse, retention, motionRange, stats, chat, aiOn };
 }
 
 module.exports = { create, LABEL_KO };

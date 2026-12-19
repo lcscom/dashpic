@@ -148,6 +148,17 @@ const post = (p, body, type) => new Promise((ok, no) => { const r = http.request
     await page.click('#srRes .srr'); await sleep(900);
     assert(await page.evaluate(() => $('sim').classList.contains('on') && !$('sPkg').hidden), '검색 → 시뮬레이터(증거로 보존 버튼)');
     await page.evaluate(() => closeSim()); await page.fill('#srQ', '');
+    // 주행 탭: 운전 점수 그래프(30칸)
+    await page.evaluate(() => document.querySelector('[data-tab="trips"]').click()); await sleep(900);
+    assert(await page.$eval('#scoreChart', (e) => e.children.length === 30), '운전 점수 30일');
+    // 실시간 탭: 지금 보존·녹화 멈춤
+    await page.evaluate(() => document.querySelector('[data-tab="live"]').click()); await sleep(300);
+    await page.click('#saveNow'); await sleep(700);
+    assert(await page.evaluate(() => fetch('/api/packages').then((r) => r.json()).then((l) => (l.items || l).some((p) => (p.title || '').startsWith('지금 보존')))), '지금 보존 → 증거 패키지');
+    await page.selectOption('#privSel', '30'); await sleep(800);
+    assert(await page.$eval('#privTxt', (e) => !e.hidden && e.textContent.includes('멈춤')), '녹화 멈춤 표시');
+    await page.selectOption('#privSel', '0'); await sleep(800);
+    assert(await page.$eval('#privTxt', (e) => e.hidden), '멈춤 해제');
     // 인식 탭: 주차 중 장면 카드(사진·대상·위험·AI 설명) + 번호판 카드·검색·묶기
     await page.evaluate(() => document.querySelector('[data-tab="plates"]').click()); await sleep(800);
     await page.evaluate((d) => { $('scDay').value = d; return loadScenes(); }, new Date((t0 + 100 + 9 * 3600) * 1000).toISOString().slice(0, 10)); await sleep(500);
@@ -175,6 +186,9 @@ const post = (p, body, type) => new Promise((ok, no) => { const r = http.request
     assert(await page.$eval('#plList', (e) => e.textContent.includes('찾는 번호판이 없습니다')), '검색');
     await page.fill('#plQ', '3456'); await sleep(700); await page.click('#plGroup'); await sleep(600);
     assert(await page.$eval('#plList', (e) => e.textContent.includes('1번')), '차별로 묶기');
+    await page.click('#plFreq'); await sleep(700);
+    assert(await page.$eval('#plList', (e) => !e.textContent.includes('12가3456') || e.textContent.includes('일에 걸쳐')), '자주 본 차(하루만 본 차는 빠짐)');
+    await page.click('#plFreq'); await sleep(500);
     if (process.env.UI_SHOT) await page.screenshot({ path: process.env.UI_SHOT.replace('.png', '-plates.png') });
     console.log(`탭 ${tabs.length}개, 관리 섹션 ${n}개 열어 봄`);
     if (errors.length) throw new Error('화면 오류:\n' + errors.join('\n'));

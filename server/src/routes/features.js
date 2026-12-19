@@ -42,8 +42,8 @@ function create(ctx) {
       return f ? sendFile(req, res, f, 'private, max-age=604800') : json(res, 404, {});
     }
     if (p === '/api/plates' && req.method === 'GET') {
-      const q = u.searchParams;
-      return json(res, 200, vision.plateList({ q: q.get('q') || '', from: num(q.get('from')), to: num(q.get('to')), limit: Math.max(1, Math.min(1000, Math.floor(num(q.get('limit')) || 200))), group: q.get('group') === '1', fuzzy: q.get('fuzzy') === '1' }));
+      const q = u.searchParams, nt = ctx.more.notes();
+      return json(res, 200, vision.plateList({ q: q.get('q') || '', from: num(q.get('from')), to: num(q.get('to')), limit: Math.max(1, Math.min(1000, Math.floor(num(q.get('limit')) || 200))), group: q.get('group') === '1', fuzzy: q.get('fuzzy') === '1' }).map((x) => (nt[x.plate] ? { ...x, note: nt[x.plate] } : x)));
     }
     // ---------- 장면 분석(주차 중 움직임 이벤트·AI 판독·하루 요약·타임랩스) ----------
     if (p === '/api/scene/events' && req.method === 'GET') {
@@ -62,6 +62,20 @@ function create(ctx) {
       const d = String(u.searchParams.get('day') || kstDay(now()));
       if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return json(res, 400, { error: 'day' });
       return json(res, 200, await ctx.scene.daily(d, { force: u.searchParams.get('refresh') === '1' }));
+    }
+    // ---------- 추가 기능 ----------
+    if (p === '/api/privacy' && req.method === 'GET') return json(res, 200, { ...ctx.more.privacy(), zones: cfg().privacyZones });
+    if (p === '/api/privacy/pause' && req.method === 'POST') {
+      const o = await readJson(req, 512);
+      try { const until = ctx.more.pause(o.minutes); setImmediate(() => ctx.syncRec && ctx.syncRec()); return json(res, 200, { ok: true, until }); } catch (e) { return json(res, 400, { error: e.message }); }
+    }
+    if (p === '/api/datausage' && req.method === 'GET') return json(res, 200, ctx.more.usage(Math.max(1, Math.min(90, Math.floor(num(u.searchParams.get('days')) || 31)))));
+    if (p === '/api/score' && req.method === 'GET') return json(res, 200, ctx.more.scores(Math.max(1, Math.min(90, Math.floor(num(u.searchParams.get('days')) || 30)))));
+    if (p === '/api/camhealth' && req.method === 'GET') return json(res, 200, ctx.more.camStatus() || {});
+    if (p === '/api/plates/frequent' && req.method === 'GET') return json(res, 200, ctx.more.frequent(Math.max(1, Math.min(365, Math.floor(num(u.searchParams.get('days')) || 30)))));
+    if (p === '/api/plates/note' && req.method === 'PUT') {
+      const o = await readJson(req, 1024);
+      try { return json(res, 200, { ok: true, ...ctx.more.setNote(o.plate, o.note) }); } catch (e) { return json(res, 400, { error: e.message }); }
     }
     // 기록 검색(AI 주행 일지·주차 장면 설명·번호판·알림)
     if (p === '/api/search' && req.method === 'GET') {

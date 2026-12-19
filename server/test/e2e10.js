@@ -237,7 +237,7 @@ const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch 
     assert(fs.readdirSync(path.join(DA, 'evidence', 'frames', pkid)).length >= 3, '패키지 구간 1초 사진 복사');
     r = await req(A, 'POST', '/api/packages', jsonb({ from: 10, to: 5000 })); assert.strictEqual(r.code, 400);
     r = await req(A, 'POST', `/api/packages/${pkid}/share`, jsonb({ days: 1 })); const stok = r.json.share.token;
-    r = await req(A, 'GET', '/api/share/' + stok, { ck: '' }); assert(r.json.frames.length >= 3 && Array.isArray(r.json.recs) && Array.isArray(r.json.plates) && Array.isArray(r.json.scenes), JSON.stringify(Object.keys(r.json)));
+    r = await req(A, 'GET', '/api/share/' + stok, { ck: '' }); assert(r.json.frames.length >= 3 && Array.isArray(r.json.recs) && Array.isArray(r.json.plates) && Array.isArray(r.json.scenes) && Array.isArray(r.json.drive) && Array.isArray(r.json.hazards), JSON.stringify(Object.keys(r.json)));
     const sf = r.json.frames[0];
     r = await req(A, 'GET', `/share/${stok}/f/${sf}`, { ck: '' }); assert.strictEqual(r.code, 200); assert.strictEqual(r.raw[0], 0xff);
     r = await req(A, 'GET', `/share/${stok}/f/1797000000`, { ck: '' }); assert.strictEqual(r.code, 404, '패키지 밖 사진은 안 됨');
@@ -310,6 +310,23 @@ const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch 
     // 실패 보고 → 다시 시도 대기열
     const job2 = await until(async () => { const x = await req(A, 'GET', '/internal/vision/next', { ck: '', headers: V }); if (x.code === 200 && x.json.kind === 'frames') { await req(A, 'POST', '/internal/vision/done', { ck: '', ...jsonb({ id: x.json.id, motion: x.json.files.map((f) => [f.ts, 0]) }), headers: { ...V, 'content-type': 'application/json' } }); return null; } return x.code === 200 ? x.json : null; }, 30000);
     if (job2) { r = await req(A, 'POST', '/internal/vision/done', { ck: '', ...jsonb({ id: job2.id, error: '테스트 실패' }), headers: { ...V, 'content-type': 'application/json' } }); assert(r.json.ok); r = await req(A, 'GET', '/api/vision/status'); assert.strictEqual(r.json.lastError.error, '테스트 실패'); }
+    // 녹화 잠시 멈춤(프라이버시) → 녹화 꺼짐, 해제 → 다시 켜짐
+    r = await req(A, 'POST', '/api/privacy/pause', jsonb({ minutes: 30 })); assert(r.json.ok);
+    assert(await until(async () => mtxLog.filter((x) => /cam$/.test(x.url)).pop().body.record === false, 8000), '녹화 잠시 멈춤');
+    r = await req(A, 'GET', '/api/privacy'); assert(r.json.on && r.json.why.includes('잠시 멈춤'));
+    r = await req(A, 'GET', '/api/vision/status'); assert(r.json.why.some((w) => w.includes('잠시 멈춤')), JSON.stringify(r.json.why));
+    r = await req(A, 'POST', '/api/privacy/pause', jsonb({ minutes: 0 })); assert(r.json.ok);
+    assert(await until(async () => mtxLog.filter((x) => /cam$/.test(x.url)).pop().body.record === true, 8000), '멈춤 해제');
+    r = await req(A, 'POST', '/api/privacy/pause', jsonb({ minutes: 3 })); assert.strictEqual(r.code, 400);
+    // 데이터 사용량·운전 점수·카메라 상태·번호판 메모·자주 본 차
+    r = await req(A, 'GET', '/api/datausage?days=7'); assert.strictEqual(r.json.days.length, 7);
+    r = await req(A, 'GET', '/api/score?days=7'); assert.strictEqual(r.json.length, 7);
+    r = await req(A, 'GET', '/api/camhealth'); assert.strictEqual(r.code, 200);
+    r = await req(A, 'PUT', '/api/plates/note', jsonb({ plate: '34나5678', note: '테스트 메모' })); assert(r.json.ok);
+    r = await req(A, 'GET', '/api/plates?q=5678'); assert(!r.json.length || r.json[0].note === '테스트 메모');
+    r = await req(A, 'PUT', '/api/plates/note', jsonb({ plate: 'x', note: 'y' })); assert.strictEqual(r.code, 400);
+    r = await req(A, 'GET', '/api/plates/frequent'); assert(Array.isArray(r.json));
+    console.log('OK 녹화 멈춤(프라이버시)·데이터 사용량·운전 점수·카메라 상태·번호판 메모');
     // 설정으로 끄면 녹화 멈춤, 대시캠 끊겨도 멈춤
     send({ t: 'cam', online: false });
     assert(await until(async () => mtxLog.filter((x) => /cam$/.test(x.url)).pop().body.record === false, 15000), '대시캠 끊기면 녹화 멈춤');

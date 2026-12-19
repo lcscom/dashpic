@@ -173,12 +173,18 @@ def process_frames(eng, job):
         im = cv2.imread(os.path.join(DATA, job['prev']))
         if im is not None: prev = gray96(im, mb)
     motion, cand = [], []
+    sharp, bright, same, prev_raw = [], [], 0, None   # 카메라 상태: 선명도·밝기·완전히 같은 화면(멈춤)
     rects = job.get('mask') or []
     km, kn = None, 0
     for f in job['files']:
         im = cv2.imread(os.path.join(DATA, f['file']))
         if im is None: continue
         g = gray96(im, mb)
+        h0 = im.shape[0]
+        s320 = cv2.cvtColor(cv2.resize(im[:int(h0 * (1 - mb)), :], (320, max(2, round(320 * h0 * (1 - mb) / im.shape[1]))), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+        sharp.append(float(cv2.Laplacian(s320, cv2.CV_64F).var())); bright.append(float(s320.mean()))
+        if prev_raw is not None and prev_raw.shape == s320.shape and cv2.absdiff(s320, prev_raw).max() <= 2: same += 1
+        prev_raw = s320
         if km is None or km.shape != g.shape: km = keep_mask(g.shape, rects, mb); kn = max(1, int(km.sum()))
         r = 0.0
         if prev is not None and prev.shape == g.shape:
@@ -196,7 +202,11 @@ def process_frames(eng, job):
             if rot: d = [(k, s, (round(1 - b[2], 4), round(1 - b[3], 4), round(1 - b[0], 4), round(1 - b[1], 4))) for k, s, b in d]
             dets.append([f['ts'], [[k, s, *b] for k, s, b in d if not in_rects(b, rects)]])   # 제외 영역 안의 대상은 무시
     log(f"1초 사진 {job['id']}: {len(motion)}장, 움직임 후보 {len(cand)} · 인식 {len(dets)}장")
-    return {'id': job['id'], 'motion': motion, 'dets': dets}
+    health = None
+    if sharp:
+        sharp.sort(); bright.sort()
+        health = {'sharp': round(sharp[len(sharp) // 2], 1), 'bright': round(bright[len(bright) // 2], 1), 'same': same, 'n': len(sharp)}
+    return {'id': job['id'], 'motion': motion, 'dets': dets, 'health': health}
 
 
 def main():

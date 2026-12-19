@@ -124,13 +124,17 @@ function agentSend(o) {
 // ---------- 서버 상시 녹화: 폰이 대시캠에 붙어 있으면 MediaMTX가 라이브를 계속 당겨 녹화 ----------
 // A810의 라이브는 한 번에 한 화면(전방 또는 후방)만 나온다 → 설정한 쪽으로 맞춰 두고 녹화한다.
 //  누군가 웹에서 반대쪽 라이브를 보면 그동안은 그 화면이 녹화된다(조각마다 어느 쪽인지 기록).
+let more = null;   // 추가 기능(프라이버시·데이터 예산 등) — 아래에서 만든다
 function syncRec() {
   const s = cfg();
   // 대시캠 상태(10초마다, 대시캠에 붙어 있을 때만 옴)가 최근에 왔으면 붙어 있는 것 — '연결' 알림을 놓친 경우(서버 재시작)
   const teleFresh = now() - (state.teleAt || 0) < 90 && (state.teleAt || 0) > (state.camOffAt || 0);
   const camUp = state.camOnline === true || teleFresh;
-  const on = s.liveRec && !!state.agent && camUp;
-  state.recWhy = !s.liveRec ? '관리에서 서버 상시 녹화가 꺼져 있음' : !state.agent ? '폰이 서버에 연결돼 있지 않음' : !camUp ? '폰이 대시캠 Wi-Fi에 붙어 있지 않음(대시캠 상태가 90초 넘게 안 옴)' : '';
+  const priv = more ? more.privacy() : { on: false }, over = !!more && more.overBudget();
+  const on = s.liveRec && !!state.agent && camUp && !priv.on && !over;
+  state.recWhy = !s.liveRec ? '관리에서 서버 상시 녹화가 꺼져 있음' : !state.agent ? '폰이 서버에 연결돼 있지 않음' : !camUp ? '폰이 대시캠 Wi-Fi에 붙어 있지 않음(대시캠 상태가 90초 넘게 안 옴)'
+    : priv.on ? priv.why : over ? '라이브 데이터 월 예산 도달' : '';
+  state.privacy = priv;
   if (on && state.recSideSent !== s.liveRecSide) {
     state.recSideSent = s.liveRecSide; state.liveRear = s.liveRecSide === 'rear';
     sendCmd('', {}, 'live', 30000, { rear: state.liveRear }).then((r) => { if (!r.ok) { state.recSideSent = null; log('녹화 화면 맞추기 실패', r.error || ''); } });
@@ -649,6 +653,8 @@ function pkgDetail(pk, forShare) {
     frames: forShare && pk.share?.blur ? [] : (frames.keptList(pk.id).length ? frames.keptList(pk.id) : frames.list(pk.from - 10, pk.to + 10)),
     plates: forShare && pk.share?.blur ? [] : vision.plateList({ from: pk.from - 10, to: pk.to + 10, limit: 200 }).map((x) => ({ ts: x.ts, plate: x.plate, conf: x.conf, side: x.side, id: forShare ? undefined : x.id })),
     scenes: scene.events(pk.from - 10, pk.to + 10).map((e) => ({ start: e.start, end: e.end, objects: e.objects, caption: e.caption, risk: e.risk })),
+    drive: scene.driveLog(pk.from - 600, pk.to + 600).map((x) => ({ ts: x.ts, caption: x.caption, weather: x.weather, road: x.road, traffic: x.traffic })),
+    hazards: vision.hazards(pk.from - 30, pk.to + 30, track(pk.from - 60, pk.to + 60).map((t) => [t[0], t[1], t[2], t[3]])),
     alerts: forShare ? [] : db.prepare("SELECT * FROM alerts WHERE ts >= ? AND ts <= ? AND type NOT IN ('drive','park','phone','battery','data') ORDER BY ts").all(pk.from - 30, pk.to + 600),
   };
 }
@@ -659,6 +665,7 @@ function familyDeny(role, method, p) {
     if (p === '/' || p === '/index.html' || p === '/family') return 'family';
     if (method === 'GET' && (p === '/api/car' || p === '/api/parks')) return null;
     if (method === 'GET' && p.startsWith('/snaps/') && db.kv.get('parkSpot')?.photo === decodeURIComponent(path.basename(p))) return null;
+    if (method === 'GET' && p.startsWith('/frames/') && db.kv.get('parkSpot')?.photo === 'frame:' + path.basename(p, '.jpg')) return null;   // 주차 사진이 1초 사진일 때
     return 'deny';
   }
   if (p.startsWith('/api/push/') || p === '/sw.js') return null;   // 내 브라우저 알림 구독은 누구나
@@ -681,7 +688,7 @@ function accessLog(user, p) {
 
 // ---------- 라우터 ----------
 const { NEXT } = require('./src/routes/next');
-const routeCtx = () => ({ highlight, guard, scene, frames, vision, telehist, track, tier, garage, PKG, accessLog, alerts, auth, body, cfg, clipGroups, control, dayParam, db, decode, env, evidence, extras, fs, handoffToken, hostOf, http, journal, json, kstDay, log, logs, media, mediamtx, now, num, ops, parseClip, path, pending, pipeline, pkgDetail, readJson, sendCmd, sendConfig, serveFile, settings, snaps, snapshot, sse, state, tunnel, uploading, wpush });
+const routeCtx = () => ({ syncRec, more, highlight, guard, scene, frames, vision, telehist, track, tier, garage, PKG, accessLog, alerts, auth, body, cfg, clipGroups, control, dayParam, db, decode, env, evidence, extras, fs, handoffToken, hostOf, http, journal, json, kstDay, log, logs, media, mediamtx, now, num, ops, parseClip, path, pending, pipeline, pkgDetail, readJson, sendCmd, sendConfig, serveFile, settings, snaps, snapshot, sse, state, tunnel, uploading, wpush });
 let routes = [];
 const STATE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const server = http.createServer(async (req, res) => {
@@ -1007,6 +1014,8 @@ function health() {
 }
 
 const highlight = require('./src/highlight').create({ db, env, cfg, log, vision, scene, frames });
+more = require('./src/more').create({ db, cfg, log, alerts, frames, vision, scene, highlight, mediamtx, journal });
+scene.setHealthHook((ts, h) => more.onHealth(ts, h));
 Object.assign(guard, require('./src/guard').create({ cfg, log, alerts, frames, vision, scene, mediamtx, state, freeBytes: () => media.freeBytes() }));
 // ---------- 주기 작업 ----------
 const safe = (name, f) => () => { try { f(); } catch (e) { log(`${name} 오류`, e.message); } };
@@ -1026,6 +1035,7 @@ const timers = [
   setInterval(safe('디스크 비상 정리', () => guard.disk()), 60e3),
   setInterval(safe('파이프라인 점검', () => { guard.watch().catch((e) => log('점검 오류', e.message)); }), 30e3),
   setInterval(safe('하루 요약', () => { scene.tick().catch((e) => log('하루 요약 오류', e.message)); }), 300e3),
+  setInterval(safe('추가 기능(휴식·주차 사진·데이터·밤 작업)', () => { more.tick().catch((e) => log('추가 기능 오류', e.message)); }), 60e3),
   setInterval(safe('AI 주행 일지', () => { scene.driveTick().catch((e) => log('주행 일지 오류', e.message)); }), 60e3),
   setInterval(safe('서버 녹화 상태', () => syncRec()), 30e3),
   setTimeout(safe('정리', () => { media.retention(); db.maintain(); }), 10000),
