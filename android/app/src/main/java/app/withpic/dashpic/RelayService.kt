@@ -58,6 +58,7 @@ class RelayService : Service() {
     })
     private lateinit var prefs: Prefs
     lateinit var links: Links; private set
+    private lateinit var ble: BleWake
     lateinit var api: CamApi; private set
     private lateinit var gps: GpsTail
     lateinit var clips: ClipSync; private set
@@ -86,6 +87,7 @@ class RelayService : Service() {
         tunnel = Tunnel(prefs, links, meter, ::onCmd)
         clips = ClipSync(this, prefs, api, links, meter) { tunnel.send(it) }
         features = Features(this, prefs, api, links, { clips }) { tunnel.send(it) }
+        ble = BleWake(this, prefs, { links.cam != null }, { how -> Bus.log("블루투스로 Wi-Fi 켜기($how) → 대시캠 Wi-Fi 다시 찾기"); links.kick() }) { tunnel.send(it) }
         clips.onDownloaded = { f -> scope.launch { runCatching { features.onClipDownloaded(f) }.onFailure { Bus.log("사람 감지 오류: ${it.message}") } } }
         runCatching {
             getSystemService(NotificationManager::class.java)
@@ -109,6 +111,7 @@ class RelayService : Service() {
                 lastCam = cam
                 tunnel.send(JSONObject().put("t", "cam").put("online", cam).put("ts", System.currentTimeMillis() / 1000))
             }
+            if (cam) runCatching { ble.camLinked() }
         }
     }
 
@@ -141,6 +144,7 @@ class RelayService : Service() {
         Bus.log(if (intent == null) "중계 시작(시스템 재시작)" else "중계 시작")
 
         links.start()
+        runCatching { ble.start() }.onFailure { Bus.log("블루투스 시작 오류: ${it.message}") }
         keep("터널") { tunnel.run() }
         keep("다운로드") { clips.downloadLoop() }
         keep("업로드") { clips.uploadLoop() }
@@ -238,6 +242,7 @@ class RelayService : Service() {
         stopPhoneGps()
         runCatching { meter.persist() }
         runCatching { tunnel.stop() }
+        runCatching { ble.stop() }
         runCatching { links.stop() }
         scope.cancel()
         wake?.let { w -> runCatching { if (w.isHeld) w.release() } }

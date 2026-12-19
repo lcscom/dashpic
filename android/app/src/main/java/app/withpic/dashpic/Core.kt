@@ -139,6 +139,13 @@ class Prefs(ctx: Context) {
     var carId by str("carId", "")
     var e2eCam by str("e2eCam", "")                  // 7 에뮬레이터 테스트용 가짜 대시캠 주소(디버그 빌드에서만 쓰임)                    // 8 이 폰이 맡은 차(서버가 토큰으로 정함, 표시용)
 
+    // 블루투스로 대시캠 Wi-Fi 켜기(서버 관리 → 폰 동작에서 내려받음)
+    var bleWake by bool("bleWake", true)
+    var bleWakeSteps by str("bleWakeSteps", "")      // BleLogic.parse 형식(btsnoop 학습 결과)
+    var bleName by str("bleName", "")                // 대시캠 블루투스 이름 규칙(정규식, 비우면 70mai/A810…)
+    var bleAddr by str("bleAddr", "")                // 찾은 대시캠 블루투스 주소(자동 기록)
+    var bleGatt by str("bleGatt", "")                // 마지막으로 훑은 GATT 목록(진단용)
+
     private fun str(k: String, d: String) = object : kotlin.properties.ReadWriteProperty<Any?, String> {
         override fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>) = sp.getString(k, d) ?: d
         override fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, value: String) { sp.edit().putString(k, value).apply() }
@@ -182,6 +189,8 @@ data class UiState(
     val probe: List<DiagItem> = emptyList(),
     val probing: Boolean = false,
     val wifiStatus: String = "대기",
+    /** 블루투스로 대시캠 Wi-Fi 켜기 상태 */
+    val ble: String = "대기",
     val nearby: List<String> = emptyList(),
     val needPassword: Boolean = false,
     /** 대시캠이 -6677(인증 필요)로 답함 → 페어링 필요 */

@@ -200,6 +200,9 @@ class Tunnel(
         if (o.has("watchNtfy")) prefs.watchNtfy = o.optString("watchNtfy").take(300).takeIf { it.isEmpty() || it.startsWith("https://") || it.startsWith("http://") } ?: ""
         if (o.has("watchNtfyToken")) prefs.watchNtfyToken = o.optString("watchNtfyToken").take(200)
         if (o.has("watchAfterMin")) prefs.watchAfterMin = o.optLong("watchAfterMin", 10).coerceIn(3, 240)
+        if (o.has("bleWake")) prefs.bleWake = o.optBoolean("bleWake", true)
+        if (o.has("bleWakeSteps")) o.optString("bleWakeSteps").take(4000).let { s -> if (s.isBlank() || BleLogic.parseOrNull(s) != null) { if (s != prefs.bleWakeSteps) Bus.log("블루투스 Wi-Fi 켜는 명령 갱신(${BleLogic.parseOrNull(s)?.size ?: 0}단계)"); prefs.bleWakeSteps = s } }
+        if (o.has("bleName")) prefs.bleName = o.optString("bleName").take(200)
         o.optJSONObject("features")?.let { applyFeatures(it) }
         prefs.managed = true
         val after = listOf(prefs.uploadPolicy, prefs.dailyCapMb, prefs.uploadRearOnNormal, prefs.downloadNormal, prefs.maxLocalGb, prefs.phoneGps, prefs.telemetrySec, prefs.syncLatest, prefs.syncOriginal, prefs.syncRear)

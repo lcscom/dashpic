@@ -234,6 +234,12 @@ function onAgent(o, replay = false) {
       lastSd = sd ?? lastSd;
       break;
     }
+    case 'ble': {      // 블루투스로 대시캠 Wi-Fi 켜기 상태(폰 BleWake)
+      const s = (v, n) => String(v ?? '').slice(0, n);
+      state.ble = { status: s(o.status, 120), addr: s(o.addr, 20), learned: !!o.learned, perm: o.perm !== false, ts: num(o.ts) || now(), at: now(),
+        gatt: Array.isArray(o.gatt) ? o.gatt.slice(0, 80).map((x) => s(x, 160)) : [], notes: Array.isArray(o.notes) ? o.notes.slice(-20).map((x) => s(x, 200)) : [] };
+      break;
+    }
     case 'cam': {      // 대시캠 Wi-Fi 연결 상태(= 대시캠 전원)
       const was = state.camOnline; state.camOnline = !!o.online; if (!o.online) state.camOffAt = now();
       if (!replay) setImmediate(syncRec);

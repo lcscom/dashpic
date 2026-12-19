@@ -327,6 +327,16 @@ const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch 
     r = await req(A, 'PUT', '/api/plates/note', jsonb({ plate: 'x', note: 'y' })); assert.strictEqual(r.code, 400);
     r = await req(A, 'GET', '/api/plates/frequent'); assert(Array.isArray(r.json));
     console.log('OK 녹화 멈춤(프라이버시)·데이터 사용량·운전 점수·카메라 상태·번호판 메모');
+    // 블루투스로 대시캠 Wi-Fi 켜기: 폰 상태 보고 · 켜는 명령 설정이 폰 설정으로 내려감 · 학습 입력 검사
+    send({ t: 'ble', status: '블루투스 연결됨 → 서비스 확인', addr: 'AA:BB:CC:DD:EE:01', learned: false, perm: true, gatt: ['x/y#42(wn)'], notes: ['알림 y 01'] });
+    assert(await until(async () => (await req(A, 'GET', '/api/admin/ble')).json.phone?.addr === 'AA:BB:CC:DD:EE:01', 5000), '폰 블루투스 상태');
+    r = await req(A, 'PUT', '/api/admin/settings', jsonb({ phone: { bleWakeSteps: 'n:fff2;w:fff1:a5 01' } })); assert.strictEqual(r.code, 200);
+    cfgMsg = await until(() => msgs.filter((m) => m.t === 'config').at(-1)?.bleWakeSteps === 'n:fff2; w:fff1:a5 01' && msgs.filter((m) => m.t === 'config').at(-1));
+    assert(cfgMsg && cfgMsg.bleWake === true, '켜는 명령이 폰 설정으로');
+    r = await req(A, 'PUT', '/api/admin/settings', jsonb({ phone: { bleWakeSteps: 'w:fff1' } })); assert.strictEqual(r.code, 400);
+    r = await req(A, 'POST', '/api/admin/ble/learn', { body: Buffer.from('not a btsnoop'), headers: { 'content-type': 'application/octet-stream' } }); assert.strictEqual(r.code, 400);
+    r = await req(A, 'GET', '/api/admin/ble'); assert.strictEqual(r.json.steps, 'n:fff2; w:fff1:a5 01');
+    console.log('OK 블루투스로 Wi-Fi 켜기(상태 보고·켜는 명령 내려보냄·입력 검사)');
     // 설정으로 끄면 녹화 멈춤, 대시캠 끊겨도 멈춤
     send({ t: 'cam', online: false });
     assert(await until(async () => mtxLog.filter((x) => /cam$/.test(x.url)).pop().body.record === false, 15000), '대시캠 끊기면 녹화 멈춤');

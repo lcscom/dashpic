@@ -57,6 +57,19 @@ function create(ctx) {
       if (req.method === 'DELETE') { const who = String(u.searchParams.get('user') || ''); wpush.dropUser(who); return json(res, 200, { ok: auth.removeUser(who) }); }
       return json(res, 405, {});
     }
+    // 블루투스로 대시캠 Wi-Fi 켜기: 폰 상태 + 켜는 명령 학습(btsnoop_hci.log 또는 버그 리포트 zip)
+    if (p === '/api/admin/ble' && req.method === 'GET') { const s = cfg().phone; return json(res, 200, { phone: state.ble || null, on: s.bleWake, steps: s.bleWakeSteps, name: s.bleName, learned: db.kv.get('bleLearned') || null }); }
+    if (p === '/api/admin/ble/learn' && req.method === 'POST') {
+      const buf = await ctx.body(req, 300 << 20);
+      let r; try { r = require('../btsnoop').learn(buf); } catch (e) { return json(res, 400, { error: e.message }); }
+      if (u.searchParams.get('apply') === '1') {
+        if (!r.best) return json(res, 400, { error: '대시캠에 보낸 쓰기·읽기를 찾지 못했습니다 — 공식 앱으로 대시캠에 연결하는 동안 기록했는지 확인', ...r });
+        try { settings.update({ phone: { bleWakeSteps: r.steps } }); } catch (e) { return json(res, 400, { error: e.message, ...r }); }
+        db.kv.set('bleLearned', { at: Math.floor(Date.now() / 1000), addr: r.best.addr, name: r.best.name, n: r.best.steps.length });
+        log('블루투스 켜는 명령 학습', r.best.name || r.best.addr, r.best.steps.length + '단계');
+      }
+      return json(res, 200, { ok: true, ...r });
+    }
     if (p === '/api/admin/settings') {
       if (req.method === 'GET') return json(res, 200, { settings: cfg(), user: auth.user() });
       if (req.method === 'PUT') {

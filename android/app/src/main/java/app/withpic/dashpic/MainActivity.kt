@@ -118,6 +118,7 @@ class MainActivity : ComponentActivity() {
 internal fun requiredPerms(): List<String> = buildList {
     add(Manifest.permission.ACCESS_FINE_LOCATION)
     if (Build.VERSION.SDK_INT >= 33) { add(Manifest.permission.NEARBY_WIFI_DEVICES); add(Manifest.permission.POST_NOTIFICATIONS) }
+    if (Build.VERSION.SDK_INT >= 31) { add(Manifest.permission.BLUETOOTH_SCAN); add(Manifest.permission.BLUETOOTH_CONNECT) }   // 블루투스로 대시캠 Wi-Fi 켜기
 }
 
 /** Android 12+는 정밀 위치만 단독으로 요청하면 요청 자체를 무시한다 → 대략 위치를 함께 요청 */

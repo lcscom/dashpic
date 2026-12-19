@@ -38,6 +38,10 @@ const DEFAULTS = {
     maxLocalGb: 20,
     phoneGps: true,
     telemetrySec: 10,
+    // 블루투스로 대시캠 Wi-Fi 켜기: 폰이 블루투스로 대시캠에 붙으면(또는 Wi-Fi가 안 보이면 찾아서) 켜는 명령을 보냄
+    bleWake: true,
+    bleWakeSteps: '',        // 켜는 명령(관리 → 블루투스 Wi-Fi 켜기에서 btsnoop으로 학습). 비면 연결만 유지
+    bleName: '',             // 대시캠 블루투스 이름 규칙(정규식, 비우면 70mai·A810…)
     // 기능(대시캠 API 조합) — 폰 앱 '기능' 탭과 같은 항목
     features: {
       autoTime: true,                       // 6 대시캠 시계 자동 맞춤
@@ -200,6 +204,9 @@ function validate(s) {
       syncBacklogHours: int(s.phone.syncBacklogHours ?? 3, 0, 48, '거슬러 받을 시간'),
       maxLocalGb: int(s.phone.maxLocalGb, 1, 2000, '폰 저장 상한(GB)'),
       phoneGps: !!s.phone.phoneGps,
+      bleWake: s.phone.bleWake !== false,
+      bleWakeSteps: require('./btsnoop').validateSteps(s.phone.bleWakeSteps ?? ''),
+      bleName: (() => { const v = String(s.phone.bleName ?? '').trim().slice(0, 200); if (v) { try { new RegExp(v, 'i'); } catch { throw new Error('블루투스 이름 규칙(정규식) 오류'); } } return v; })(),
       telemetrySec: int(s.phone.telemetrySec, 3, 600, '대시캠 상태 주기(초)'),
       features: (() => {
         const f = s.phone.features || {};

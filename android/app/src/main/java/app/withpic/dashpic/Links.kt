@@ -140,6 +140,18 @@ class Links(private val ctx: Context, private val prefs: Prefs) {
         clients.forEach { retire(it) }
     }
 
+    /** 블루투스로 대시캠 Wi-Fi를 켰을 때: 백오프를 풀고 몇 초 간격으로 바로 다시 찾는다(켜지는 데 수 초 걸림) */
+    @Suppress("DEPRECATION")
+    fun kick() = main.post {
+        if (!running || cam != null) return@post
+        connFails = 0; nextTryAt = 0
+        if (requesting == null) { lastScanReq = SystemClock.elapsedRealtime(); runCatching { wm.startScan() } }
+        main.removeCallbacks(connectTask)
+        listOf(3_000L, 7_000L, 12_000L, 20_000L, 35_000L).forEach { ms ->
+            main.postDelayed({ if (running && cam == null && requesting == null) { if (ms >= 12_000) runCatching { wm.startScan() }; pickAndConnect() } }, ms)
+        }
+    }
+
     /** 사용자가 비밀번호를 입력했을 때(기본값이 안 맞는 경우에만) */
     fun retryWithPassword(pass: String) {
         main.post {

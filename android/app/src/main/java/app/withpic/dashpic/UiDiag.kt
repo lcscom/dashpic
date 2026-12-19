@@ -74,6 +74,8 @@ internal fun DiagScreen(st: UiState, prefs: Prefs, pad: PaddingValues) {
                 Check(st.running, "중계 서비스", if (st.running) "실행 중" else "꺼짐 — 홈에서 중계를 시작하세요")
                 Check(permsOk, "권한", if (permsOk) "위치·근처 기기·알림 허용됨" else "빠진 권한이 있습니다 — 홈의 할 일에서 허용")
                 Check(if (!st.running) null else st.camLinked, "대시캠 Wi-Fi", if (st.camLinked) "연결됨 · ${prefs.ssid}" else st.wifiStatus)
+                Check(if (!st.running || !prefs.bleWake) null else st.camLinked || st.ble.startsWith("블루투스 연결됨") || st.ble.startsWith("켜는 명령"), "블루투스로 Wi-Fi 켜기",
+                    st.ble + (if (prefs.bleAddr.isNotBlank()) " · ${prefs.bleAddr}" else "") + (if (prefs.bleWakeSteps.isBlank()) " · 켜는 명령 미학습" else ""))
                 Check(if (!st.camLinked) null else st.paired || !st.needPair, "대시캠 인증",
                     when { st.paired -> "페어링 완료"; st.needPair -> "페어링 필요"; else -> "무인증 허용" })
                 Check(if (!st.running) null else st.cellLinked, "LTE", if (st.cellLinked) "모바일 데이터 사용 가능" else "모바일 데이터 없음")
