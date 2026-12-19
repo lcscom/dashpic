@@ -765,7 +765,7 @@ body.saving main { padding-bottom:120px; }
     <div class="trip-grid">
       <section class="card">
         <div class="card-h"><h2><i data-ic="route"></i>경로</h2>
-          <span class="legend" aria-label="속도 색상"><span><i style="background:#3ddc97"></i>~30</span><span><i style="background:#facc15"></i>~60</span><span><i style="background:#fb923c"></i>~90</span><span><i style="background:#f43f5e"></i>90+ km/h</span><span><i style="background:#f43f5e;width:10px;height:10px;border-radius:50%"></i>충격</span><span><i style="background:#f6b94a;width:10px;height:10px;border-radius:50%"></i>주차</span></span>
+          <span class="legend" aria-label="속도 색상"><span><i style="background:#ef4444"></i>막힘 ~20</span><span><i style="background:#fb923c"></i>서행 ~40</span><span><i style="background:#facc15"></i>~70</span><span><i style="background:#22c55e"></i>원활 70+ km/h</span><span><i style="background:#a855f7;width:10px;height:10px;border-radius:50%"></i>충격</span><span><i style="background:#f6b94a;width:10px;height:10px;border-radius:50%"></i>주차</span></span>
         </div>
         <div id="tripMap" class="map" role="region" aria-label="주행 경로 지도"></div>
         <div class="row" style="margin-top:10px"><button class="btn sm" id="nearBtn" aria-pressed="false">이 장소 지난 영상 찾기</button>
@@ -1200,7 +1200,8 @@ const mb = (b) => b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : (b / 1e6).toFixed(0)
 const mmss = (t) => { t = Math.max(0, Math.floor(t || 0)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
 const fin = (v) => v != null && v !== '' && Number.isFinite(+v);
 const kstDay = (ts) => new Date((ts + 9 * 3600) * 1000).toISOString().slice(0, 10);
-const speedColor = (v) => v == null ? '#7a8597' : v < 30 ? '#3ddc97' : v < 60 ? '#facc15' : v < 90 ? '#fb923c' : '#f43f5e';
+// 교통 지도처럼: 막힘 빨강 → 서행 주황 → 보통 노랑 → 원활 초록
+const speedColor = (v) => v == null ? '#7a8597' : v < 20 ? '#ef4444' : v < 40 ? '#fb923c' : v < 70 ? '#facc15' : '#22c55e';
 const KIND = { EV:'충격', PA:'주차', NO:'주행' };
 const LEVEL = { critical:'긴급', warn:'주의', info:'정보' };
 const kv = (rows) => rows.map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('');
@@ -2402,7 +2403,7 @@ async function drawTrack(url) {
   for (const c of clips) {
     if (c.kind === 'NO' || c.ts < pts[0][0] - 60 || c.ts > z[0] + 60) continue;
     const near = pts.reduce((a, p) => Math.abs(p[0] - c.ts) < Math.abs(a[0] - c.ts) ? p : a, pts[0]);
-    L.circleMarker([near[1], near[2]], { radius:9, color:'#fff', weight:2.5, fillColor:c.kind === 'EV' ? '#f43f5e' : '#f6b94a', fillOpacity:1 })
+    L.circleMarker([near[1], near[2]], { radius:9, color:'#fff', weight:2.5, fillColor:c.kind === 'EV' ? '#a855f7' : '#f6b94a', fillOpacity:1 })
       .bindTooltip(`${KIND[c.kind]} ${KST(c.ts)} — 눌러서 재생`).on('click', () => openClip(c)).addTo(tripMarks);
   }
 }
