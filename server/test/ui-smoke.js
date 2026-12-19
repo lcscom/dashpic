@@ -69,6 +69,8 @@ const post = (p, body, type) => new Promise((ok, no) => { const r = http.request
     sdb.prepare('INSERT INTO plates (ts, plate, conf, n, raw, side, file, lat, lon, img) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)').run(t0 + 61, '12가3456', 0.9, 3, '12가3456', 'front', 'cam/2026-12-19_03-00-00-000000.mp4', 37.51, 127.0);
     sdb.prepare('INSERT INTO objs (ts, side, person, car, truck, bus, moto, bike, fv) VALUES (?, ?, 1, 2, 0, 0, 0, 0, 0.45)').run(t0 + 61, 'front');
     sdb.prepare('INSERT INTO pbox (ts, side, plate, x1, y1, x2, y2) VALUES (?, ?, ?, 0.4, 0.5, 0.6, 0.6)').run(t0 + 61.2, 'front', '12가3456');
+    // 1초 사진(영상 없는 t0+100~104)
+    for (let k = 0; k < 5; k++) { const ts = t0 + 100 + k, ki = new Date((ts + 9 * 3600) * 1000).toISOString(); const dd = path.join(DATA, 'frames', ki.slice(0, 10), ki.slice(11, 13)); fs.mkdirSync(dd, { recursive: true }); fs.copyFileSync(path.join(__dirname, 'frame.jpg'), path.join(dd, ts + '.jpg')); }
     sdb.close();
     await page.evaluate((q) => openSim(q, '테스트'), { from: t0 - 5, to: t0 + 130 }); await sleep(1200);
     await page.evaluate(() => simPlay(false));
@@ -107,6 +109,12 @@ const post = (p, body, type) => new Promise((ok, no) => { const r = http.request
     assert(await page.evaluate(() => $('sVR').classList.contains('flip180')), '후방 180° 기본');
     await page.click('#sFlip'); assert(await page.evaluate(() => !$('sVR').classList.contains('flip180') && $('svR').classList.contains('big') === false), '180° 끄기(확대 안 됨)');
     await page.click('#sFlip');
+    // 영상 없는 시각: 1초 사진으로
+    await page.evaluate((t) => simSeek(t), t0 + 102.3); await sleep(400);
+    const ph = await page.evaluate(() => ({ hid: $('sImg').hidden, src: $('sImg').getAttribute('src'), w: $('sImg').naturalWidth, msg: $('sMsg').textContent }));
+    assert(!ph.hid && /\/frames\/.+\/\d{10}\.jpg$/.test(ph.src) && ph.w > 100 && ph.msg.includes('1초 사진'), '1초 사진 표시: ' + JSON.stringify(ph));
+    await page.evaluate((t) => simSeek(t), t0 + 61.2); await sleep(300);
+    assert(await page.evaluate(() => $('sImg').hidden), '영상 있으면 영상');
     if (process.env.UI_SHOT) await page.screenshot({ path: process.env.UI_SHOT });
     await page.evaluate(() => closeSim());
     // 실시간 탭: 새로 인식한 번호판(서버가 SSE로 보냄) → 띠에 나타나고 누르면 그때 영상
@@ -120,7 +128,7 @@ const post = (p, body, type) => new Promise((ok, no) => { const r = http.request
     await page.evaluate(() => document.querySelector('[data-tab="clips"]').click()); await sleep(700);
     await page.evaluate((d) => { $('recDay').value = d; return loadRecDay(); }, new Date((t0 + 60 + 9 * 3600) * 1000).toISOString().slice(0, 10)); await sleep(300);
     if (process.env.UI_SHOT) await page.screenshot({ path: process.env.UI_SHOT.replace('.png', '-recday.png'), clip: { x: 0, y: 0, width: 1280, height: 420 } });
-    assert(await page.$eval('#recDayBar', (e) => e.querySelectorAll('rect').length === 1 && e.querySelectorAll('circle').length === 0), '하루 타임라인');
+    assert(await page.$eval('#recDayBar', (e) => e.querySelectorAll('rect:not([y="46"])').length === 1 && e.querySelectorAll('rect[y="46"]').length === 1 && e.querySelectorAll('circle').length === 0), '하루 타임라인(녹화·1초 사진)');
     await page.evaluate((t) => { const r = $('recDayBar').getBoundingClientRect(); const t0d = Date.parse($('recDay').value + 'T00:00:00+09:00') / 1000;
       $('recDayBar').dispatchEvent(new MouseEvent('click', { clientX: r.left + ((t - t0d) / 86400) * r.width, clientY: r.top + 10, bubbles: true })); }, t0 + 61); await sleep(1200);
     const ks = await page.evaluate(() => ({ on: $('sim').classList.contains('on'), keep: !$('sKeep').hidden, exp: !$('sExport').hidden, title: $('sTitle').textContent }));

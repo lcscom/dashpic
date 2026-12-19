@@ -68,7 +68,7 @@ const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch 
 
 (async () => {
   try {
-    const DA = start('gw', { MEDIAMTX_API: `http://127.0.0.1:${mtx.address().port}`, TILE_UPSTREAM: TILEURL, PORT: String(PA), RTSP_TUNNEL_PORT: '18754', HTTP_TUNNEL_PORT: '18380', GATEWAY_SECRET: SECRET, CAR_HUBS: JSON.stringify({ c2: B }) });
+    const DA = start('gw', { FRAME_SRC: path.join(__dirname, 'sample.mp4'), MEDIAMTX_API: `http://127.0.0.1:${mtx.address().port}`, TILE_UPSTREAM: TILEURL, PORT: String(PA), RTSP_TUNNEL_PORT: '18754', HTTP_TUNNEL_PORT: '18380', GATEWAY_SECRET: SECRET, CAR_HUBS: JSON.stringify({ c2: B }) });
     const DB = start('c2', { PORT: String(PB), RTSP_TUNNEL_PORT: '18755', HTTP_TUNNEL_PORT: '18381', GATEWAY_SECRET: SECRET, CAR_ID: 'c2', BASE_PATH: '/car/c2', PUBLIC_URL: 'https://dashpic.example/car/c2' });
     assert(await until(async () => (await req(A, 'GET', '/healthz', { ck: '' }).catch(() => ({}))).code === 200 && (await req(B, 'GET', '/healthz', { ck: '' }).catch(() => ({}))).code === 200), '서버 시작');
     const code = fs.readFileSync(path.join(DA, 'control/setup-code.txt'), 'utf8').trim();
@@ -197,6 +197,17 @@ const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch 
     assert.strictEqual(recBody.recordFormat, 'fmp4'); assert.strictEqual(recBody.recordSegmentDuration, '60s'); assert(recBody.recordPath.startsWith('/recordings/%path/'));
     assert(mtxLog.filter((x) => /cam2$/.test(x.url)).every((x) => !x.body.record), '후방 경로는 녹화 안 함(A810은 한 화면)');
     r = await req(A, 'GET', '/api/vision/status'); assert.strictEqual(r.json.recording, true);
+    // 1초 사진: 라이브가 오는 동안 원래 크기로 1초마다 쌓임
+    const fNow = Math.floor(Date.now() / 1000);
+    const frs = await until(async () => { const x = await req(A, 'GET', `/api/frames?from=${fNow - 10}&to=${fNow + 60}`); return x.json.length >= 3 ? x.json : null; }, 15000);
+    assert(frs, '1초 사진 쌓임');
+    const fk = new Date((frs[0] + 9 * 3600) * 1000).toISOString();
+    r = await req(A, 'GET', `/frames/${fk.slice(0, 10)}/${fk.slice(11, 13)}/${frs[0]}.jpg`); assert.strictEqual(r.code, 200); assert.strictEqual(r.raw[0], 0xff, 'JPEG');
+    r = await req(A, 'GET', `/frames/${fk.slice(0, 10)}/${fk.slice(11, 13)}/${frs[0]}.jpg`, { ck: '' }); assert.strictEqual(r.code, 401, '사진은 로그인 필요');
+    r = await req(A, 'GET', `/api/frames/day?day=${fk.slice(0, 10)}`); assert(Object.values(r.json).some((n) => n >= 3));
+    r = await req(A, 'GET', `/api/replay?from=${fNow - 10}&to=${fNow + 60}`); assert(r.json.frames.length >= 3, '시뮬레이터에 1초 사진');
+    r = await req(A, 'GET', '/api/vision/status'); assert(r.json.frames.running, JSON.stringify(r.json.frames));
+    console.log('OK 1초 사진(라이브 오는 동안 원래 크기로 쌓기·목록·하루·로그인)');
     // 녹화 조각 두 개(앞 것은 끝난 것) → 목록에 올라감
     const recDir = path.join(DA, 'rec', 'cam'); fs.mkdirSync(recDir, { recursive: true });
     const seg1 = path.join(recDir, '2026-12-19_03-00-00-000000.mp4'), seg2 = path.join(recDir, '2026-12-19_03-01-00-000000.mp4');
@@ -260,6 +271,7 @@ const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch 
     // 설정으로 끄면 녹화 멈춤, 대시캠 끊겨도 멈춤
     send({ t: 'cam', online: false });
     assert(await until(async () => mtxLog.filter((x) => /cam$/.test(x.url)).pop().body.record === false, 15000), '대시캠 끊기면 녹화 멈춤');
+    r = await req(A, 'GET', '/api/vision/status'); assert(!r.json.frames.active, '1초 사진도 멈춤');
     await sleep(1100);
     // 서버 재시작 등으로 '대시캠 연결' 알림을 놓쳐도: 대시캠 상태(텔레메트리)가 오면 녹화 시작
     send({ t: 'telemetry', ts: Math.floor(Date.now() / 1000), data: { getdvrstate: { Result: 0, recordstate: 'recording' } } });

@@ -17,7 +17,7 @@ const DEFAULTS = {
   // 서버 상시 녹화: 폰이 대시캠에 붙어 있는 동안 라이브를 서버가 직접 녹화(폰은 녹화 파일을 올리지 않음)
   liveRec: true, liveRecSide: 'front', liveRecDays: 14, liveRecMaxGb: 200,
   // 인식(서버의 vision 컨테이너): 번호판·차·사람
-  vision: true, visionFps: 2, visionObjects: true, visionPlates: true, plateMinConf: 30, plateDays: 90, followAlert: true, recGapAlert: true, liveRecFetch: 'impact', liveRecKeepImpactS: 120, rearRotate180: true, tailgateKmh: 40, tailgateRatio: 30, pedestrianRatio: 40,
+  vision: true, visionFps: 2, visionObjects: true, visionPlates: true, plateMinConf: 30, plateDays: 90, followAlert: true, recGapAlert: true, liveRecFetch: 'impact', liveRecKeepImpactS: 120, rearRotate180: true, frameGrab: true, frameQuality: 3, frameDays: 7, frameMaxGb: 200, tailgateKmh: 40, tailgateRatio: 30, pedestrianRatio: 40,
   // 폰 앱에 내려보내는 동작 설정
   phone: {
     uploadPolicy: 'events',      // events | all | none
@@ -146,6 +146,10 @@ function validate(s) {
     recGapAlert: s.recGapAlert !== false,
     liveRecFetch: ['impact', 'events', 'none'].includes(s.liveRecFetch) ? s.liveRecFetch : 'impact',
     rearRotate180: s.rearRotate180 !== false,
+    frameGrab: s.frameGrab !== false,
+    frameQuality: int(s.frameQuality ?? 3, 2, 15, '1초 사진 화질(2=최고)'),
+    frameDays: int(s.frameDays ?? 7, 1, 3650, '1초 사진 보존(일)'),
+    frameMaxGb: int(s.frameMaxGb ?? 200, 0, 100000, '1초 사진 용량 상한(GB)'),
     tailgateKmh: int(s.tailgateKmh ?? 40, 10, 200, '앞차 근접 판단 속도(km/h)'),
     tailgateRatio: int(s.tailgateRatio ?? 30, 10, 90, '앞차 근접 너비(%)'),
     pedestrianRatio: int(s.pedestrianRatio ?? 40, 10, 95, '보행자 근접 키(%)'),

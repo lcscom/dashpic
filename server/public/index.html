@@ -17,7 +17,7 @@
 /* 클립 탭: 하루 서버 녹화 타임라인 */
 .rtl { margin-bottom:14px; }
 .rtl .card-h { display:flex; justify-content:space-between; align-items:center; gap:10px; }
-.rtlbar { width:100%; height:44px; display:block; cursor:pointer; border-radius:8px; background:var(--s2); }
+.rtlbar { width:100%; height:58px; display:block; cursor:pointer; border-radius:8px; background:var(--s2); }
 .rtlax { display:flex; justify-content:space-between; font-size:11px; margin-top:4px; }
 /* 실시간 탭: 최근 인식 번호판 */
 .lplates { margin-top:12px; display:flex; gap:10px; align-items:center; min-width:0; }
@@ -55,6 +55,8 @@
 .simvids .sv .svl { position:absolute; left:10px; top:8px; color:#fff; font-size:12px; font-weight:600; background:rgba(0,0,0,.55); padding:2px 8px; border-radius:6px; }
 .simvids .sv .svn { position:absolute; inset:0; display:none; place-items:center; color:#94a3b8; font-size:13px; text-align:center; padding:8px; background:#0b0f17; }
 .simvids .sv.nov .svn { display:grid; }
+.simvids .sv .svimg { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; background:#000; z-index:1; }
+.simvids .sv .svimg + .svl, .simvids .sv.photo .svl { z-index:2; }
 .simvids .sv .svz { position:absolute; right:8px; top:8px; color:#fff; background:rgba(0,0,0,.55); border-radius:6px; font-size:11px; padding:2px 7px; }
 .simvids.zoom { grid-template-columns:1fr; }
 .simvids.zoom .sv { display:none; }
@@ -753,7 +755,7 @@ body.saving main { padding-bottom:120px; }
     </div>
     <div class="card rtl" id="recDayCard" hidden>
       <div class="card-h"><h2><i data-ic="scan"></i>서버 녹화 <small class="mut" id="recDaySum"></small></h2><input type="date" id="recDay" aria-label="서버 녹화 날짜"></div>
-      <svg class="rtlbar" id="recDayBar" viewBox="0 0 1440 44" preserveAspectRatio="none" role="img" aria-label="하루 서버 녹화(눌러서 그 시각 재생)"></svg>
+      <svg class="rtlbar" id="recDayBar" viewBox="0 0 1440 58" preserveAspectRatio="none" role="img" aria-label="하루 서버 녹화(눌러서 그 시각 재생)"></svg>
       <div class="rtlax mut"><span>0시</span><span>6시</span><span>12시</span><span>18시</span><span>24시</span></div>
     </div>
     <div class="mut" id="clipCount" style="margin:-4px 0 12px 2px"></div>
@@ -1080,7 +1082,7 @@ body.saving main { padding-bottom:120px; }
       <button class="btn icon" id="sClose" aria-label="닫기 (Esc)"><i data-ic="x"></i></button>
     </div>
     <div class="simvids" id="sVid">
-      <div class="sv" id="svF" role="button" tabindex="0" aria-label="전방 영상(눌러서 확대)"><video id="sV" playsinline muted></video><div class="bxl" id="bxF"></div><span class="svl">전방</span><span class="svz">확대</span><span class="svn">이 시각 전방 영상 없음</span></div>
+      <div class="sv" id="svF" role="button" tabindex="0" aria-label="전방 영상(눌러서 확대)"><video id="sV" playsinline muted></video><img id="sImg" class="svimg" alt="" hidden><div class="bxl" id="bxF"></div><span class="svl">전방</span><span class="svz">확대</span><span class="svn">이 시각 전방 영상 없음</span></div>
       <div class="sv" id="svR" role="button" tabindex="0" aria-label="후방 영상(눌러서 확대)"><video id="sVR" playsinline muted></video><div class="bxl" id="bxR"></div><span class="svl">후방</span><span class="svz">확대</span><button class="svflip" id="sFlip" aria-pressed="true" title="거꾸로 찍히는 후방을 똑바로">180°</button><span class="svn">이 시각 후방 영상 없음</span></div>
     </div>
     <div class="simbar">
@@ -1818,19 +1820,24 @@ async function loadReport(id) {
 // ======================= 클립 탭: 하루 서버 녹화 =======================
 async function loadRecDay() {
   if (!$('recDay').value) $('recDay').value = kstDay(Math.floor(Date.now() / 1000));
-  const day = $('recDay').value, list = await api('/api/recs/day?day=' + encodeURIComponent(day));
+  const day = $('recDay').value;
+  const [list, fh] = await Promise.all([api('/api/recs/day?day=' + encodeURIComponent(day)), api('/api/frames/day?day=' + encodeURIComponent(day)).catch(() => ({}))]);
   if (!Array.isArray(list)) return;
+  const frN = Object.values(fh || {}).reduce((a, b) => a + b, 0);
   const t0 = Date.parse(day + 'T00:00:00+09:00') / 1000;
   $('recDayCard').hidden = false;
   const mins = Math.round(list.reduce((s, r) => s + r.dur, 0) / 60), pl = list.reduce((s, r) => s + r.plates, 0);
-  $('recDaySum').textContent = list.length ? `${Math.floor(mins / 60)}시간 ${mins % 60}분 · 번호판 ${pl}` : '이날 녹화 없음';
+  $('recDaySum').textContent = (list.length ? `${Math.floor(mins / 60)}시간 ${mins % 60}분 · 번호판 ${pl}` : '이날 녹화 없음') + (frN ? ` · 1초 사진 ${frN.toLocaleString()}장` : '');
   $('recDayBar').innerHTML = [0, 360, 720, 1080].map((x) => `<line x1="${x}" x2="${x}" y1="0" y2="44" stroke="var(--line)"/>`).join('')
     + list.map((r) => `<rect x="${((r.ts - t0) / 60).toFixed(1)}" y="${r.side === 'rear' ? 24 : 6}" width="${Math.max(1, r.dur / 60).toFixed(1)}" height="14" fill="${r.keep ? '#f59e0b' : 'var(--acc)'}" opacity=".9"><title>${esc(KST(r.ts))} ${r.side === 'rear' ? '후방' : '전방'}${r.plates ? ` · 번호판 ${r.plates}` : ''}${r.keep ? ' · 보관' : ''}</title></rect>`).join('')
-    + list.filter((r) => r.plates).map((r) => `<circle cx="${((r.ts - t0) / 60 + r.dur / 120).toFixed(1)}" cy="40" r="2.5" fill="#22d3ee"/>`).join('');
+    + list.filter((r) => r.plates).map((r) => `<circle cx="${((r.ts - t0) / 60 + r.dur / 120).toFixed(1)}" cy="40" r="2.5" fill="#22d3ee"/>`).join('')
+    + Object.entries(fh || {}).map(([h, n]) => `<rect x="${+h * 60}" y="46" width="60" height="10" fill="#a3a3a3" opacity="${Math.max(0.15, Math.min(1, n / 3600)).toFixed(2)}"><title>${+h}시 · 1초 사진 ${n}장</title></rect>`).join('');
   $('recDayBar').onclick = (e) => {
     const rc = $('recDayBar').getBoundingClientRect(), t = t0 + ((e.clientX - rc.left) / rc.width) * 86400;
     const hit = list.find((r) => t >= r.ts - 120 && t <= r.ts + r.dur + 120) || list.reduce((b, r) => (!b || Math.abs(r.ts - t) < Math.abs(b.ts - t) ? r : b), null);
-    if (!hit) return; const at = Math.max(hit.ts, Math.min(t, hit.ts + hit.dur - 1));
+    const hh = String(Math.floor((t - t0) / 3600)).padStart(2, '0');
+    if (!hit && !fh?.[hh]) return;
+    const at = hit && (!fh?.[hh] || Math.abs(t - hit.ts) < 1800) ? Math.max(hit.ts, Math.min(t, hit.ts + hit.dur - 1)) : t;
     openSim({ from:Math.floor(at - 300), to:Math.ceil(at + 900), at:Math.floor(at) }, `서버 녹화 · ${KST(at, true)}`);
   };
 }
@@ -1890,6 +1897,7 @@ async function loadRecStat() {
     + kv('서버 녹화', `${st.recs.n}개 · ${gb(st.recs.bytes)}${st.recs.first ? ` · ${esc(KST(st.recs.first, true))} ~ ${esc(KST(st.recs.last, true))}` : ''}`)
     + kv('인식 작업자', st.workerAlive ? `동작 중 · 대기 ${st.recs.queued || 0}개${st.recs.failed ? ` · 실패 ${st.recs.failed}개` : ''}` : '응답 없음(vision 컨테이너 확인)')
     + kv('번호판', `${st.plates.n}건 · ${st.plates.uniq}대`)
+    + kv('1초 사진', st.frames ? `${st.frames.running ? '● 쌓는 중' : st.frames.active ? '라이브 기다리는 중' : '대기'}${st.frames.lastAgo != null ? ` · 마지막 ${st.frames.lastAgo}초 전` : ''} · ${st.frames.hours}시간분 · ${(st.frames.bytes / 1e9).toFixed(1)}GB${st.frames.first ? ` · ${esc(st.frames.first)}부터` : ''}` : '-')
     + kv('원본 다시 읽기', `대기 ${st.clips?.waiting || 0} · 끝남 ${st.clips?.done || 0}`)
     + (st.lastError ? kv('마지막 오류', esc(st.lastError.error)) : '');
 }
@@ -1931,8 +1939,10 @@ function simDrawTl() {
   let path = ''; let pen = false;
   for (const p of d.gps) { if (p[3] == null) { pen = false; continue; } path += `${pen ? 'L' : 'M'}${X(p[0]).toFixed(1)} ${(70 - (p[3] / vmax) * 56).toFixed(1)}`; pen = true; }
   const clipBands = d.clips.map((c) => ['front', 'rear'].map((s, j) => !c[s]?.server ? '' : `<rect x="${X(c.ts).toFixed(1)}" y="${74 + j * 10}" width="${Math.max(1.5, X(c.ts + simDur(c)) - X(c.ts)).toFixed(1)}" height="7" fill="${c.kind === 'EV' ? EVCOL.EV : c.kind === 'PA' ? EVCOL.PA : 'var(--acc)'}" opacity="${c[s].lite ? .5 : .85}"><title>${KIND[c.kind]} ${s === 'front' ? '전방' : '후방'} ${KST(c.ts)}${c[s].lite ? ' (경량본)' : ''}</title></rect>`).join('')).join('');
+  const fr = d.frames || []; let frBands = ''; let s0 = null, pv = null;
+  for (const x of [...fr, Infinity]) { if (s0 != null && x - pv > 2) { frBands += `<rect x="${X(s0).toFixed(1)}" y="93" width="${Math.max(1.5, X(pv + 1) - X(s0)).toFixed(1)}" height="3" fill="#a3a3a3"><title>1초 사진 ${KST(s0)}~${KST(pv)}</title></rect>`; s0 = null; } if (x === Infinity) break; if (s0 == null) s0 = x; pv = x; }
   const ticks = SIM.ev.map((e) => `<line x1="${X(e.ts).toFixed(1)}" x2="${X(e.ts).toFixed(1)}" y1="6" y2="72" stroke="${e.color}" stroke-width="2" opacity=".9"><title>${esc(KST(e.ts))} ${esc(e.title)}</title></line>`).join('');
-  $('sTl').innerHTML = `<rect x="0" y="0" width="${W}" height="${H}" fill="var(--s2)"/><line x1="0" x2="${W}" y1="70" y2="70" stroke="var(--line)"/>${ticks}<path d="${path}" fill="none" stroke="var(--tx-2)" stroke-width="1.5" vector-effect="non-scaling-stroke"/>${clipBands}<text x="4" y="14" font-size="11" fill="var(--tx-2)">${Math.round(vmax)} km/h</text><text x="${W - 4}" y="81" font-size="9" text-anchor="end" fill="var(--tx-2)">전방</text><text x="${W - 4}" y="91" font-size="9" text-anchor="end" fill="var(--tx-2)">후방</text><line id="sCursor" x1="0" x2="0" y1="0" y2="${H}" stroke="var(--tx)" stroke-width="2" vector-effect="non-scaling-stroke"/>`;
+  $('sTl').innerHTML = `<rect x="0" y="0" width="${W}" height="${H}" fill="var(--s2)"/><line x1="0" x2="${W}" y1="70" y2="70" stroke="var(--line)"/>${ticks}<path d="${path}" fill="none" stroke="var(--tx-2)" stroke-width="1.5" vector-effect="non-scaling-stroke"/>${clipBands}<text x="4" y="14" font-size="11" fill="var(--tx-2)">${Math.round(vmax)} km/h</text><text x="${W - 4}" y="81" font-size="9" text-anchor="end" fill="var(--tx-2)">전방</text><text x="${W - 4}" y="91" font-size="9" text-anchor="end" fill="var(--tx-2)">후방</text>${frBands}<line id="sCursor" x1="0" x2="0" y1="0" y2="${H}" stroke="var(--tx)" stroke-width="2" vector-effect="non-scaling-stroke"/>`;
 }
 function simRenderState(t) {
   const now = simTeleAt(t), g = simGps(t);
@@ -1983,8 +1993,18 @@ function simSetVideo(t, force) {
     msg.push(`${side === 'front' ? '전방' : '후방'}${c[side].rec ? '' : c[side].lite ? ' 720p' : ''}`);
     if (!SIM.kindMsg) SIM.kindMsg = KIND[c.kind];
   }
+  // 영상이 없는 시각엔 1초 사진(원래 크기)으로
+  const fr = SIM.d.frames || [], img = $('sImg');
+  if (!simClipAt(t, 'front') && fr.length) {
+    const i = bsearch(fr, t, (x) => x), k = [fr[i], fr[i + 1]].filter((x) => x != null && Math.abs(x - t) <= 1.5).sort((a, b) => Math.abs(a - t) - Math.abs(b - t))[0];
+    if (k != null) {
+      const url = '/frames/' + new Date((k + 9 * 3600) * 1000).toISOString().slice(0, 13).replace('T', '/') + '/' + k + '.jpg';
+      if (img.dataset.k !== String(k)) { img.src = url; img.dataset.k = String(k); }
+      img.hidden = false; $('svF').classList.remove('nov'); $('svF').classList.add('photo'); any = true; msg.push('전방 1초 사진');
+    } else { img.hidden = true; $('svF').classList.remove('photo'); }
+  } else { img.hidden = true; $('svF').classList.remove('photo'); }
   const c0 = simClipAt(t, 'front') || simClipAt(t, 'rear');
-  $('sMsg').textContent = any ? `${simKind(c0)} · ${msg.join(' + ')}` : '이 시각 영상 없음';
+  $('sMsg').textContent = any ? `${c0 ? simKind(c0) + ' · ' : ''}${msg.join(' + ')}` : '이 시각 영상 없음';
 }
 function simMaster() {   // 시계를 맡을 영상: 재생 중인 전방, 없으면 후방
   for (const side of ['front', 'rear']) { const cu = SIM.cur[side], v = $(SIMV[side]); if (cu && !cu.bad && !v.paused && v.readyState >= 2) return cu.c.ts + v.currentTime; }
@@ -2035,6 +2055,7 @@ async function openSim(q, title) {
   d.clips.sort((a, b) => a.ts - b.ts);
   SIM.d = d; SIM.durs = {}; SIM.cur = { front:null, rear:null }; SIM.lastState = 0; SIM.bad = new Set();
   const ts = [...d.gps.map((p) => p[0]), ...d.clips.map((c) => c.ts)];
+  if ((d.frames || []).length) ts.push(d.frames[0], d.frames.at(-1));
   SIM.t0 = ts.length ? Math.max(d.from, Math.min(...ts) - 5) : d.from; SIM.t1 = ts.length ? Math.min(d.to, Math.max(...ts, ...d.clips.map((c) => c.ts + (c.dur || 60))) + 5) : d.to;
   SIM.ev = [
     ...d.clips.filter((c) => c.kind === 'EV' || c.kind === 'PA').map((c) => ({ ts:c.ts, title:`${KIND[c.kind]} 녹화`, color:EVCOL[c.kind] })),
@@ -2055,7 +2076,7 @@ async function openSim(q, title) {
   setTimeout(() => SIM.map.invalidateSize(), 50);
   $('sEvents').innerHTML = SIM.ev.map((e) => `<div class="kv" data-t="${e.ts}"><span><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${e.color};margin-right:6px"></i>${esc(KST(e.ts))}</span><span>${e.plate ? `<img src="/plates-img/${+e.plate.id}.jpg" alt="" loading="lazy" style="height:20px;vertical-align:middle;margin-right:6px;border-radius:3px">` : ''}${esc(e.title)}</span></div>`).join('') || '<div class="mut">이벤트 없음</div>';
   $('sEvents').querySelectorAll('[data-t]').forEach((el) => el.onclick = () => simSeek(+el.dataset.t - 5));
-  $('sMsg').textContent = `${d.gps.length ? '' : '위치 기록 없음 · '}${(d.recs || []).length ? `서버 녹화 ${d.recs.length}조각 · ` : ''}영상 전방 ${d.clips.filter((c) => c.front?.server).length} · 후방 ${d.clips.filter((c) => c.rear?.server).length}개 · 번호판 ${(d.plates || []).length} · 이벤트 ${SIM.ev.length}개`;
+  $('sMsg').textContent = `${d.gps.length ? '' : '위치 기록 없음 · '}${(d.recs || []).length ? `서버 녹화 ${d.recs.length}조각 · ` : ''}${(d.frames || []).length ? `1초 사진 ${d.frames.length}장 · ` : ''}영상 전방 ${d.clips.filter((c) => c.front?.server).length} · 후방 ${d.clips.filter((c) => c.rear?.server).length}개 · 번호판 ${(d.plates || []).length} · 이벤트 ${SIM.ev.length}개`;
   simKeepUi(); applyFlip(); SIM.cfgTail = (d.tailgateRatio || 30) / 100;
   simDrawTl(); simSeek(q.at ? +q.at : SIM.t0);
   cancelAnimationFrame(SIM.raf); SIM.last = 0; SIM.raf = requestAnimationFrame(simTick);
@@ -2562,6 +2583,10 @@ const SECTIONS = {
   ],
   secRec: [
     ['liveRec', '서버 상시 녹화', 'bool', null, '켜면 폰은 녹화 파일을 올리지 않고, 서버가 라이브 화면을 그대로 1분씩 녹화합니다(LTE로 라이브가 계속 흐름). 원본이 필요하면 클립에서 \'폰에서 가져오기\'.'],
+    ['frameGrab', '1초 사진 쌓기', 'bool', null, '라이브가 서버로 오는 동안 화면을 원래 크기 그대로 1초에 한 장씩 JPEG로 저장합니다(영상 녹화와 별도).'],
+    ['frameQuality', '1초 사진 화질 (2=최고 ~ 15)', 'number', null, '2~3이면 거의 원본. 숫자가 클수록 작고 흐려집니다. 1080p 기준 화질 3이면 장당 약 0.3~0.5MB(시간당 1~2GB).', { min:2, max:15 }],
+    ['frameDays', '1초 사진 보존 (일)', 'number', null, null, { min:1, max:3650 }],
+    ['frameMaxGb', '1초 사진 용량 상한 (GB, 0=무제한)', 'number', null, '넘으면 오래된 시간부터 지웁니다.', { min:0, max:100000 }],
     ['liveRecSide', '녹화할 화면', 'select', [['front', '전방'], ['rear', '후방']], 'A810 라이브는 한 번에 한 화면만 나옵니다. 웹에서 반대쪽 라이브를 보는 동안은 그 화면이 녹화됩니다.'],
     ['liveRecDays', '서버 녹화 보존 (일)', 'number', null, null, { min:1, max:3650 }],
     ['liveRecMaxGb', '서버 녹화 용량 상한 (GB, 0=무제한)', 'number', null, '넘으면 오래된 것부터 지웁니다.', { min:0, max:100000 }],

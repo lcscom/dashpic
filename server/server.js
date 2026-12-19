@@ -58,6 +58,7 @@ const telehist = require('./src/telehist').create({ db });
 const tiles = require('./src/tiles').create({ env, cfg, log, version: PKG.version });
 const garage = env.BASE_PATH ? null : require('./src/garage').create({ db, env, cfg, control, log });
 const mediamtx = require('./src/mediamtx').create({ env, log });
+const frames = require('./src/frames').create({ env, cfg, log });
 const vision = require('./src/vision').create({ db, env, cfg, log, alerts, broadcast,
   clipFile: (n) => { const c = db.prepare('SELECT on_server FROM clips WHERE name = ?').get(n); const f = c?.on_server ? media.fileOf(n) : null; return f && fs.existsSync(f) ? f : null; } });
 const snaps = require('./src/snaps').create({ db, env, log });
@@ -81,7 +82,7 @@ settings.onChange((s, prev) => {
   syncHost(s);
   if (s.webrtcHosts !== prev.webrtcHosts) mediamtx.setWebrtcHosts(webrtcHosts(s));
   if (s.livePath !== prev.livePath || s.livePath2 !== prev.livePath2) mediamtx.apply(s);
-  if (s.liveRec !== prev.liveRec || s.liveRecSide !== prev.liveRecSide) { state.recSideSent = null; syncRec(); }
+  if (s.liveRec !== prev.liveRec || s.liveRecSide !== prev.liveRecSide || s.frameGrab !== prev.frameGrab) { state.recSideSent = null; syncRec(); }
   if (JSON.stringify(s.phone) !== JSON.stringify(prev.phone) || s.liveRec !== prev.liveRec || ['watchNtfyUrl', 'watchNtfyToken', 'watchAfterMin', 'ntfyUrl', 'ntfyToken'].some((k) => s[k] !== prev[k])) sendConfig();
 });
 const resetTimer = control.watchResetAdmin(() => { const code = auth.resetAdmin(); log('관리자 초기화 — 새 설정 코드 발급', code); });
@@ -134,6 +135,7 @@ function syncRec() {
   }
   if (!on) { state.recSideSent = null; state.recSince = null; } else state.recSince = state.recSince || now();
   mediamtx.setRecording(on, s).catch(() => {});
+  frames.setActive(on && s.frameGrab);   // 1초 사진: 서버 녹화와 같은 조건(폰이 대시캠에 붙어 라이브가 올 때)
   // 녹화 끊김: 녹화 중인데 3분 넘게 새 조각이 안 써지면(폰 LTE 끊김·대시캠 라이브 꺼짐 등) 알림
   if (on && s.recGapAlert && now() - state.recSince > 240) {
     const age = vision.lastWriteAge();
@@ -661,7 +663,7 @@ function accessLog(user, p) {
 
 // ---------- 라우터 ----------
 const { NEXT } = require('./src/routes/next');
-const routeCtx = () => ({ vision, telehist, track, tier, garage, PKG, accessLog, alerts, auth, body, cfg, clipGroups, control, dayParam, db, decode, env, evidence, extras, fs, handoffToken, hostOf, http, journal, json, kstDay, log, logs, media, mediamtx, now, num, ops, parseClip, path, pending, pipeline, pkgDetail, readJson, sendCmd, sendConfig, serveFile, settings, snaps, snapshot, sse, state, tunnel, uploading, wpush });
+const routeCtx = () => ({ frames, vision, telehist, track, tier, garage, PKG, accessLog, alerts, auth, body, cfg, clipGroups, control, dayParam, db, decode, env, evidence, extras, fs, handoffToken, hostOf, http, journal, json, kstDay, log, logs, media, mediamtx, now, num, ops, parseClip, path, pending, pipeline, pkgDetail, readJson, sendCmd, sendConfig, serveFile, settings, snaps, snapshot, sse, state, tunnel, uploading, wpush });
 let routes = [];
 const STATE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const server = http.createServer(async (req, res) => {
@@ -995,6 +997,7 @@ const timers = [
   setInterval(safe('DB 정비', () => db.maintain()), 24 * 3600e3),
   setInterval(safe('서버 녹화 목록', () => vision.scan()), 20e3),
   setInterval(safe('서버 녹화 정리', () => vision.retention()), 3600e3),
+  setInterval(safe('1초 사진 정리', () => frames.retention()), 3600e3),
   setInterval(safe('서버 녹화 상태', () => syncRec()), 30e3),
   setTimeout(safe('정리', () => { media.retention(); db.maintain(); }), 10000),
   resetTimer,
@@ -1003,6 +1006,7 @@ const timers = [
 // ---------- 종료(SIGTERM: docker stop / 업데이트) ----------
 let stopping = false;
 function shutdown(sig) {
+  try { frames.stop(); } catch {}
   if (stopping) return;
   stopping = true;
   log('종료 신호', sig, '— 연결 정리 후 종료');

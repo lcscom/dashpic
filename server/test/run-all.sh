@@ -24,6 +24,7 @@ run e2e10 env E2E10_PORT=8399 E2E10_DATA="$T/dp10" node test/e2e10.js .     # 5�
 run ui-smoke env UI_PORT=8499 UI_DATA="$T/ui" node test/ui-smoke.js .       # 실제 크롬으로 화면 오류(없으면 건너뜀)
 mkdir -p "$T/rt" && run retention node --no-warnings test/retention.js "$T/rt"
 mkdir -p "$T/vu" && run vision-unit node --no-warnings test/vision-unit.js "$T/vu"   # 인식 결과: 경계 중복·내 차·따라오는 차·충격 알림·보존
+mkdir -p "$T/fu" && run frames-unit node --no-warnings test/frames-unit.js "$T/fu"   # 1초 사진: 원래 크기·1초 간격·폴더·보존·재연결
 [ $FAIL = 0 ] || { echo "---- 실패한 묶음의 서버 로그(끝부분) ----"; tail -n 40 "$T"/*.log; }
 rm -rf "$T"
 exit $FAIL

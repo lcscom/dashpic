@@ -3,7 +3,9 @@
 logLevel: info
 api: yes
 apiAddress: :9997
-rtsp: no
+# RTSP: 컨테이너 내부망에서만(포트를 호스트에 열지 않음) — hub가 1초 사진을 뜨려고 cam을 읽는다
+rtsp: yes
+rtspAddress: :8554
 rtmp: no
 # WebRTC: 지연 1초 안쪽. 같은 망(또는 8189 포트 포워딩)에서만 영상이 이어진다 → 웹은 실패하면 HLS로 자동 전환
 webrtc: yes

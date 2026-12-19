@@ -45,6 +45,20 @@ function create(ctx) {
       const q = u.searchParams;
       return json(res, 200, vision.plateList({ q: q.get('q') || '', from: num(q.get('from')), to: num(q.get('to')), limit: Math.max(1, Math.min(1000, Math.floor(num(q.get('limit')) || 200))), group: q.get('group') === '1', fuzzy: q.get('fuzzy') === '1' }));
     }
+    // ---------- 1초 사진 ----------
+    if (p.startsWith('/frames/') && req.method === 'GET') {
+      const f = ctx.frames.resolve(decode(p.slice(8)));
+      return f ? sendFile(req, res, f, 'private, max-age=604800') : json(res, 404, {});
+    }
+    if (p === '/api/frames' && req.method === 'GET') {
+      const from = num(u.searchParams.get('from')), to = num(u.searchParams.get('to'));
+      if (!from || !to || to <= from || to - from > 12 * 3600) return json(res, 400, { error: 'from·to(초, 12시간 이내)' });
+      return json(res, 200, ctx.frames.list(from, to));
+    }
+    if (p === '/api/frames/day' && req.method === 'GET') {
+      const d = ctx.frames.day(String(u.searchParams.get('day') || ''));
+      return d ? json(res, 200, d) : json(res, 400, { error: 'day=YYYY-MM-DD' });
+    }
     if (p === '/api/recs/day' && req.method === 'GET') {
       const d = vision.day(String(u.searchParams.get('day') || ''));
       return d ? json(res, 200, d) : json(res, 400, { error: 'day=YYYY-MM-DD' });
@@ -93,7 +107,7 @@ function create(ctx) {
     }
     if ((m = /^\/api\/plates\/(\d+)$/.exec(p)) && req.method === 'DELETE') return json(res, 200, { ok: vision.removePlate(+m[1]) > 0 });
     if (p === '/api/vision/status') {
-      const st = vision.stats(), recording = !!ctx.mediamtx?.recording?.();
+      const st = vision.stats(), recording = !!ctx.mediamtx?.recording?.(), fr = ctx.frames.status();
       const mtx = recording ? await ctx.mediamtx.pathInfo('cam') : null;
       const age = vision.lastWriteAge();
       // 왜 녹화·인식이 안 되는지 한 줄씩
@@ -104,9 +118,10 @@ function create(ctx) {
         else if (mtx && !mtx.ready) why.push('대시캠 라이브를 아직 못 받음(폰 → 대시캠 RTSP 연결 중이거나 실패: 폰 앱 진단·라이브 경로 확인)');
         if (age > 180) why.push(Number.isFinite(age) ? `녹화 파일이 ${Math.round(age / 60)}분째 안 써짐(녹화 폴더 권한 또는 라이브 끊김)` : '녹화 파일이 아직 하나도 없음');
       }
+      if (fr.active && (fr.lastAgo == null || fr.lastAgo > 30)) why.push(`1초 사진이 안 쌓임${fr.error ? ': ' + fr.error : '(라이브를 기다리는 중)'}`);
       if (cfg().vision && !st.workerAlive) why.push('인식 작업자(vision 컨테이너)가 응답 없음 — VM에서 sudo dashpic status 로 vision이 running인지 확인');
       if (st.recs.queued > 30) why.push(`분석이 밀림(대기 ${st.recs.queued}개) — CPU가 부족하면 관리에서 '번호판 분석 장수'를 낮추세요`);
-      return json(res, 200, { ...st, recording, mtx, lastWriteAge: Number.isFinite(age) ? Math.round(age) : null, why });
+      return json(res, 200, { ...st, frames: fr, recording, mtx, lastWriteAge: Number.isFinite(age) ? Math.round(age) : null, why });
     }
     if (p === '/api/replay') {
       let from = num(u.searchParams.get('from')), to = num(u.searchParams.get('to'));
@@ -125,7 +140,7 @@ function create(ctx) {
       const clips = clipGroups('ts >= ? AND ts < ?', [from - 60, to]).filter((c) => c.front?.server || c.rear?.server || c.front?.phone || c.rear?.phone).sort((a, b) => a.ts - b.ts);
       const harsh = require('../telehist').harsh(pts, { speeding: cfg().replaySpeedKmh || 0 });
       const plates = vision.plateList({ from, to, limit: 1000 }).reverse();
-      return json(res, 200, { from, to, gps: pts, tele: telehist.range(from, to), events, snaps: snapsIn, clips, harsh, recs: vision.list(from, to), plates, objs: vision.objsRange(from, to), boxes: vision.boxRange(from, to), hazards: vision.hazards(from, to, pts), tailgateRatio: cfg().tailgateRatio });
+      return json(res, 200, { from, to, gps: pts, tele: telehist.range(from, to), events, snaps: snapsIn, clips, harsh, recs: vision.list(from, to), plates, objs: vision.objsRange(from, to), boxes: vision.boxRange(from, to), hazards: vision.hazards(from, to, pts), tailgateRatio: cfg().tailgateRatio, frames: ctx.frames.list(from, to) });
     }
     if (p === '/api/camverify') return json(res, 200, db.kv.get('camVerify') || { ts: 0, items: [] });
     // ---------- 3차: 주차·주행 기록 ----------
