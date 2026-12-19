@@ -13,6 +13,7 @@
 <script src="/vendor/leaflet.js"></script>
 <script src="/vendor/hls.min.js"></script>
 <style>
+[data-theme="dark"] .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.92) contrast(.9) saturate(.6); }
 :root {
   color-scheme: dark;
   --bg:#0a0d12; --bg-2:#0d1117; --s1:#11151c; --s2:#161b23; --s3:#1d232d; --line:#20262f; --line-2:#2c3441;
@@ -802,6 +803,11 @@ body.saving main { padding-bottom:120px; }
           </div>
         </section>
 
+        <section class="card as" id="secMap" data-ic="route" data-nav="지도">
+          <button class="as-h" aria-expanded="false"><span class="as-ic"><i data-ic="route"></i></span><span class="as-t">지도<small>API 키 없는 OpenStreetMap 타일 · 서버 캐시</small></span><span class="as-chev"><i data-ic="chevDown"></i></span></button>
+          <div class="as-b"><div class="form"></div></div>
+        </section>
+
         <section class="card as" id="as-cars" data-ic="route" data-nav="차량">
           <button class="as-h" aria-expanded="false"><span class="as-ic"><i data-ic="route"></i></span><span class="as-t">차량<small>차가 여러 대면 차마다 따로 도는 서버(라이브·기능 전부)를 이 화면이 묶습니다</small></span><span class="as-chev"><i data-ic="chevDown"></i></span></button>
           <div class="as-b"><div class="form" id="secCar"></div>
@@ -1067,7 +1073,8 @@ const mq = window.matchMedia ? matchMedia('(prefers-color-scheme: light)') : nul
 let themePref = store.get('dp.theme') || 'auto';
 const effTheme = () => themePref === 'auto' ? (mq && mq.matches ? 'light' : 'dark') : themePref;
 const tileLayers = [];
-const tileUrl = () => `https://{s}.basemaps.cartocdn.com/${effTheme() === 'light' ? 'light_all' : 'dark_all'}/{z}/{x}/{y}{r}.png`;
+// 지도: API 키 없는 OpenStreetMap 타일을 이 서버가 중계·캐시(/tiles). 어두운 테마는 CSS로 색 반전
+const tileUrl = () => '/tiles/{z}/{x}/{y}.png';
 function applyTheme() {
   const t = effTheme();
   document.documentElement.dataset.theme = t;
@@ -1082,7 +1089,7 @@ if (mq) (mq.addEventListener ? mq.addEventListener('change', applyTheme) : mq.ad
 
 function makeMap(id) {
   const m = L.map(id, { zoomControl:true, attributionControl:true }).setView([37.5665, 126.978], 12);
-  const t = L.tileLayer(tileUrl(), { maxZoom:19, subdomains:'abcd', attribution:'© OpenStreetMap © CARTO' }).addTo(m);
+  const t = L.tileLayer(tileUrl(), { maxZoom:19, attribution:'© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors' }).addTo(m);
   tileLayers.push(t);
   return m;
 }
@@ -2113,6 +2120,9 @@ const SECTIONS = {
   secRetain: [
     ['retainDaysNormal', '일반 클립 보존 (일)', 'number', null, null, { min:1, max:3650 }], ['retainDaysEvent', '충격·주차 클립 보존 (일)', 'number', null, null, { min:1, max:3650 }],
     ['retainDaysGps', '위치 기록 보존 (일)', 'number', null, null, { min:1, max:36500 }], ['maxClipsGb', '클립 전체 용량 상한 (GB, 0=무제한)', 'number', null, null, { min:0, max:100000 }],
+  ],
+  secMap: [
+    ['mapCacheMb', '지도 캐시 상한 (MB)', 'number', null, 'OpenStreetMap 타일(API 키 없음)을 서버가 받아 7일 이상 보관합니다. 넘으면 오래 안 본 것부터 지웁니다.', { min:50, max:100000 }],
   ],
   secCar: [['carName', '이 차 이름', 'text', null, '차가 여러 대일 때 위의 차 고르기에 보입니다.']],
   secLogbook: [

@@ -45,6 +45,14 @@ const s3 = http.createServer((q, s) => {
   });
 }).listen(0);
 const S3URL = `http://127.0.0.1:${s3.address().port}`;
+// ---- 가짜 타일 서버(OSM 대신): 요청 헤더 기록, ETag 조건부 요청엔 304
+const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a00f0000000049454e44ae426082', 'hex');
+const tileLog = [];
+const tilesrv = http.createServer((q, s) => { tileLog.push({ url: q.url, ua: q.headers['user-agent'], inm: q.headers['if-none-match'] });
+  if (q.url.startsWith('/9/')) { s.statusCode = 429; return s.end('slow down'); }
+  if (q.headers['if-none-match'] === '"t1"') { s.statusCode = 304; return s.end(); }
+  s.writeHead(200, { 'content-type': 'image/png', etag: '"t1"', 'cache-control': 'max-age=60' }); s.end(PNG); }).listen(0);
+const TILEURL = `http://127.0.0.1:${tilesrv.address().port}/{z}/{x}/{y}.png`;
 
 const procs = [];
 function start(name, extra) {
@@ -53,11 +61,11 @@ function start(name, extra) {
   const logf = fs.createWriteStream(path.join(DATA, name + '.log')); p.stdout.pipe(logf); p.stderr.pipe(logf);
   procs.push(p); return dir;
 }
-const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch {} s3.close(); };
+const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch {} s3.close(); tilesrv.close(); };
 
 (async () => {
   try {
-    const DA = start('gw', { PORT: String(PA), RTSP_TUNNEL_PORT: '18754', HTTP_TUNNEL_PORT: '18380', GATEWAY_SECRET: SECRET, CAR_HUBS: JSON.stringify({ c2: B }) });
+    const DA = start('gw', { TILE_UPSTREAM: TILEURL, PORT: String(PA), RTSP_TUNNEL_PORT: '18754', HTTP_TUNNEL_PORT: '18380', GATEWAY_SECRET: SECRET, CAR_HUBS: JSON.stringify({ c2: B }) });
     const DB = start('c2', { PORT: String(PB), RTSP_TUNNEL_PORT: '18755', HTTP_TUNNEL_PORT: '18381', GATEWAY_SECRET: SECRET, CAR_ID: 'c2', BASE_PATH: '/car/c2', PUBLIC_URL: 'https://dashpic.example/car/c2' });
     assert(await until(async () => (await req(A, 'GET', '/healthz', { ck: '' }).catch(() => ({}))).code === 200 && (await req(B, 'GET', '/healthz', { ck: '' }).catch(() => ({}))).code === 200), '서버 시작');
     const code = fs.readFileSync(path.join(DA, 'control/setup-code.txt'), 'utf8').trim();
@@ -65,6 +73,21 @@ const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch 
     cookie = r.h['set-cookie'][0].split(';')[0];
     const tokA = kvOf(DA, 'agentToken');
     const H = { authorization: 'Bearer ' + tokA };
+
+    // ---------------- 지도 타일(API 키 없음, 서버 중계·캐시) ----------------
+    r = await req(A, 'GET', '/tiles/5/27/12.png', { ck: '' });
+    assert.strictEqual(r.code, 200, '로그인 없이(공유 화면도 지도)'); assert(r.raw.equals(PNG)); assert.strictEqual(r.h['x-tile-cache'], 'miss');
+    assert(/^DashPic\/\S+ \(self-hosted dashcam viewer; \+https:\/\/github\.com\/lcscom\/dashpic\)$/.test(tileLog[0].ua), '앱을 밝히는 User-Agent(OSM 정책): ' + tileLog[0].ua);
+    r = await req(A, 'GET', '/tiles/5/27/12.png', { ck: '' }); assert.strictEqual(r.h['x-tile-cache'], 'hit'); assert.strictEqual(tileLog.length, 1, '7일 안에는 다시 받지 않음');
+    const meta = path.join(DA, 'tilecache/5/27/12.png.json'), mj = JSON.parse(fs.readFileSync(meta, 'utf8'));
+    assert(mj.expires - Date.now() > 6.9 * 86400e3, '최소 7일 보관(서버가 60초라고 해도)');
+    fs.writeFileSync(meta, JSON.stringify({ ...mj, expires: 1 }));   // 만료시키면 조건부 요청
+    r = await req(A, 'GET', '/tiles/5/27/12.png', { ck: '' }); assert.strictEqual(r.code, 200); assert.strictEqual(tileLog.at(-1).inm, '"t1"', 'ETag로 조건부 요청'); assert(r.raw.equals(PNG));
+    const twice = await Promise.all([req(A, 'GET', '/tiles/6/1/1.png', { ck: '' }), req(A, 'GET', '/tiles/6/1/1.png', { ck: '' })]);
+    assert(twice.every((x) => x.code === 200)); assert.strictEqual(tileLog.filter((t) => t.url === '/6/1/1.png').length, 1, '동시에 봐도 한 번만 받음');
+    r = await req(A, 'GET', '/tiles/9/1/1.png', { ck: '' }); assert.strictEqual(r.code, 502, '타일 서버 거절 → 502');
+    for (const bad of ['/tiles/20/1/1.png', '/tiles/3/8/1.png', '/tiles/a/1/1.png', '/tiles/5/1/1.png.json']) { r = await req(A, 'GET', bad, { ck: '' }); assert.strictEqual(r.code, 404, bad); }
+    console.log('OK 지도 타일(키 없음·로그인 없이·User-Agent·7일 캐시·조건부 요청·동시 요청 합치기·입력 검사)');
 
     // ---------------- 1 명령 검증표 ----------------
     const msgs = [];

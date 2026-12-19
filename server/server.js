@@ -54,6 +54,7 @@ const media = require('./src/media').create({ db, env, cfg, log, broadcast });
 const auth = require('./src/auth').create({ db, settings, env, log });
 const control = require('./src/control').create({ env, log });
 // 5차 8 관문(첫 차 허브만). 차 허브(BASE_PATH 있음)는 다른 차를 묶지 않는다
+const tiles = require('./src/tiles').create({ env, cfg, log, version: PKG.version });
 const garage = env.BASE_PATH ? null : require('./src/garage').create({ db, env, cfg, control, log });
 const mediamtx = require('./src/mediamtx').create({ env, log });
 const snaps = require('./src/snaps').create({ db, env, log });
@@ -400,7 +401,7 @@ function cspFor(file) {
   const hashes = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => `'sha256-${crypto.createHash('sha256').update(m[1]).digest('base64')}'`);
   const csp = [
     "default-src 'self'", `script-src 'self' ${hashes.join(' ')}`.trim(), "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob: https://*.basemaps.cartocdn.com", "media-src 'self' blob:", "worker-src 'self' blob:",
+    "img-src 'self' data: blob:", "media-src 'self' blob:", "worker-src 'self' blob:",
     "connect-src 'self'", "font-src 'self' data:", "object-src 'none'", "base-uri 'none'", "form-action 'self'",
     "frame-ancestors 'none'", "manifest-src 'self'",
   ].join('; ');
@@ -626,6 +627,9 @@ const server = http.createServer(async (req, res) => {
     let u; try { u = new URL(req.url, 'http://x'); } catch { throw new HttpError(400, '잘못된 주소'); }
     p = u.pathname;
     if (p === '/healthz') { const h = health(); return json(res, h.ok ? 200 : 503, h); }   // DB가 안 되면 503(도커 헬스체크가 재시작)
+
+    // 지도 타일(API 키 없음, OSM을 서버가 중계·캐시) — 공유 링크 화면도 쓰므로 로그인 없이
+    if (p.startsWith('/tiles/') && req.method === 'GET') return await tiles.handle(req, res, p);
 
     // 5차 8 다른 차의 폰(업로드) → 그 차 허브로
     const gm = garage && garage.match(p);

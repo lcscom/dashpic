@@ -71,6 +71,7 @@ const DEFAULTS = {
   s3Endpoint: '', s3Region: 'auto', s3Bucket: '', s3Prefix: 'dashpic', s3Key: '', s3Secret: '',
   restoreCheckDow: 0,     // 복원 점검 요일(0=일 … 6=토, -1=끔)
   // 5차 6 클립 저장 계층화: 이 날수보다 오래된 원본을 NAS 폴더나 S3로 옮김(S3는 외부 사본 암호로 암호화)
+  mapCacheMb: 500,        // 지도: API 키 없는 OpenStreetMap 타일을 서버가 중계·캐시하는 용량 상한
   carName: '내 차',        // 5차 8 이 허브가 맡은 차 이름(차가 여러 대일 때 표시)
   // 5차 9 업무용승용차 운행기록부
   logbookCorp: '', logbookBizNo: '', logbookCarType: '', logbookPlate: '', logbookDept: '', logbookUser: '', odoBaseKm: 0, odoBaseDay: '',
@@ -172,6 +173,7 @@ function validate(s) {
     s3Prefix: String(s.s3Prefix ?? '').trim().replace(/[^\w./-]/g, '').slice(0, 100),
     s3Key: String(s.s3Key ?? '').trim().slice(0, 200), s3Secret: String(s.s3Secret ?? '').trim().slice(0, 200),
     restoreCheckDow: int(s.restoreCheckDow ?? 0, -1, 6, '복원 점검 요일'),
+    mapCacheMb: int(s.mapCacheMb ?? 500, 50, 100000, '지도 캐시(MB)'),
     carName: String(s.carName ?? '내 차').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 30) || '내 차',
     ...Object.fromEntries(['logbookCorp', 'logbookBizNo', 'logbookCarType', 'logbookPlate', 'logbookDept', 'logbookUser'].map((k) => [k, String(s[k] ?? '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 60)])),
     odoBaseKm: (() => { const n = +(s.odoBaseKm ?? 0); if (!Number.isFinite(n) || n < 0 || n > 3e6) throw new Error('기준 계기판 거리: 0~3,000,000km'); return Math.round(n * 10) / 10; })(),

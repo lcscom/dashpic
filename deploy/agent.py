@@ -8,6 +8,7 @@
   rollback  마지막으로 검증된 버전으로 되돌리기(dashpic rollback)
   install   systemd 유닛·관리 명령 설치(install.sh가 호출)
   mark-good 지금 정상 동작 중인 버전을 검증된 버전으로 기록(install.sh가 호출)
+  tunnel [HOST] [--relogin]  터미널에서: 로그인 링크·QR 표시 → 승인만 하면 터널·DNS·서비스까지(sudo dashpic tunnel)
   tunnel-login HOST   Cloudflare 로그인 링크 발급 → 로그인 완료 시 터널·DNS·서비스 자동 구성(백그라운드)
   apk       최신 APK 지금 확인
   selftest  문법·의존성 확인(새 에이전트를 올리기 전에 검사용)
@@ -46,7 +47,7 @@ LOGDIR = f"{ROOT}/log"
 INFLIGHT = f"{CTL}/.update-inflight.json"
 REPO_URL = os.environ.get("DASHPIC_REPO", "https://github.com/lcscom/dashpic.git")
 REPO_API = os.environ.get("DASHPIC_REPO_API", "https://api.github.com/repos/lcscom/dashpic")
-AGENT_VERSION = "2.0"
+AGENT_VERSION = "2.1"
 CF_HOME = os.environ.get("DASHPIC_CF_HOME", "/root/.cloudflared")
 CF_ETC = os.environ.get("DASHPIC_CF_ETC", "/etc/cloudflared")
 SYSTEMD_DIR = os.environ.get("DASHPIC_SYSTEMD_DIR", "/etc/systemd/system")
@@ -784,6 +785,12 @@ def refresh_apk(force=False):
 # ---------------- Cloudflare 터널 ----------------
 HOST_RE = re.compile(r"(?=.{1,253}$)([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}")
 TOKEN_RE = re.compile(r"[A-Za-z0-9_\-=+/.]{20,4096}")
+TTY = {"on": False}   # sudo dashpic tunnel: 터미널에 링크·QR·진행을 바로 보여 준다
+
+
+def say(msg):
+    if TTY["on"]:
+        print(msg, flush=True)
 
 
 def ensure_cloudflared():
@@ -876,6 +883,11 @@ def _tunnel_login(hostname):
                 if m:
                     Status.update(tunnel={"url": m.group(0)})
                     Status.log("Cloudflare 로그인 링크 발급 — 관리 UI에서 눌러 승인하세요")
+                    if TTY["on"]:
+                        print("\n아래 링크를 PC나 폰 브라우저로 열어 Cloudflare에 로그인하고, 도메인 목록에서 " + hostname.split(".", hostname.count(".") - 1)[-1] + " 을 눌러 승인하세요(15분 안):\n\n  " + m.group(0) + "\n", flush=True)
+                        if shutil.which("qrencode"):
+                            subprocess.run(["qrencode", "-t", "ANSIUTF8", "-m", "1", m.group(0)])
+                        print("승인을 기다리는 중…", flush=True)
             p.wait(timeout=30)
         except subprocess.TimeoutExpired:
             p.kill()
@@ -885,6 +897,7 @@ def _tunnel_login(hostname):
             Status.update(tunnel={"state": "error", "url": None, "error": "로그인이 완료되지 않았습니다(15분 초과 또는 취소)"})
             return
     Status.update(tunnel={"state": "connecting", "url": None})
+    say("✔ 로그인 확인 — 터널 만들기")
     name = "dashpic"
     tid = None
     lst = sh(["cloudflared", "tunnel", "list", "-o", "json"], timeout=60)
@@ -907,9 +920,22 @@ def _tunnel_login(hostname):
             return
         tid = m.group(1)
         creds = f"{CF_HOME}/{tid}.json"
+    say(f"✔ 터널 {tid[:8]}… — DNS {hostname} 연결")
     r = sh(["cloudflared", "tunnel", "route", "dns", "-f", tid, hostname], timeout=60)
     if not r.ok:
         Status.update(tunnel={"state": "error", "error": "DNS 연결 실패: " + r.tail(300)})
+        say("✘ DNS 연결 실패:\n" + r.tail(600) + "\n  → Cloudflare DNS에서 " + hostname + " 레코드를 지우고 다시 실행하세요")
+        return
+    # 로그인 때 다른 도메인을 승인하면 cloudflared가 그 도메인을 뒤에 붙여 엉뚱한 이름을 만든다(dashpic.withpic.app.다른도메인)
+    added = re.search(r"Added CNAME (\S+)", r.stdout + r.stderr)
+    if added and added.group(1).rstrip(".").lower() != hostname.lower():
+        wrong = added.group(1)
+        try:
+            os.remove(cert)
+        except OSError:
+            pass
+        Status.update(tunnel={"state": "error", "error": f"다른 도메인으로 승인됨({wrong}) — 다시 로그인해 올바른 도메인을 고르세요"})
+        say(f"✘ 로그인 때 다른 도메인을 승인해서 {wrong} 이 만들어졌습니다.\n  Cloudflare DNS에서 그 레코드를 지우고, 이 명령을 다시 실행해 올바른 도메인을 고르세요(인증서는 지웠습니다).")
         return
     os.makedirs(CF_ETC, exist_ok=True)
     shutil.copy(creds, f"{CF_ETC}/{tid}.json")
@@ -917,12 +943,42 @@ def _tunnel_login(hostname):
     write_atomic(f"{CF_ETC}/config.yml",
                  f"tunnel: {tid}\ncredentials-file: {CF_ETC}/{tid}.json\ningress:\n"
                  f"  - hostname: {hostname}\n    service: http://localhost:8080\n  - service: http_status:404\n")
+    say("✔ 서비스 설치·시작")
     sh(["cloudflared", "service", "uninstall"], timeout=60)
     sh(["cloudflared", "service", "install"], timeout=120)
     sh(["systemctl", "restart", "cloudflared"], timeout=60)
     time.sleep(5)
     Status.update(tunnel={"tunnelId": tid})
+    say(f"… https://{hostname} 응답 확인(최대 1분)")
     finish_tunnel(hostname, "login")
+
+
+def tunnel_cli(args):
+    """sudo dashpic tunnel [호스트] [--relogin] — 링크 로그인만 하면 나머지는 전부 자동, 진행을 터미널에 보여 준다"""
+    TTY["on"] = True
+    relogin = "--relogin" in args
+    host = next((a for a in args if not a.startswith("-")), "") or (config().get("hostname") or "") or "dashpic.withpic.app"
+    if not HOST_RE.fullmatch(host):
+        print(f"✘ 호스트 이름 형식 오류: {host}"); sys.exit(1)
+    print(f"Cloudflare 터널 연결: https://{host}  →  이 VM의 http://localhost:8080")
+    if not health_once():
+        print("! 대시픽 서버(localhost:8080)가 아직 응답하지 않습니다 — 터널은 만들고, 서버가 뜨면 바로 연결됩니다")
+    if relogin:
+        for f in (f"{CF_HOME}/cert.pem",):
+            try:
+                os.remove(f); print("· 예전 Cloudflare 로그인 인증서를 지웠습니다")
+            except OSError:
+                pass
+    elif os.path.exists(f"{CF_HOME}/cert.pem"):
+        print("· 이미 로그인된 인증서가 있어 로그인은 건너뜁니다(다른 도메인이면 --relogin)")
+    tunnel_login(host)
+    t = Status.get().get("tunnel") or {}
+    if t.get("state") == "connected":
+        print(f"\n✔ 연결 완료: https://{host}\n  폰(LTE)에서 열어 로그인 화면이 나오면 끝입니다. 관리 → 외부 접속에도 '연결됨'으로 보입니다.")
+        sys.exit(0)
+    print(f"\n✘ 아직 연결 안 됨: {t.get('error') or t.get('state')}")
+    print("  확인: dashpic logs cloudflared · journalctl -u cloudflared -n 30 --no-pager")
+    sys.exit(1)
 
 
 def tunnel_remove():
@@ -972,10 +1028,19 @@ def process_requests():
             elif act == "tunnel_token":
                 tunnel_token(args.get("token"), str(args.get("hostname") or ""))
             elif act == "tunnel_login":   # 사용자의 로그인을 기다려야 하므로 백그라운드로
+                # 이 에이전트는 systemd oneshot이라 끝나는 순간 systemd가 같은 cgroup의 자식까지 모두 죽인다
+                # (start_new_session으로는 못 벗어남) → 별도 임시 유닛(systemd-run)으로 띄워 로그인 대기를 살린다
                 agent = os.path.abspath(__file__)
-                with open(f"{CTL}/tunnel-login.log", "w") as out:
-                    subprocess.Popen([sys.executable, agent, "tunnel-login", str(args.get("hostname") or "")], start_new_session=True,
-                                     stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+                host = str(args.get("hostname") or "")
+                cmd = [sys.executable, agent, "tunnel-login", host]
+                if shutil.which("systemd-run"):
+                    r = sh(["systemd-run", f"--unit=dashpic-tunnel-login-{int(time.time())}", "--collect", "--quiet",
+                            f"--property=StandardOutput=append:{CTL}/tunnel-login.log", f"--property=StandardError=append:{CTL}/tunnel-login.log", *cmd], timeout=30)
+                    if not r.ok:
+                        Status.update(tunnel={"state": "error", "error": "로그인 작업 시작 실패: " + r.tail(200)})
+                else:
+                    with open(f"{CTL}/tunnel-login.log", "w") as out:
+                        subprocess.Popen(cmd, start_new_session=True, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
             elif act in ("tunnel_remove", "remove"):
                 tunnel_remove()
             elif act == "cars_apply":
@@ -1165,6 +1230,8 @@ def main():
         locked(mg, wait=600)
     elif cmd == "tunnel-login":
         tunnel_login(sys.argv[2] if len(sys.argv) > 2 else "")
+    elif cmd == "tunnel":
+        tunnel_cli(sys.argv[2:])
     elif cmd == "apk":
         refresh_apk(force=True)
     else:

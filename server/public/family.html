@@ -10,6 +10,7 @@
 <title>대시픽 · 내 차</title>
 <script>try{var p=localStorage.getItem('dp.theme');var l=p==='light'||(p!=='dark'&&window.matchMedia&&matchMedia('(prefers-color-scheme: light)').matches);document.documentElement.setAttribute('data-theme',l?'light':'dark');}catch(e){}</script>
 <style>
+.map-dark .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.92) contrast(.9) saturate(.6); }
   :root { color-scheme:dark; --bg:#0a0d12; --s1:#11151c; --s2:#0d1117; --line:#20262f; --line-2:#2c3441; --tx:#e9eef5; --mut:#8691a2; --acc:#3b8bff; --bad:#ff6470; --warn:#f6b94a; }
   :root[data-theme=light] { color-scheme:light; --bg:#f2f4f8; --s1:#fff; --s2:#f7f9fc; --line:#e1e6ed; --line-2:#cfd7e2; --tx:#0f1722; --mut:#5c687a; --acc:#1d6bf5; --bad:#d02c39; --warn:#a76800; }
   * { box-sizing:border-box; }
@@ -52,7 +53,8 @@
   const kst = (ts) => ts ? new Date(ts * 1000).toLocaleString('ko-KR', { timeZone:'Asia/Seoul', hour12:false, month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit' }) : '-';
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
   const map = L.map('map').setView([37.5665, 126.978], 13);
-  L.tileLayer(`https://{s}.basemaps.cartocdn.com/${document.documentElement.dataset.theme === 'light' ? 'light_all' : 'dark_all'}/{z}/{x}/{y}{r}.png`, { maxZoom:19, subdomains:'abcd', attribution:'© OpenStreetMap © CARTO' }).addTo(map);
+  if (document.documentElement.dataset.theme !== 'light') document.getElementById('map').classList.add('map-dark');   // OSM은 밝은 타일뿐
+  L.tileLayer('/tiles/{z}/{x}/{y}.png', { maxZoom:19, attribution:'© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors' }).addTo(map);
   const mk = L.circleMarker([0, 0], { radius:10, color:'#fff', weight:3, fillColor:'#3b8bff', fillOpacity:1 }).addTo(map);
   async function load() {
     const [c, pk] = await Promise.all([fetch('/api/car').then((r) => r.json()), fetch('/api/parks').then((r) => r.json())]);

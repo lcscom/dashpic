@@ -7,6 +7,7 @@
 <title>대시픽 · 증거 영상</title>
 <link rel="stylesheet" href="/vendor/leaflet.css">
 <style>
+.map-dark .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.92) contrast(.9) saturate(.6); }
   :root { color-scheme: light dark; --bg:#f3f5f8; --card:#fff; --line:#dce1e8; --txt:#10151c; --mut:#5d6878; --acc:#1f6feb; --warn:#b4741a; }
   @media (prefers-color-scheme: dark) { :root { --bg:#0a0d12; --card:#12171f; --line:#242c38; --txt:#e9eef5; --mut:#8792a2; --acc:#3d8bff; --warn:#f2b54a; } }
   * { box-sizing:border-box; } body { margin:0; background:var(--bg); color:var(--txt); font:15px/1.5 -apple-system, "Pretendard", "Noto Sans KR", sans-serif; }
@@ -50,7 +51,8 @@
   if (j.track.length && window.L) {
     const m = L.map('map').setView([j.track[0][1], j.track[0][2]], 15);
     const dark = matchMedia('(prefers-color-scheme: dark)').matches;
-    L.tileLayer(`https://{s}.basemaps.cartocdn.com/${dark ? 'dark_all' : 'light_all'}/{z}/{x}/{y}{r}.png`, { maxZoom:19, subdomains:'abcd', attribution:'© OpenStreetMap © CARTO' }).addTo(m);
+    if (dark) document.getElementById('map').classList.add('map-dark');   // OSM은 밝은 타일뿐 → 어두운 테마는 색 반전
+    L.tileLayer('/tiles/{z}/{x}/{y}.png', { maxZoom:19, attribution:'© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors' }).addTo(m);
     const ll = j.track.map((t) => [t[1], t[2]]);
     L.polyline(ll, { color:'#3d8bff', weight:5 }).addTo(m);
     const c = j.track.reduce((a, t) => Math.abs(t[0] - p.center) < Math.abs(a[0] - p.center) ? t : a, j.track[0]);
