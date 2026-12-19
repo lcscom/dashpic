@@ -101,7 +101,7 @@ function create(ctx) {
       const clips = clipGroups('ts >= ? AND ts < ?', [from - 60, to]).filter((c) => c.front?.server || c.rear?.server || c.front?.phone || c.rear?.phone).sort((a, b) => a.ts - b.ts);
       const harsh = require('../telehist').harsh(pts, { speeding: cfg().replaySpeedKmh || 0 });
       const plates = vision.plateList({ from, to, limit: 1000 }).reverse();
-      return json(res, 200, { from, to, gps: pts, tele: telehist.range(from, to), events, snaps: snapsIn, clips, harsh, recs: vision.list(from, to), plates, objs: vision.objsRange(from, to) });
+      return json(res, 200, { from, to, gps: pts, tele: telehist.range(from, to), events, snaps: snapsIn, clips, harsh, recs: vision.list(from, to), plates, objs: vision.objsRange(from, to), boxes: vision.boxRange(from, to), hazards: vision.hazards(from, to, pts), tailgateRatio: cfg().tailgateRatio });
     }
     if (p === '/api/camverify') return json(res, 200, db.kv.get('camVerify') || { ts: 0, items: [] });
     // ---------- 3차: 주차·주행 기록 ----------

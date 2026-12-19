@@ -35,6 +35,20 @@ def normalize(txt):
     return (region or '') + a + mid + b
 
 
+def hazard(boxes, W, H):
+    """영상으로 보는 위험 지표(대시캠 ADAS 경고를 API로 못 받으므로).
+    - 앞차: 차·트럭·버스 중 가로 중심이 화면 가운데 40% 안이고 아래 끝이 화면 아래쪽 절반에 있는 것의 너비 비율(클수록 가까움)
+    - 사람: 가장 큰 사람의 키 비율(클수록 가까움)"""
+    fv = ph = 0.0
+    for k, (x1, y1, x2, y2) in boxes:
+        cx = (x1 + x2) / 2 / W
+        if k in ('car', 'truck', 'bus') and 0.3 <= cx <= 0.7 and y2 / H >= 0.5:
+            fv = max(fv, (x2 - x1) / W)
+        if k == 'person':
+            ph = max(ph, (y2 - y1) / H)
+    return round(fv, 3), round(ph, 3)
+
+
 class PlateReader:
     def __init__(self):
         meta = json.load(open(os.path.join(HERE, 'models', 'ko_plate_rec.json'), encoding='utf-8'))
@@ -157,6 +171,16 @@ class Engine:
             k = OBJ_CLASSES.get(label)
             if k: cnt[k] = cnt.get(k, 0) + 1
         return cnt
+
+    def scene(self, frame):
+        """사물 수 + 위험 지표: fv = 앞차(가운데·아래쪽) 너비/화면 너비, ph = 가장 큰 사람 키/화면 높이"""
+        cnt, boxes = {}, []
+        if not self.obj: return cnt, 0.0, 0.0
+        for label, conf, b in self._boxes(self.obj.predict(frame)):
+            k = OBJ_CLASSES.get(label)
+            if k: cnt[k] = cnt.get(k, 0) + 1; boxes.append((k, b))
+        fv, ph = hazard(boxes, frame.shape[1], frame.shape[0])
+        return cnt, fv, ph
 
     def plates(self, frame):
         """[(번호판, 확신도, 원문, 상자, 조각 BGR)] — 형식에 맞는 것만"""

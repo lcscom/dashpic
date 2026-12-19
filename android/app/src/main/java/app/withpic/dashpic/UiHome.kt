@@ -93,6 +93,9 @@ import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.isActive
@@ -455,7 +458,23 @@ private fun LivePlayer(prefs: Prefs, path: String, retryKey: Int, onRetry: () ->
     }
     val cands = candState ?: run { LiveEmpty("대시캠 영상에 연결 중…"); return }
     var attempt by remember(net, path, retryKey) { mutableStateOf(0) }
-    val player = remember(net, path, retryKey, attempt, cands) {
+    // 라이브는 끝나는 일이 없다: 다른 앱에 갔다 오면(RTSP 세션 끊김)·스트림이 끝나면 새로 연결한다
+    var revive by remember(net, path, retryKey) { mutableIntStateOf(0) }
+    var ended by remember(net, path, retryKey, revive) { mutableStateOf(false) }
+    val owner = LocalLifecycleOwner.current
+    var visible by remember { mutableStateOf(true) }
+    DisposableEffect(owner) {
+        val obs = LifecycleEventObserver { _, e ->
+            when (e) {
+                Lifecycle.Event.ON_STOP -> visible = false
+                Lifecycle.Event.ON_START -> if (!visible) { visible = true; revive++ }
+                else -> {}
+            }
+        }
+        owner.lifecycle.addObserver(obs); onDispose { owner.lifecycle.removeObserver(obs) }
+    }
+    LaunchedEffect(ended) { if (ended) { delay(1200); revive++ } }
+    val player = remember(net, path, retryKey, attempt, cands, revive) {
         ExoPlayer.Builder(ctx)
             .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(300, 2000, 250, 300).build())
             .build().apply {
@@ -464,11 +483,14 @@ private fun LivePlayer(prefs: Prefs, path: String, retryKey: Int, onRetry: () ->
                 addListener(object : Player.Listener {
                     override fun onPlaybackStateChanged(s: Int) {
                         if (s == Player.STATE_READY && status.isNotEmpty()) Bus.log("미리보기 연결: ${cands[attempt]}")
-                        status = when (s) { Player.STATE_BUFFERING -> "버퍼링…"; Player.STATE_READY -> ""; Player.STATE_ENDED -> "스트림 종료"; else -> status }
+                        status = when (s) { Player.STATE_BUFFERING -> "버퍼링…"; Player.STATE_READY -> ""; Player.STATE_ENDED -> "다시 연결 중…"; else -> status }
+                        if (s == Player.STATE_ENDED) ended = true
                     }
                     override fun onPlayerError(e: PlaybackException) {
                         Bus.log("미리보기 오류 ${cands[attempt]}: ${e.errorCodeName} · ${e.cause?.javaClass?.simpleName ?: "-"} ${e.cause?.message?.take(120) ?: ""}")
                         if (attempt < cands.lastIndex) { attempt++; status = "다른 주소로 다시 연결…"; return }
+                        // 잠깐 끊긴 것(앱 전환·Wi-Fi 흔들림)은 몇 번 조용히 다시 붙는다
+                        if (revive < 3 && e.errorCode != PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND) { status = "다시 연결 중…"; ended = true; return }
                         failed = true
                         status = "재생 실패: ${e.errorCodeName}" + if (prefs.camToken.isEmpty()) " — 페어링 후 다시 시도하세요" else " — 진단에서 경로를 확인하세요"
                     }
@@ -477,6 +499,7 @@ private fun LivePlayer(prefs: Prefs, path: String, retryKey: Int, onRetry: () ->
             }
     }
     DisposableEffect(player) { onDispose { player.release() } }
+    LaunchedEffect(visible) { if (!visible) player.pause() }
     Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).background(Color.Black)) {
         AndroidView(factory = { PlayerView(it).apply { this.player = player; useController = false } }, modifier = Modifier.fillMaxSize(),
             update = { it.player = player })

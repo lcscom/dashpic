@@ -12,7 +12,7 @@ android {
         minSdk = 29          // WifiNetworkSpecifier(카메라 Wi-Fi 로컬 연결) 최소 API
         targetSdk = 35
         versionCode = (System.getenv("VERSION_CODE") ?: "27").toInt()   // CI가 빌드 번호로 채움
-        versionName = "0.20.0"
+        versionName = "0.21.0"
         // 사람 감지 라이브러리(MediaPipe)가 ABI마다 10~20MB → 실제 폰(64비트 ARM)용만 넣는다
         // 에뮬레이터 전 구간 테스트(5차 7)는 -PdashpicAbis=x86_64 로 x86_64만 넣어 빌드
         ndk { abiFilters += ((project.findProperty("dashpicAbis") as String?) ?: "arm64-v8a").split(",") }
@@ -56,6 +56,7 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")   // 미리보기: 앱 복귀 시 다시 연결
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("androidx.media3:media3-exoplayer:1.5.1")

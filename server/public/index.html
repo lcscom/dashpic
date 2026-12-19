@@ -39,6 +39,13 @@
 .plc .pact { display:flex; gap:6px; flex-wrap:wrap; margin-top:4px; }
 .plc .low { color:#f59e0b; }
 .plframe { max-width:100%; border-radius:10px; display:block; margin:0 auto; }
+/* 후방 뒤집어 보기(후방 카메라가 거꾸로 달린 대시캠) · 번호판 상자 */
+.flip180 { transform:rotate(180deg); }
+.bxl { position:absolute; inset:0; pointer-events:none; }
+.pbx { position:absolute; border:2px solid #22d3ee; border-radius:3px; box-shadow:0 0 0 1px rgba(0,0,0,.5); }
+.pbx span { position:absolute; left:-2px; bottom:100%; margin-bottom:2px; background:#22d3ee; color:#00141a; font-size:11px; font-weight:700; padding:0 5px; border-radius:3px; white-space:nowrap; }
+.flip180 .pbx span { transform:rotate(180deg); bottom:auto; top:100%; margin:2px 0 0; }
+.svflip { position:absolute; right:8px; bottom:8px; z-index:3; background:rgba(0,0,0,.55); color:#fff; border:0; border-radius:6px; font-size:11px; padding:3px 8px; cursor:pointer; }
 /* 주행 시뮬레이터 */
 .sheet.sim { max-width:1320px; }
 .simvids { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:12px 0; }
@@ -658,6 +665,7 @@ body.saving main { padding-bottom:120px; }
             <button class="btn pri" id="liveBtn"><i data-ic="play"></i>재생</button>
             <button class="btn" id="liveStop"><i data-ic="stop"></i>정지</button>
             <button class="btn" id="livePip" aria-pressed="false"><i data-ic="pip"></i>PiP</button>
+            <button class="btn" id="liveFlip" aria-pressed="true" title="거꾸로 찍히는 후방 화면을 180° 돌려 봅니다">후방 180°</button>
             <button class="btn icon" id="liveFs" aria-label="전체 화면"><i data-ic="expand"></i></button>
             <span class="mut" id="liveMsg" aria-live="polite"></span>
           </div>
@@ -1071,8 +1079,8 @@ body.saving main { padding-bottom:120px; }
       <button class="btn icon" id="sClose" aria-label="닫기 (Esc)"><i data-ic="x"></i></button>
     </div>
     <div class="simvids" id="sVid">
-      <div class="sv" id="svF" role="button" tabindex="0" aria-label="전방 영상(눌러서 확대)"><video id="sV" playsinline muted></video><span class="svl">전방</span><span class="svz">확대</span><span class="svn">이 시각 전방 영상 없음</span></div>
-      <div class="sv" id="svR" role="button" tabindex="0" aria-label="후방 영상(눌러서 확대)"><video id="sVR" playsinline muted></video><span class="svl">후방</span><span class="svz">확대</span><span class="svn">이 시각 후방 영상 없음</span></div>
+      <div class="sv" id="svF" role="button" tabindex="0" aria-label="전방 영상(눌러서 확대)"><video id="sV" playsinline muted></video><div class="bxl" id="bxF"></div><span class="svl">전방</span><span class="svz">확대</span><span class="svn">이 시각 전방 영상 없음</span></div>
+      <div class="sv" id="svR" role="button" tabindex="0" aria-label="후방 영상(눌러서 확대)"><video id="sVR" playsinline muted></video><div class="bxl" id="bxR"></div><span class="svl">후방</span><span class="svz">확대</span><button class="svflip" id="sFlip" aria-pressed="true" title="거꾸로 찍히는 후방을 똑바로">180°</button><span class="svn">이 시각 후방 영상 없음</span></div>
     </div>
     <div class="simbar">
       <button class="btn icon pri" id="sPlay" aria-label="재생/일시정지 (Space)"><i data-ic="play"></i></button>
@@ -1515,7 +1523,17 @@ function liveAttach(video, path, cb = {}) {
   return holder;
 }
 const otherCam = () => live.src === 'cam' ? 'cam2' : 'cam';
+const rearFlip = () => store.get('dp.rearFlip') !== '0';
+function applyFlip() {
+  const f = rearFlip();
+  $('live').classList.toggle('flip180', f && live.src === 'cam2'); $('live2').classList.toggle('flip180', f && otherCam() === 'cam2');
+  $('vR').classList.toggle('flip180', f);
+  $('sVR').classList.toggle('flip180', f); $('bxR').classList.toggle('flip180', f);
+  for (const id of ['liveFlip', 'sFlip']) $(id).setAttribute('aria-pressed', String(f));
+}
+function toggleFlip(e) { e?.stopPropagation(); store.set('dp.rearFlip', rearFlip() ? '0' : '1'); applyFlip(); }
 function syncLiveUi() {
+  applyFlip();
   document.querySelectorAll('#liveSrc button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.src === live.src)));
   $('vLabel').textContent = CAMNAME[live.src]; $('pipLabel').textContent = CAMNAME[otherCam()];
   $('vover').hidden = live.on; $('vLive').hidden = !live.on;
@@ -1873,7 +1891,7 @@ const SIM = { d:null, t:0, t0:0, t1:0, play:false, rate:1, side:'front', follow:
 const TELE_LABEL = { getdvrstate:'녹화', getsdstate:'SD 카드', getgpsstatus:'GPS', getsatelitestatus:'위성', getadasattr:'ADAS 설정', getusbsupplystate:'전원',
   getparkingattr:'주차 감시', getparkingwire:'주차 배선', getbacksensor:'후방 카메라', gettpmsinfo:'TPMS', getedogattr:'단속 안내', getdeviceattr:'기기', getspeedunit:'속도 단위', getAllMenu:'메뉴', phone:'폰 기능' };
 const TELE_ORDER = ['phone', 'getadasattr', 'getdvrstate', 'getgpsstatus', 'getsatelitestatus', 'gettpmsinfo', 'getusbsupplystate', 'getparkingattr', 'getsdstate', 'getbacksensor', 'getedogattr', 'getparkingwire', 'getdeviceattr', 'getspeedunit', 'getAllMenu'];
-const EVCOL = { plate:'#22d3ee', EV:'#f43f5e', PA:'#f59e0b', brake:'#f43f5e', accel:'#fb923c', speed:'#facc15', person:'#a78bfa', critical:'#f43f5e', warn:'#f59e0b', info:'#60a5fa' };
+const EVCOL = { plate:'#22d3ee', tailgate:'#fb7185', pedestrian:'#c084fc', EV:'#f43f5e', PA:'#f59e0b', brake:'#f43f5e', accel:'#fb923c', speed:'#facc15', person:'#a78bfa', critical:'#f43f5e', warn:'#f59e0b', info:'#60a5fa' };
 const bsearch = (arr, t, get) => { let lo = 0, hi = arr.length - 1, r = -1; while (lo <= hi) { const m = (lo + hi) >> 1; if (get(arr[m]) <= t) { r = m; lo = m + 1; } else hi = m - 1; } return r; };
 const dirName = (b) => b == null ? '' : ['북', '북동', '동', '남동', '남', '남서', '서', '북서'][Math.round(((b % 360) + 360) % 360 / 45) % 8];
 function simGps(t) {
@@ -1916,6 +1934,7 @@ function simRenderState(t) {
   const pre = [];
   if (near.length) pre.push(['보이는 번호판', near.map((p) => `<span class="chg">${esc(p.plate)}</span>`).join(' · ')]);
   if (SIM.d.objs?.length) pre.push(['주변', ob ? OBJN.map((n, i) => ob[2 + i] ? `${n} ${ob[2 + i]}` : '').filter(Boolean).join(' · ') || '-' : '-']);
+  if (ob && ob[8]) { const near = ob[8] >= (SIM.cfgTail || 0.3); pre.push(['앞차', `<span class="${near ? 'chg' : ''}">화면 폭 ${Math.round(ob[8] * 100)}%${near ? ' · 가까움' : ''}</span>`]); }
   const rows = [...pre, ['위치', g ? `${g.lat.toFixed(5)}, ${g.lon.toFixed(5)}${g.stale ? ' <span class="mut">(GPS 끊김)</span>' : ''}` : '기록 없음'], ['속도', g?.kmh == null ? '-' : `${Math.round(g.kmh)} km/h`], ['방향', g?.b == null ? '-' : `${dirName(g.b)} (${g.b}°)`]];
   const order = [...TELE_ORDER.filter((x) => groups[x]), ...Object.keys(groups).filter((x) => !TELE_ORDER.includes(x)).sort()];
   for (const pre of order) {
@@ -1961,8 +1980,19 @@ function simMaster() {   // 시계를 맡을 영상: 재생 중인 전방, 없�
   for (const side of ['front', 'rear']) { const cu = SIM.cur[side], v = $(SIMV[side]); if (cu && !cu.bad && !v.paused && v.readyState >= 2) return cu.c.ts + v.currentTime; }
   return null;
 }
+// 번호판 상자: 그 시각(±0.7초) 읽은 번호판 위치를 영상 위에(영상은 화면 안에 비율 맞춰 들어가므로 실제 그려진 영역 기준)
+function simBoxes(t) {
+  for (const [side, vid, lay] of [['front', 'sV', 'bxF'], ['rear', 'sVR', 'bxR']]) {
+    const v = $(vid), el = $(lay), list = (SIM.d?.boxes || []).filter((b) => b[1] === side && Math.abs(b[0] - t) <= 0.7);
+    if (!list.length || !v.videoWidth || $(side === 'front' ? 'svF' : 'svR').classList.contains('nov')) { if (el.innerHTML) el.innerHTML = ''; continue; }
+    const W = el.clientWidth, H = el.clientHeight, sc = Math.min(W / v.videoWidth, H / v.videoHeight), dw = v.videoWidth * sc, dh = v.videoHeight * sc, ox = (W - dw) / 2, oy = (H - dh) / 2;
+    const seen = new Set();
+    el.innerHTML = list.filter((b) => !seen.has(b[2]) && seen.add(b[2])).map((b) => `<div class="pbx" style="left:${(ox + b[3] * dw).toFixed(1)}px;top:${(oy + b[4] * dh).toFixed(1)}px;width:${((b[5] - b[3]) * dw).toFixed(1)}px;height:${((b[6] - b[4]) * dh).toFixed(1)}px"><span>${esc(b[2])}</span></div>`).join('');
+  }
+}
 function simUpdate(force) {
   const t = SIM.t, g = simGps(t);
+  simBoxes(t);
   $('sCur').textContent = `${KST(t)} / ${KST(SIM.t1)}`; 
   $('sKmh').textContent = g?.kmh == null ? '-' : Math.round(g.kmh); $('sDir').textContent = g?.b == null ? '' : dirName(g.b);
   if (g) {
@@ -1999,6 +2029,7 @@ async function openSim(q, title) {
   SIM.ev = [
     ...d.clips.filter((c) => c.kind === 'EV' || c.kind === 'PA').map((c) => ({ ts:c.ts, title:`${KIND[c.kind]} 녹화`, color:EVCOL[c.kind] })),
     ...(d.plates || []).map((p) => ({ ts:p.ts, title:`번호판 ${p.plate}`, color:EVCOL.plate, plate:p })),
+    ...(d.hazards || []).map(([ts, type, title]) => ({ ts, title, color:EVCOL[type] })),
     ...d.harsh.map(([ts, type, title]) => ({ ts, title, color:EVCOL[type] })),
     ...d.snaps.map((x) => ({ ts:x.ts, title:`사람 ${x.persons}${x.vehicles ? ` · 차 ${x.vehicles}` : ''} 감지`, color:EVCOL.person })),
     ...d.events.filter((e) => !['clip'].includes(e.type)).map((e) => ({ ts:e.ts, title:e.title, color:EVCOL[e.level] || EVCOL.info })),
@@ -2015,7 +2046,7 @@ async function openSim(q, title) {
   $('sEvents').innerHTML = SIM.ev.map((e) => `<div class="kv" data-t="${e.ts}"><span><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${e.color};margin-right:6px"></i>${esc(KST(e.ts))}</span><span>${e.plate ? `<img src="/plates-img/${+e.plate.id}.jpg" alt="" loading="lazy" style="height:20px;vertical-align:middle;margin-right:6px;border-radius:3px">` : ''}${esc(e.title)}</span></div>`).join('') || '<div class="mut">이벤트 없음</div>';
   $('sEvents').querySelectorAll('[data-t]').forEach((el) => el.onclick = () => simSeek(+el.dataset.t - 5));
   $('sMsg').textContent = `${d.gps.length ? '' : '위치 기록 없음 · '}${(d.recs || []).length ? `서버 녹화 ${d.recs.length}조각 · ` : ''}영상 전방 ${d.clips.filter((c) => c.front?.server).length} · 후방 ${d.clips.filter((c) => c.rear?.server).length}개 · 번호판 ${(d.plates || []).length} · 이벤트 ${SIM.ev.length}개`;
-  simKeepUi();
+  simKeepUi(); applyFlip(); SIM.cfgTail = (d.tailgateRatio || 30) / 100;
   simDrawTl(); simSeek(q.at ? +q.at : SIM.t0);
   cancelAnimationFrame(SIM.raf); SIM.last = 0; SIM.raf = requestAnimationFrame(simTick);
   simPlay(true);
@@ -2042,6 +2073,7 @@ $('sExport').onclick = () => {
 };
 function closeSim() { $('sVid').classList.remove('zoom'); $('sVid').querySelectorAll('.sv').forEach((x) => x.classList.remove('big')); simPlay(false); cancelAnimationFrame(SIM.raf); for (const id of ['sV', 'sVR']) { $(id).removeAttribute('src'); $(id).load(); } $('sim').classList.remove('on'); }
 $('sClose').onclick = closeSim;
+$('sFlip').onclick = toggleFlip; $('liveFlip').onclick = toggleFlip;
 $('sim').onclick = (e) => { if (e.target.id === 'sim') closeSim(); };
 $('sPlay').onclick = () => simPlay(!SIM.play);
 $('sRate').onchange = () => { SIM.rate = +$('sRate').value; $('sV').playbackRate = $('sVR').playbackRate = Math.min(16, SIM.rate); };
@@ -2274,6 +2306,7 @@ $('clips').onclick = (e) => { const el = e.target.closest('.clip'); if (el) open
 let pendingFetch = null, openedClip = null, lastFocus = null;
 let clipMap, clipLayer, clipMk, clipPts = [], clipStart = 0, clipOffset = 0, seeking = false;
 async function openClip(c) {
+  applyFlip();
   if (typeof c === 'string') { const name = c; c = { kind:name.slice(0, 2), ts:0, front:{ name, server:true }, rear:{ name:name.replace('F.MP4', 'R.MP4'), server:true } }; }
   if (!c) return;
   if (!$('player').classList.contains('on')) lastFocus = document.activeElement;
@@ -2529,6 +2562,10 @@ const SECTIONS = {
     ['plateDays', '번호판 기록 보존 (일)', 'number', null, null, { min:1, max:3650 }],
     ['liveRecFetch', '이벤트 원본 자동 받기', 'select', [['impact', '충격만(4K 전방+후방)'], ['events', '충격·주차'], ['none', '안 함']], '서버 녹화 중엔 폰이 파일을 올리지 않으므로, 이벤트가 나면 그 원본만 바로 올리게 합니다.'],
     ['liveRecKeepImpactS', '충격 앞뒤 서버 녹화 보관 (초)', 'number', null, '이 범위의 서버 녹화는 보존 기간·용량과 상관없이 남습니다. 0이면 안 함.', { min:0, max:1800 }],
+    ['rearRotate180', '후방 영상 180° 돌려 인식', 'bool', null, 'A810처럼 후방이 거꾸로 찍히는 경우 켜 두세요(끄면 번호판을 못 읽습니다). 화면에서 똑바로 보는 것은 후방 화면의 180° 버튼.'],
+    ['tailgateKmh', '앞차 근접: 이 속도 이상일 때 (km/h)', 'number', null, null, { min:10, max:200 }],
+    ['tailgateRatio', '앞차 근접: 앞차가 화면 폭의 (%) 이상', 'number', null, '대시캠 화각에 따라 다릅니다. 너무 자주 뜨면 올리세요.', { min:10, max:90 }],
+    ['pedestrianRatio', '보행자 근접: 사람 키가 화면 높이의 (%) 이상', 'number', null, null, { min:10, max:95 }],
     ['followAlert', '따라오는 차 알림', 'bool', null, '같은 번호판이 30분 안에 따로 3번 넘게, 10분 넘는 동안, 3km 넘게 떨어진 곳에서 보이면 알립니다. 내 차(운행기록부 번호)는 인식에서 뺍니다.'],
     ['recGapAlert', '서버 녹화 끊김 알림', 'bool', null, '녹화 중인데 3분 넘게 새 녹화가 없으면(폰 LTE·대시캠 라이브 문제) 알립니다.'],
   ],

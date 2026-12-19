@@ -3,7 +3,7 @@ const assert = require('assert'), fs = require('fs'), path = require('path');
 const dir = process.argv[2] || '/tmp/vu'; fs.mkdirSync(dir, { recursive: true });
 const db = require('../src/db').open(dir);
 let T = 2000000000;
-const C = { vision: true, visionFps: 2, visionObjects: true, visionPlates: true, plateMinConf: 30, plateDays: 90, followAlert: true, liveRecDays: 14, liveRecMaxGb: 0, logbookPlate: '12가 3456' };
+const C = { rearRotate180: true, tailgateKmh: 40, tailgateRatio: 30, pedestrianRatio: 40, vision: true, visionFps: 2, visionObjects: true, visionPlates: true, plateMinConf: 30, plateDays: 90, followAlert: true, liveRecDays: 14, liveRecMaxGb: 0, logbookPlate: '12가 3456' };
 const raised = [], sent = [];
 const v = require('../src/vision').create({ db, env: { DATA_DIR: dir }, cfg: () => C, log: () => {}, now: () => T, probe: () => 60,
   alerts: { raise: (a) => raised.push(a) }, broadcast: (o) => sent.push(o) });
@@ -55,6 +55,22 @@ assert.strictEqual(v.plateList({ q: '34다5678' }).length, 0);
 const kept = seg(90, T - 20 * 86400); seg(91, T - 20 * 86400 + 60); v.setKeep(T - 20 * 86400 - 1, T - 20 * 86400 + 1, true);
 v.retention(); const left = db.prepare('SELECT file FROM recs WHERE ts < ?').all(T - 15 * 86400).map((r) => r.file);
 assert.deepStrictEqual(left, [kept], '보관한 것만 남음');
+// 영상 위험: 앞차 근접(40km/h 이상·폭 30% 이상·2초 이상) · 보행자 근접 · 번호판 상자(내 차 제외) · 후방은 180° 돌려 인식
+const h0 = T - 7200;
+db.prepare("INSERT INTO recs (file, side, ts, dur, size) VALUES ('cam/2026-12-19_05-00-00-000000.mp4', 'rear', ?, 60, 1000)").run(h0 - 100);
+const jr = db.prepare("SELECT * FROM recs WHERE side = 'rear'").get();
+db.prepare('UPDATE recs SET state = 2'); db.prepare("UPDATE recs SET state = 0 WHERE side = 'rear'").run(); db.prepare("UPDATE recs SET state = 2 WHERE side != 'rear'").run();
+const jobR = v.next(); assert.strictEqual(jobR.rotate, 180, '후방 조각은 돌려서'); C.rearRotate180 = false; db.prepare("UPDATE recs SET state = 0 WHERE side = 'rear'").run(); assert.strictEqual(v.next().rotate, 0); C.rearRotate180 = true;
+const fseg = seg(80, h0);
+const gpsH = [];
+for (let i = 0; i < 20; i++) gpsH.push([h0 + i, 37.5, 127, i < 10 ? 60 : 20]);
+v.done({ id: fseg, objs: [[h0 + 2, { car: 1, fv: 0.35 }], [h0 + 3, { car: 1, fv: 0.4 }], [h0 + 4, { car: 1, fv: 0.38 }], [h0 + 6, { car: 1, fv: 0.5 }], [h0 + 12, { car: 1, fv: 0.6 }], [h0 + 13, { car: 1, fv: 0.6 }], [h0 + 15, { person: 1, ph: 0.5 }], [h0 + 16, { person: 1, ph: 0.2 }]],
+  boxes: [[h0 + 2.5, '34나5678', 0.4, 0.6, 0.5, 0.65], [h0 + 2.5, '12가3456', 0, 0, 0.1, 0.1], [h0 + 3, '<x>', 0, 0, 1, 1]] });
+const hz = v.hazards(h0, h0 + 20, gpsH);
+assert.deepStrictEqual(hz.map((x) => [x[0] - h0, x[1]]), [[2, 'tailgate'], [15, 'pedestrian']], '앞차 근접(2~4초, 6초는 1초뿐·12초는 저속)·보행자: ' + JSON.stringify(hz));
+assert.strictEqual(hz[0][2], '앞차 근접 60km/h');
+const bx = v.boxRange(h0, h0 + 20); assert.deepStrictEqual(bx, [[h0 + 2.5, 'front', '34나5678', 0.4, 0.6, 0.5, 0.65]], '상자: 형식·내 차 걸러냄');
+assert.deepStrictEqual(v.objsRange(h0 + 3, h0 + 4)[0].slice(-2), [0.4, 0]);
 // 6 보존: 번호판 날수 지나면 사진과 함께 지움
 const old = rows[0].id; T += 91 * 86400;
 v.retention(); assert(!fs.existsSync(v.imgPath(old) || '/nope'), '사진도 지움'); assert.strictEqual(v.plateList({}).length, 0);

@@ -67,7 +67,8 @@ const post = (p, body, type) => new Promise((ok, no) => { const r = http.request
     fs.copyFileSync(path.join(__dirname, 'sample.mp4'), path.join(DATA, 'rec', 'cam', '2026-12-19_03-00-00-000000.mp4'));
     sdb.prepare('INSERT INTO recs (file, side, ts, dur, size, state) VALUES (?, ?, ?, ?, ?, 2)').run('cam/2026-12-19_03-00-00-000000.mp4', 'front', t0 + 60, 4, 1000);
     sdb.prepare('INSERT INTO plates (ts, plate, conf, n, raw, side, file, lat, lon, img) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)').run(t0 + 61, '12가3456', 0.9, 3, '12가3456', 'front', 'cam/2026-12-19_03-00-00-000000.mp4', 37.51, 127.0);
-    sdb.prepare('INSERT INTO objs (ts, side, person, car, truck, bus, moto, bike) VALUES (?, ?, 1, 2, 0, 0, 0, 0)').run(t0 + 61, 'front');
+    sdb.prepare('INSERT INTO objs (ts, side, person, car, truck, bus, moto, bike, fv) VALUES (?, ?, 1, 2, 0, 0, 0, 0, 0.45)').run(t0 + 61, 'front');
+    sdb.prepare('INSERT INTO pbox (ts, side, plate, x1, y1, x2, y2) VALUES (?, ?, ?, 0.4, 0.5, 0.6, 0.6)').run(t0 + 61.2, 'front', '12가3456');
     sdb.close();
     await page.evaluate((q) => openSim(q, '테스트'), { from: t0 - 5, to: t0 + 130 }); await sleep(1200);
     await page.evaluate(() => simPlay(false));
@@ -97,6 +98,15 @@ const post = (p, body, type) => new Promise((ok, no) => { const r = http.request
     const sr = await page.evaluate(() => ({ src: $('sV').getAttribute('src'), t: $('sV').currentTime, msg: $('sMsg').textContent, st: $('sState').textContent, ev: $('sEvents').textContent, nr: $('svR').classList.contains('nov') }));
     assert(sr.src === '/rec/cam/2026-12-19_03-00-00-000000.mp4' && sr.t > 1 && sr.msg.includes('서버 녹화') && sr.nr, '서버 녹화 재생: ' + JSON.stringify(sr));
     assert(sr.st.includes('12가3456') && sr.st.includes('승용차 2') && sr.st.includes('사람 1') && sr.ev.includes('번호판 12가3456'), '번호판·주변 표시: ' + sr.st.slice(0, 200));
+    assert(sr.st.includes('화면 폭 45% · 가까움'), '앞차 거리');
+    await page.evaluate((t) => simSeek(t), t0 + 61.2); await sleep(300);
+    const bxs = await page.evaluate(() => { const b = document.querySelector('#bxF .pbx'); const r = b && b.getBoundingClientRect(), v = $('sV').getBoundingClientRect(); return b && { txt: b.textContent, w: r.width / v.width, x: (r.left - v.left) / v.width }; });
+    assert(bxs && bxs.txt === '12가3456' && bxs.w > 0.15 && bxs.w < 0.25 && bxs.x > 0.35 && bxs.x < 0.5, '번호판 상자: ' + JSON.stringify(bxs));
+    await page.evaluate((t) => simSeek(t), t0 + 63.5); await sleep(200);
+    assert.strictEqual(await page.$eval('#bxF', (e) => e.children.length), 0, '그 시각이 지나면 상자 사라짐');
+    assert(await page.evaluate(() => $('sVR').classList.contains('flip180')), '후방 180° 기본');
+    await page.click('#sFlip'); assert(await page.evaluate(() => !$('sVR').classList.contains('flip180') && $('svR').classList.contains('big') === false), '180° 끄기(확대 안 됨)');
+    await page.click('#sFlip');
     if (process.env.UI_SHOT) await page.screenshot({ path: process.env.UI_SHOT });
     await page.evaluate(() => closeSim());
     // 실시간 탭: 새로 인식한 번호판(서버가 SSE로 보냄) → 띠에 나타나고 누르면 그때 영상

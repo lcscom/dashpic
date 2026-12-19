@@ -28,6 +28,9 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
   `);
 
   try { db.exec('ALTER TABLE recs ADD COLUMN keep INTEGER NOT NULL DEFAULT 0'); } catch {}
+  for (const q of ['ALTER TABLE objs ADD COLUMN fv REAL', 'ALTER TABLE objs ADD COLUMN ph REAL']) { try { db.exec(q); } catch {} }
+  db.exec(`CREATE TABLE IF NOT EXISTS pbox (ts REAL NOT NULL, side TEXT NOT NULL, plate TEXT NOT NULL, x1 REAL, y1 REAL, x2 REAL, y2 REAL);
+    CREATE INDEX IF NOT EXISTS pbox_ts ON pbox(ts);`);
   // 인식 작업자가 쓸 비밀 값(데이터 폴더에 두어 vision 컨테이너가 읽는다)
   const tokFile = path.join(ctlDir, 'vision.token');
   let token = '';
@@ -88,7 +91,7 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
     status.worker = t;
     if (!r) return null;
     db.prepare('UPDATE recs SET state = 1, at = ?, tries = tries + 1 WHERE file = ?').run(t, r.file);
-    return { file: 'rec/' + r.file, id: r.file, side: r.side, ts: r.ts, dur: r.dur, fps: c.visionFps, objects: c.visionObjects, plates: c.visionPlates, minConf: c.plateMinConf / 100 };
+    return { file: 'rec/' + r.file, id: r.file, side: r.side, ts: r.ts, dur: r.dur, fps: c.visionFps, objects: c.visionObjects, plates: c.visionPlates, minConf: c.plateMinConf / 100, rotate: r.side === 'rear' && c.rearRotate180 ? 180 : 0 };
   }
 
   const gpsAt = db.prepare('SELECT lat, lon FROM gps WHERE fix = 1 AND ts BETWEEN ? AND ? ORDER BY ABS(ts - ?) LIMIT 1');
@@ -108,13 +111,22 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
     const prevSeen = db.prepare('SELECT id, conf, n FROM plates WHERE plate = ? AND ts BETWEEN ? AND ? ORDER BY ts DESC LIMIT 1');
     const own = normPlate(cfg().logbookPlate);
     const fresh = [];
-    const insO = db.prepare('INSERT OR REPLACE INTO objs (ts, side, person, car, truck, bus, moto, bike) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+    const insO = db.prepare('INSERT OR REPLACE INTO objs (ts, side, person, car, truck, bus, moto, bike, fv, ph) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    const insB = db.prepare('INSERT INTO pbox (ts, side, plate, x1, y1, x2, y2) VALUES (?, ?, ?, ?, ?, ?, ?)');
+    const own0 = normPlate(cfg().logbookPlate);
+    const unit = (x) => Math.max(0, Math.min(1, +x || 0));
     db.exec('BEGIN');
     try {
       for (const x of objs) {
         if (!Array.isArray(x) || !Number.isFinite(+x[0])) continue;
         const c = x[1] || {}; const v = OBJ_KEYS.map((k) => Math.max(0, Math.min(99, Math.floor(+c[k] || 0))));
-        if (v.some((n) => n > 0)) insO.run(Math.round(+x[0]), r.side, ...v);
+        const fv = unit(c.fv), ph = unit(c.ph);
+        if (v.some((n) => n > 0) || fv || ph) insO.run(Math.round(+x[0]), r.side, ...v, fv || null, ph || null);
+      }
+      for (const b of Array.isArray(o.boxes) ? o.boxes.slice(0, 3000) : []) {
+        if (!Array.isArray(b) || !/^[가-힣]{0,2}\d{2,3}[가-힣]\d{4}$/.test(String(b[1]))) continue;
+        if (own0 && (b[1] === own0 || String(b[1]).endsWith(own0))) continue;
+        insB.run(+b[0], r.side, b[1], unit(b[2]), unit(b[3]), unit(b[4]), unit(b[5]));
       }
       let n = 0;
       for (const p of plates) {
@@ -213,7 +225,30 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
     return db.prepare(`SELECT id, ts, plate, conf, n, raw, side, lat, lon, img FROM plates ${w} ORDER BY ts DESC LIMIT ?`).all(...args, limit);
   }
   function objsRange(from, to) {
-    return db.prepare('SELECT * FROM objs WHERE ts >= ? AND ts < ? ORDER BY ts LIMIT 20000').all(from, to).map((o) => [o.ts, o.side, ...OBJ_KEYS.map((k) => o[k] || 0)]);
+    return db.prepare('SELECT * FROM objs WHERE ts >= ? AND ts < ? ORDER BY ts LIMIT 20000').all(from, to).map((o) => [o.ts, o.side, ...OBJ_KEYS.map((k) => o[k] || 0), o.fv || 0, o.ph || 0]);
+  }
+  function boxRange(from, to) {
+    return db.prepare('SELECT ts, side, plate, x1, y1, x2, y2 FROM pbox WHERE ts >= ? AND ts < ? ORDER BY ts LIMIT 20000').all(from, to).map((b) => [b.ts, b.side, b.plate, b.x1, b.y1, b.x2, b.y2]);
+  }
+  /** 영상으로 본 위험: 앞차 근접(앞차가 화면 너비의 기준 이상, 속도 이상, 2초 이상) · 보행자 근접. gps: [[ts, lat, lon, kmh], ...] */
+  function hazards(from, to, gps) {
+    const c = cfg(); const out = [];
+    const rows = db.prepare("SELECT ts, fv, ph FROM objs WHERE side = 'front' AND ts >= ? AND ts < ? AND (fv > 0 OR ph > 0) ORDER BY ts").all(from, to);
+    const kmhAt = (t) => { let lo = 0, hi = gps.length - 1, r = -1; while (lo <= hi) { const m = (lo + hi) >> 1; if (gps[m][0] <= t) { r = m; lo = m + 1; } else hi = m - 1; } return r >= 0 && t - gps[r][0] <= 5 ? gps[r][3] : null; };
+    const run = (key, test, minLen, title) => {
+      let st = null, last = null, peak = 0, v = 0;
+      const flush = () => { if (st != null && last - st + 1 >= minLen) out.push([st, key, title(peak, v)]); st = null; };
+      for (const r of rows) {
+        const k = kmhAt(r.ts), hit = test(r, k);
+        if (hit && st != null && r.ts - last <= 2) { last = r.ts; peak = Math.max(peak, hit); v = Math.max(v, k || 0); continue; }
+        flush();
+        if (hit) { st = last = r.ts; peak = hit; v = k || 0; }
+      }
+      flush();
+    };
+    run('tailgate', (r, k) => (k != null && k >= c.tailgateKmh && r.fv >= c.tailgateRatio / 100 ? r.fv : 0), 2, (p, v) => `앞차 근접 ${Math.round(v)}km/h`);
+    run('pedestrian', (r, k) => (k != null && k >= 10 && r.ph >= c.pedestrianRatio / 100 ? r.ph : 0), 1, (p, v) => `보행자 근접 ${Math.round(v)}km/h`);
+    return out.sort((a, b) => a[0] - b[0]);
   }
   /** 보관: 이 구간 녹화는 보존 기간·용량과 상관없이 남긴다(충격 앞뒤는 자동) */
   function setKeep(from, to, on) {
@@ -248,6 +283,7 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
     }
     for (const p of db.prepare('SELECT id FROM plates WHERE ts < ?').all(t - c.plateDays * 86400)) removePlate(p.id);
     db.prepare('DELETE FROM objs WHERE ts < ?').run(t - c.liveRecDays * 86400);
+    db.prepare('DELETE FROM pbox WHERE ts < ?').run(t - c.liveRecDays * 86400);
     for (const d of safeList(plateDir)) { try { if (!fs.readdirSync(path.join(plateDir, d)).length) fs.rmdirSync(path.join(plateDir, d)); } catch {} }
     if (removed) log('서버 녹화 정리', `${removed}개`);
     return removed;
@@ -259,7 +295,7 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
     return { recs: r, plates: p, worker: status.worker, workerAlive: !!status.worker && now() - status.worker < 120, lastDone: status.lastDone, lastError: status.lastError };
   }
 
-  return { setKeep, day, filesFor, lastWriteAge, scan, next, done, list, plateList, objsRange, removePlate, retention, stats, checkToken, imgPath, recPath, setSideHint: (f) => { sideHint = f; }, token: () => token };
+  return { boxRange, hazards, setKeep, day, filesFor, lastWriteAge, scan, next, done, list, plateList, objsRange, removePlate, retention, stats, checkToken, imgPath, recPath, setSideHint: (f) => { sideHint = f; }, token: () => token };
 }
 
 function normPlate(v) { const t = String(v || '').replace(/[\s-]/g, ''); return /^[가-힣]{0,2}\d{2,3}[가-힣]\d{4}$/.test(t) ? t : ''; }

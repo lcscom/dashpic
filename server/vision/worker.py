@@ -80,23 +80,34 @@ def process(eng, job):
     step = max(1, int(round(fps / max(1, job.get('fps') or 2))))
     want_obj, want_plate = job.get('objects', True), job.get('plates', True)
     min_conf = float(job.get('minConf', 0.3))
+    rot = int(job.get('rotate') or 0) == 180
     reads, objs, i, t0 = [], [], 0, time.time()
+    boxes_at = []
     sec_obj = {}
     while True:
         ok = cap.grab()
         if not ok: break
         if i % step == 0:
             ok, frame = cap.retrieve()
+            if ok and rot: frame = cv2.rotate(frame, cv2.ROTATE_180)   # 후방이 거꾸로 찍히는 대시캠(A810): 똑바로 세워서 인식
             if ok:
                 off = i / fps
-                if want_obj and int(off) not in sec_obj:      # 사물 수는 초당 한 번이면 충분(가장 무거운 모델)
-                    c = eng.objects(frame)
+                if want_obj and int(off) not in sec_obj:      # 사물 수·위험 지표는 초당 한 번이면 충분(가장 무거운 모델)
+                    c, fv, ph = eng.scene(frame)
                     k = int(off)
                     cur = sec_obj.setdefault(k, {})
                     for kk, v in c.items(): cur[kk] = max(cur.get(kk, 0), v)
+                    if fv: cur['fv'] = fv
+                    if ph: cur['ph'] = ph
                 if want_plate:
+                    H, W = frame.shape[:2]
                     for plate, conf, raw, box, crop in eng.plates(frame):
                         if conf >= min_conf: reads.append((off, plate, conf, raw, box, crop, frame))
+                        # 재생 화면 위 상자용: 그 시각 번호판 위치(화면 비율)
+                        if conf >= min_conf:
+                            x1, y1, x2, y2 = box[0] / W, box[1] / H, box[2] / W, box[3] / H
+                            if rot: x1, y1, x2, y2 = 1 - x2, 1 - y2, 1 - x1, 1 - y1   # 재생 화면(원래 방향) 기준으로
+                            boxes_at.append([round(job['ts'] + off, 2), plate, round(x1, 4), round(y1, 4), round(x2, 4), round(y2, 4)])
         i += 1
     cap.release()
     objs = [[job['ts'] + k, v] for k, v in sorted(sec_obj.items()) if v]
@@ -109,7 +120,12 @@ def process(eng, job):
         plates.append({'t': job['ts'] + off, 'plate': tr['plate'], 'conf': round(min(1.0, conf * (0.5 + 0.5 * tr['agree'])), 3), 'n': tr['n'], 'raw': raw,
                        'img': jpg(crop, 320, 90), 'frame': jpg(ctx, 960, 75)})
     log(f"{job['file']}: {i}프레임(초당 {round(fps / step, 1)}장 분석) 번호판 {len(plates)}개 · {round(time.time() - t0, 1)}초")
-    return {'id': job['id'], 'plates': plates, 'objs': objs}
+    keep = {p['plate'] for p in plates}
+    boxes = [b for b in boxes_at if b[1] in keep or any(similar(b[1], k) for k in keep)][:3000]
+    for b in boxes:   # 표에서 이긴 글자로 통일
+        for k in keep:
+            if similar(b[1], k): b[1] = k; break
+    return {'id': job['id'], 'plates': plates, 'objs': objs, 'boxes': boxes}
 
 
 def main():
