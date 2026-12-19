@@ -15,36 +15,33 @@
 <style>
 
 /* 주행 시뮬레이터 */
-.sheet.sim { max-width:1280px; }
-.simgrid { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(0,1fr); gap:12px; margin:12px 0; }
-.simvid { position:relative; background:#000; border-radius:12px; overflow:hidden; aspect-ratio:16/9; }
-.simvid video { width:100%; height:100%; object-fit:contain; display:block; background:#000; }
-.simvid .sv { position:absolute; inset:0; }
-.simvid .sv.pip { inset:auto; left:12px; top:12px; width:34%; aspect-ratio:16/9; border:2px solid rgba(255,255,255,.85); border-radius:8px; overflow:hidden; z-index:2; cursor:pointer; box-shadow:0 2px 10px rgba(0,0,0,.5); }
-.simvid .sv .svl { position:absolute; left:8px; bottom:6px; color:#fff; font-size:11px; background:rgba(0,0,0,.55); padding:1px 6px; border-radius:5px; }
-.simvid .sv:not(.pip) .svl { left:auto; right:8px; bottom:8px; }
-.simvid .sv.pip .svl { bottom:4px; left:4px; }
-.simvid .sv .svn { position:absolute; inset:0; display:none; place-items:center; color:#94a3b8; font-size:12px; text-align:center; padding:8px; background:#0b0f17; }
-.simvid .sv.nov .svn { display:grid; }
-.simvid .sv.nov.pip { opacity:.6; }
-.simnov { position:absolute; inset:0; display:none; place-items:center; color:#cbd5e1; font-size:14px; text-align:center; padding:16px; }
-.simvid.nov .simnov { display:grid; z-index:3; background:#000; }
-.simhud { position:absolute; left:12px; bottom:12px; background:rgba(0,0,0,.55); color:#fff; border-radius:10px; padding:6px 12px; display:flex; gap:8px; align-items:baseline; font-variant-numeric:tabular-nums; }
-.simhud b { font-size:28px; }
-.simhud .dir { font-size:12px; opacity:.85; }
-.simclock { position:absolute; right:12px; top:12px; background:rgba(0,0,0,.55); color:#fff; border-radius:8px; padding:4px 10px; font-size:13px; font-variant-numeric:tabular-nums; }
-#sMap { height:100%; min-height:300px; }
-.simtl { width:100%; height:96px; display:block; cursor:pointer; user-select:none; touch-action:none; }
-.simbottom { display:grid; grid-template-columns:minmax(0,1.3fr) minmax(0,1fr); gap:12px; margin-top:12px; }
-.simbottom h3 { margin:0 0 6px; font-size:13px; color:var(--tx-2); font-weight:600; }
+.sheet.sim { max-width:1320px; }
+.simvids { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:12px 0; }
+.simvids .sv { position:relative; background:#000; border-radius:12px; overflow:hidden; aspect-ratio:16/9; cursor:zoom-in; }
+.simvids .sv video { width:100%; height:100%; object-fit:contain; display:block; background:#000; }
+.simvids .sv .svl { position:absolute; left:10px; top:8px; color:#fff; font-size:12px; font-weight:600; background:rgba(0,0,0,.55); padding:2px 8px; border-radius:6px; }
+.simvids .sv .svn { position:absolute; inset:0; display:none; place-items:center; color:#94a3b8; font-size:13px; text-align:center; padding:8px; background:#0b0f17; }
+.simvids .sv.nov .svn { display:grid; }
+.simvids .sv .svz { position:absolute; right:8px; top:8px; color:#fff; background:rgba(0,0,0,.55); border-radius:6px; font-size:11px; padding:2px 7px; }
+.simvids.zoom { grid-template-columns:1fr; }
+.simvids.zoom .sv { display:none; }
+.simvids.zoom .sv.big { display:block; cursor:zoom-out; max-height:72vh; aspect-ratio:auto; height:min(72vh, calc((100vw - 96px) * 9 / 16)); }
+.simbar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+.simbar .spd { display:flex; align-items:baseline; gap:4px; font-variant-numeric:tabular-nums; margin-left:auto; }
+.simbar .spd b { font-size:26px; }
+.simgrid { display:grid; grid-template-columns:minmax(0,1.2fr) minmax(0,1fr); gap:12px; margin-top:12px; }
+#sMap { height:340px; }
+.simtl { width:100%; height:96px; display:block; cursor:pointer; user-select:none; touch-action:none; margin-top:10px; }
+.simside { display:grid; gap:12px; align-content:start; }
+.simside h3 { margin:0 0 6px; font-size:13px; color:var(--tx-2); font-weight:600; }
 .simstate .kv span:first-child { color:var(--tx-2); min-width:84px; }
 .simstate .chg { color:var(--acc); font-weight:600; }
-.simev { max-height:260px; overflow:auto; }
+.simev { max-height:200px; overflow:auto; }
 .simev .kv { cursor:pointer; }
 .simev .kv.now { background:var(--s3); border-radius:8px; }
 .carrow { width:22px; height:22px; border-radius:50%; background:#3b8bff; border:2.5px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.4); position:relative; }
 .carrow i { position:absolute; left:50%; top:-9px; width:0; height:0; margin-left:-6px; border-left:6px solid transparent; border-right:6px solid transparent; border-bottom:10px solid #3b8bff; }
-@media (max-width:860px) { .simgrid, .simbottom { grid-template-columns:1fr; } #sMap { min-height:240px; } }
+@media (max-width:860px) { .simvids, .simgrid { grid-template-columns:1fr; } #sMap { height:260px; } .simvids.zoom .sv.big { height:auto; aspect-ratio:16/9; } }
 [data-theme="dark"] .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.92) contrast(.9) saturate(.6); }
 :root {
   color-scheme: dark;
@@ -1016,34 +1013,29 @@ body.saving main { padding-bottom:120px; }
   <div class="sheet sim">
     <div class="sheet-h">
       <div class="ptitle" id="sTitle">주행 시뮬레이터</div>
-      <div class="pacts">
-        <button class="btn sm" id="sSide" aria-pressed="false">후방 크게</button>
-        <button class="btn sm" id="sFollow" aria-pressed="true">지도 따라가기</button>
-      </div>
+      <div class="pacts"><button class="btn sm" id="sFollow" aria-pressed="true">지도 따라가기</button></div>
       <button class="btn icon" id="sClose" aria-label="닫기 (Esc)"><i data-ic="x"></i></button>
     </div>
-    <div class="simgrid">
-      <div class="simvid" id="sVid">
-        <div class="sv" id="svF"><video id="sV" playsinline muted aria-label="전방 영상"></video><span class="svl">전방</span><span class="svn">전방 영상 없음</span></div>
-        <div class="sv pip" id="svR" title="눌러서 크게"><video id="sVR" playsinline muted aria-label="후방 영상"></video><span class="svl">후방</span><span class="svn">후방 영상 없음</span></div>
-        <div class="simnov" id="sNoV">이 시각에는 서버에 영상이 없습니다 — 위치·상태만 재생합니다</div>
-        <div class="simhud"><b id="sKmh">-</b><span>km/h</span><span class="dir" id="sDir"></span></div>
-        <div class="simclock" id="sClock">-</div>
-      </div>
-      <div id="sMap" class="map" role="region" aria-label="재생 위치 지도"></div>
+    <div class="simvids" id="sVid">
+      <div class="sv" id="svF" role="button" tabindex="0" aria-label="전방 영상(눌러서 확대)"><video id="sV" playsinline muted></video><span class="svl">전방</span><span class="svz">확대</span><span class="svn">이 시각 전방 영상 없음</span></div>
+      <div class="sv" id="svR" role="button" tabindex="0" aria-label="후방 영상(눌러서 확대)"><video id="sVR" playsinline muted></video><span class="svl">후방</span><span class="svz">확대</span><span class="svn">이 시각 후방 영상 없음</span></div>
     </div>
-    <div class="pctl">
+    <div class="simbar">
       <button class="btn icon pri" id="sPlay" aria-label="재생/일시정지 (Space)"><i data-ic="play"></i></button>
       <span class="num" id="sCur">-</span>
       <select id="sRate" aria-label="재생 속도"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="16">16×</option></select>
       <span class="mut" id="sMsg"></span>
+      <span class="spd"><b id="sKmh">-</b><span>km/h</span><span class="mut" id="sDir"></span></span>
     </div>
     <svg class="simtl" id="sTl" viewBox="0 0 1000 96" preserveAspectRatio="none" role="slider" aria-label="재생 위치(눌러서 이동)" tabindex="0"></svg>
-    <div class="simbottom">
-      <div class="simstate"><h3>이 시각의 상태(대시캠·폰)</h3><div id="sState"></div></div>
-      <div><h3>이벤트(눌러서 이동)</h3><div class="simev" id="sEvents"></div></div>
+    <div class="simgrid">
+      <div id="sMap" class="map" role="region" aria-label="재생 위치 지도"></div>
+      <div class="simside">
+        <div class="simstate"><h3>이 시각의 상태(대시캠·폰)</h3><div id="sState"></div></div>
+        <div><h3>이벤트(눌러서 이동)</h3><div class="simev" id="sEvents"></div></div>
+      </div>
     </div>
-    <div class="kbd"><kbd>Space</kbd> 재생 · <kbd>←</kbd><kbd>→</kbd> 10초 · <kbd>Esc</kbd> 닫기</div>
+    <div class="kbd"><kbd>Space</kbd> 재생 · <kbd>←</kbd><kbd>→</kbd> 10초 · 영상 누르면 확대 · <kbd>Esc</kbd> 닫기</div>
   </div>
 </div>
 <div id="toasts" aria-live="polite"></div>
@@ -1825,7 +1817,6 @@ function simSetVideo(t, force) {
     msg.push(`${side === 'front' ? '전방' : '후방'}${c[side].lite ? ' 720p' : ''}`);
     if (!SIM.kindMsg) SIM.kindMsg = KIND[c.kind];
   }
-  $('sVid').classList.toggle('nov', !any);
   const c0 = simClipAt(t, 'front') || simClipAt(t, 'rear');
   $('sMsg').textContent = any ? `${KIND[c0.kind]} · ${msg.join(' + ')}` : '이 시각 영상 없음';
 }
@@ -1835,7 +1826,7 @@ function simMaster() {   // 시계를 맡을 영상: 재생 중인 전방, 없�
 }
 function simUpdate(force) {
   const t = SIM.t, g = simGps(t);
-  $('sCur').textContent = `${KST(t)} / ${KST(SIM.t1)}`; { const k = new Date((t + 9 * 3600) * 1000).toISOString(); $('sClock').textContent = `${k.slice(5, 7)}/${k.slice(8, 10)} ${k.slice(11, 19)}`; }
+  $('sCur').textContent = `${KST(t)} / ${KST(SIM.t1)}`; 
   $('sKmh').textContent = g?.kmh == null ? '-' : Math.round(g.kmh); $('sDir').textContent = g?.b == null ? '' : dirName(g.b);
   if (g) {
     SIM.mk.setLatLng([g.lat, g.lon]);
@@ -1887,13 +1878,14 @@ async function openSim(q, title) {
   cancelAnimationFrame(SIM.raf); SIM.last = 0; SIM.raf = requestAnimationFrame(simTick);
   simPlay(true);
 }
-function closeSim() { simPlay(false); cancelAnimationFrame(SIM.raf); for (const id of ['sV', 'sVR']) { $(id).removeAttribute('src'); $(id).load(); } $('sim').classList.remove('on'); }
+function closeSim() { $('sVid').classList.remove('zoom'); $('sVid').querySelectorAll('.sv').forEach((x) => x.classList.remove('big')); simPlay(false); cancelAnimationFrame(SIM.raf); for (const id of ['sV', 'sVR']) { $(id).removeAttribute('src'); $(id).load(); } $('sim').classList.remove('on'); }
 $('sClose').onclick = closeSim;
 $('sim').onclick = (e) => { if (e.target.id === 'sim') closeSim(); };
 $('sPlay').onclick = () => simPlay(!SIM.play);
 $('sRate').onchange = () => { SIM.rate = +$('sRate').value; $('sV').playbackRate = $('sVR').playbackRate = Math.min(16, SIM.rate); };
-const simSwap = () => { SIM.side = SIM.side === 'front' ? 'rear' : 'front'; $('svF').classList.toggle('pip', SIM.side === 'rear'); $('svR').classList.toggle('pip', SIM.side !== 'rear'); $('sSide').setAttribute('aria-pressed', String(SIM.side === 'rear')); $('sSide').textContent = SIM.side === 'rear' ? '전방 크게' : '후방 크게'; };
-$('sSide').onclick = simSwap; $('svF').onclick = () => { if ($('svF').classList.contains('pip')) simSwap(); }; $('svR').onclick = () => { if ($('svR').classList.contains('pip')) simSwap(); };
+// 영상 누르면 그 영상만 크게, 다시 누르면 원래대로(재생은 끊기지 않음)
+const simZoom = (id) => { const w = $('sVid'), el = $(id), on = !el.classList.contains('big'); w.querySelectorAll('.sv').forEach((x) => { x.classList.remove('big'); x.querySelector('.svz').textContent = '확대'; }); w.classList.toggle('zoom', on); if (on) { el.classList.add('big'); el.querySelector('.svz').textContent = '작게'; } };
+for (const id of ['svF', 'svR']) { $(id).onclick = () => simZoom(id); $(id).onkeydown = (e) => { if (e.key === 'Enter') simZoom(id); }; }
 $('sFollow').onclick = () => { SIM.follow = !SIM.follow; $('sFollow').setAttribute('aria-pressed', String(SIM.follow)); };
 (() => {
   const tl = $('sTl'); let drag = false;

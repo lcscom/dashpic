@@ -66,7 +66,7 @@ const post = (p, body, type) => new Promise((ok, no) => { const r = http.request
     await page.evaluate((q) => openSim(q, '테스트'), { from: t0 - 5, to: t0 + 130 }); await sleep(1200);
     await page.evaluate(() => simPlay(false));
     await page.evaluate((t) => simSeek(t), t0 + 30); await sleep(200);
-    const a1 = await page.evaluate(() => ({ kmh: $('sKmh').textContent, st: $('sState').textContent, nov: $('sVid').classList.contains('nov'), tl: $('sTl').innerHTML.length }));
+    const a1 = await page.evaluate(() => ({ kmh: $('sKmh').textContent, st: $('sState').textContent, nov: $('svF').classList.contains('nov') && $('svR').classList.contains('nov'), tl: $('sTl').innerHTML.length }));
     await page.evaluate((t) => simSeek(t), t0 + 100); await sleep(200);
     const a2 = await page.evaluate(() => ({ kmh: $('sKmh').textContent, st: $('sState').textContent, ll: SIM.mk.getLatLng() }));
     assert(a1.kmh === '30' && a2.kmh === '80', '속도 변화 ' + a1.kmh + '→' + a2.kmh);
@@ -77,8 +77,14 @@ const post = (p, body, type) => new Promise((ok, no) => { const r = http.request
     const vv = await page.evaluate(() => ({ f: $('sV').currentTime, r: $('sVR').currentTime, fp: !$('sV').paused, rp: !$('sVR').paused, nf: $('svF').classList.contains('nov'), nr: $('svR').classList.contains('nov'), msg: $('sMsg').textContent, t: SIM.t }));
     assert(!vv.nf && !vv.nr && vv.f > 0.5 && vv.r > 0.5 && Math.abs(vv.f - vv.r) < 0.6, '전방·후방 동시 재생: ' + JSON.stringify(vv));
     assert(vv.msg.includes('전방') && vv.msg.includes('후방'), vv.msg);
-    await page.evaluate(() => $('sSide').click()); await sleep(200);
-    assert(await page.evaluate(() => $('svF').classList.contains('pip') && !$('svR').classList.contains('pip')), '후방 크게 바꾸기');
+    const r1 = await page.evaluate(() => [$('svF').getBoundingClientRect(), $('svR').getBoundingClientRect()].map((x) => ({ x: x.x, y: x.y, w: x.width, h: x.height })));
+    assert(r1[0].w > 200 && r1[1].w > 200 && (r1[0].x + r1[0].w <= r1[1].x + 1 || r1[0].y + r1[0].h <= r1[1].y + 1), '각자 칸(겹치지 않음): ' + JSON.stringify(r1));
+    if (process.env.UI_SHOT) await page.screenshot({ path: process.env.UI_SHOT.replace('.png', '-a.png') });
+    await page.click('#svR'); await sleep(300);
+    const r2 = await page.evaluate(() => ({ rw: $('svR').getBoundingClientRect().width, fv: getComputedStyle($('svF')).display, rp: !$('sVR').paused }));
+    assert(r2.rw > r1[1].w * 1.5 && r2.fv === 'none', '눌러서 확대: ' + JSON.stringify(r2));
+    await page.click('#svR'); await sleep(200);
+    assert(await page.evaluate(() => getComputedStyle($('svF')).display !== 'none' && !$('sVid').classList.contains('zoom')), '다시 누르면 원래대로');
     await page.evaluate(() => simPlay(false));
     if (process.env.UI_SHOT) await page.screenshot({ path: process.env.UI_SHOT });
     await page.evaluate(() => closeSim());
