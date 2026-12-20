@@ -20,7 +20,7 @@ const ent = require('../src/ent').create({ db, cfg, settings, log: () => {}, gua
   // 2 API 토큰
   const t1 = ent.createToken({ name: 'grafana', scope: 'metrics', days: 30, by: 'admin' });
   assert(/^dp_pat_[0-9a-f]{12}_[A-Za-z0-9_-]{32}$/.test(t1.token));
-  assert(!JSON.stringify(db.prepare('SELECT * FROM pat').all()).includes(t1.token.split('_').pop()), '원문은 저장 안 함');
+  assert(!JSON.stringify(db.prepare('SELECT * FROM pat').all()).includes(t1.token.slice(20)) && t1.token.slice(20).length === 32, '원문은 저장 안 함');
   const req = (tok) => ({ headers: { authorization: 'Bearer ' + tok } });
   const s1 = ent.tokenSession(req(t1.token), '9.9.9.9'); assert(s1.token === t1.id && s1.scope === 'metrics');
   assert.strictEqual(ent.tokenSession({ headers: { authorization: 'Bearer abc' } }), null, '토큰 아닌 Bearer(폰 토큰)는 건드리지 않음');
