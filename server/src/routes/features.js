@@ -338,7 +338,13 @@ function create(ctx) {
         return json(res, 200, r);
       }
       if (action === 'share' && req.method === 'DELETE') return json(res, 200, evidence.unshare(id));
-      if (!action && req.method === 'DELETE') return json(res, 200, { ok: evidence.removePkg(id) });
+      if (action === 'hold' && req.method === 'POST') {   // 법적 보존: 켜 두면 지울 수 없음(풀 때도 감사 로그)
+        const o = await readJson(req, 1024); const on = !!o.hold;
+        req.auditDetail = `법적 보존 ${on ? '켬' : '풂'}: ${pk.title || id}${o.reason ? ' — ' + String(o.reason).slice(0, 100) : ''}`;
+        const r = evidence.setHold(id, on, String(o.reason || '').slice(0, 200));
+        return json(res, 200, { ok: !!r, hold: r?.hold || null });
+      }
+      if (!action && req.method === 'DELETE') { if (pk.hold) return json(res, 409, { error: '법적 보존 중인 증거는 지울 수 없습니다(먼저 보존을 푸세요)' }); req.auditDetail = '증거 삭제: ' + (pk.title || id); return json(res, 200, { ok: evidence.removePkg(id) }); }
       if (!action) return json(res, 200, pkgDetail(pk, false));
       return json(res, 404, {});
     }

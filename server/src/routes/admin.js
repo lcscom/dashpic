@@ -31,6 +31,36 @@ function create(ctx) {
     }
     if (p === '/api/admin/2fa/enable' && req.method === 'POST') { const o = await readJson(req, 512); const r = auth.enable2fa(String(o.code || '')); return json(res, r.error ? 400 : 200, r); }
     if (p === '/api/admin/2fa/disable' && req.method === 'POST') { const o = await readJson(req, 1024); const r = auth.disable2fa(req, String(o.pass || ''), String(o.code || '')); return json(res, r.error ? 400 : 200, r); }
+    // ---- 엔터프라이즈 운영 ----
+    const E = ctx.ent;
+    if (p === '/api/admin/audit' && req.method === 'GET') {
+      const o = { q: String(u.searchParams.get('q') || '').slice(0, 80), user: String(u.searchParams.get('user') || '').slice(0, 60), from: +u.searchParams.get('from') || 0, to: +u.searchParams.get('to') || 0, limit: +u.searchParams.get('limit') || 300 };
+      if (u.searchParams.get('csv') === '1') { res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename="dashpic-audit.csv"', 'cache-control': 'no-store' }); return res.end(E.auditCsv(o)); }
+      return json(res, 200, { rows: E.auditList(o) });
+    }
+    if (p === '/api/admin/tokens') {
+      if (req.method === 'GET') return json(res, 200, { tokens: E.tokens(), scopes: E.SCOPES });
+      if (req.method === 'POST') { const o = await readJson(req, 2048); try { const t = E.createToken({ ...o, by: ctx.auth.session(req)?.user }); req.auditDetail = `토큰 만듦: ${t.name}(${t.scope})`; return json(res, 200, t); } catch (e) { return json(res, 400, { error: e.message }); } }
+      if (req.method === 'DELETE') { req.auditDetail = '토큰 폐기: ' + u.searchParams.get('id'); return json(res, 200, { revoked: E.revokeToken(u.searchParams.get('id') || '') }); }
+    }
+    if (p === '/api/admin/settings/export' && req.method === 'GET') {
+      const secrets = u.searchParams.get('secrets') === '1';
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'content-disposition': `attachment; filename="dashpic-settings${secrets ? '-with-secrets' : ''}.json"`, 'cache-control': 'no-store' });
+      return res.end(JSON.stringify(E.exportSettings(secrets), null, 2));
+    }
+    if (p === '/api/admin/settings/import' && req.method === 'POST') {
+      const o = await readJson(req, 262144);
+      try { if (o?.settings && 'adminIpAllow' in o.settings && o.settings.adminIpAllow !== '***') E.checkSelfLock(o.settings.adminIpAllow, ctx.auth.ip(req)); req.auditDetail = '설정 복원'; return json(res, 200, { settings: E.importSettings(o) }); } catch (e) { return json(res, 400, { error: e.message }); }
+    }
+    if (p === '/api/admin/avail' && req.method === 'GET') return json(res, 200, E.availReport(Math.max(1, Math.min(90, +u.searchParams.get('days') || 30))));
+    if (p === '/api/admin/banner') {
+      if (req.method === 'GET') return json(res, 200, { banner: E.banner() });
+      if (req.method === 'PUT') { const o = await readJson(req, 2048); req.auditDetail = '공지: ' + String(o?.text || '(내림)').slice(0, 80); return json(res, 200, { banner: E.setBanner(o) }); }
+    }
+    if (p === '/api/admin/chat/test' && req.method === 'POST') {
+      if (!cfg().chatHookUrl) return json(res, 400, { error: '채팅 알림 주소를 먼저 저장하세요' });
+      return json(res, 200, { results: await E.chatSink({ ts: Math.floor(Date.now() / 1000), type: 'test', level: 'warn', title: '대시픽 테스트 알림', detail: '채팅 알림 연동이 정상입니다' }, true) });
+    }
     if (p === '/api/admin/devices') {   // 새 기기 로그인 알림이 기억하는 기기
       if (req.method === 'GET') return json(res, 200, { devices: ctx.more2.devices() });
       if (req.method === 'DELETE') return json(res, 200, { removed: ctx.more2.forgetDevice(u.searchParams.get('u') || '', u.searchParams.get('fp') || '') });
@@ -78,7 +108,8 @@ function create(ctx) {
       if (req.method === 'GET') return json(res, 200, { settings: cfg(), user: auth.user() });
       if (req.method === 'PUT') {
         const patch = await readJson(req, 65536);
-        try { return json(res, 200, { settings: settings.update(patch) }); }
+        req.auditDetail = '설정 변경: ' + Object.keys(patch || {}).map((k) => (k === 'phone' && patch.phone && typeof patch.phone === 'object' ? 'phone.' + Object.keys(patch.phone).join('·phone.') : k)).join(', ').slice(0, 280);
+        try { if ('adminIpAllow' in (patch || {})) ctx.ent.checkSelfLock(patch.adminIpAllow, ctx.auth.ip(req)); return json(res, 200, { settings: settings.update(patch) }); }
         catch (e) { return json(res, 400, { error: e.message }); }
       }
       return json(res, 405, {});

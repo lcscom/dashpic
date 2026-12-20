@@ -66,6 +66,9 @@
 .plc .pact { display:flex; gap:6px; flex-wrap:wrap; margin-top:4px; }
 .plc .low { color:#f59e0b; }
 .plc .orig { color:#22c55e; }
+.opb { padding:8px 16px; font-size:13px; font-weight:600; text-align:center; } .opb-info { background:#dbeafe; color:#1e3a8a; } .opb-warn { background:#fef3c7; color:#78350f; } .opb-critical { background:#fee2e2; color:#7f1d1d; }
+.ent table { width:100%; border-collapse:collapse; font-size:12px; } .ent th, .ent td { text-align:left; padding:5px 6px; border-bottom:1px solid var(--line); vertical-align:top; } .ent td.mono { font-family:ui-monospace,monospace; word-break:break-all; }
+.ent .avc { display:inline-block; width:12px; height:12px; border-radius:2px; margin-right:1px; } .ent h3 { font-size:14px; margin:16px 0 6px; }
 .grid2 { display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:12px; }
 .mt { display:flex; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid var(--line); }
 .mt:last-child { border-bottom:0; } .mt b { flex:1; } .mt .due { color:#f43f5e; } .mt .soon { color:#f59e0b; }
@@ -942,6 +945,26 @@ body.saving main { padding-bottom:120px; }
           <div class="as-b"><div class="form"></div></div>
         </section>
 
+        <section class="card as ent" id="secEnt" data-ic="lock" data-nav="보안·운영">
+          <button class="as-h" aria-expanded="false"><span class="as-ic"><i data-ic="lock"></i></span><span class="as-t">보안·운영<small>감사 로그 · API 토큰 · 가용성 · 채팅 알림 · IP 허용 · 공지 · 설정 백업</small></span><span class="as-chev"><i data-ic="chevDown"></i></span></button>
+          <div class="as-b">
+            <h3>공지 배너</h3>
+            <div class="row"><input id="bnText" placeholder="예: 오늘 22시~23시 서버 점검" maxlength="200" style="flex:1;min-width:200px"><select id="bnLv"><option value="info">안내</option><option value="warn">주의</option><option value="critical">긴급</option></select><select id="bnH"><option value="0">내릴 때까지</option><option value="2">2시간</option><option value="24">하루</option><option value="168">일주일</option></select><button class="btn pri sm" id="bnSet">올리기</button><button class="btn sm" id="bnOff">내리기</button></div>
+            <h3>가용성 <small class="mut">최근 30일, 1분 표본</small></h3>
+            <div id="avRep"><span class="mut">불러오는 중…</span></div>
+            <h3>감사 로그 <small class="mut">바꾸는 요청·로그인·내보내기</small></h3>
+            <div class="row"><input id="auQ" placeholder="경로·내용·IP 검색" style="flex:1;min-width:160px"><input id="auU" placeholder="사용자" style="width:110px"><button class="btn sm" id="auGo">찾기</button><a class="btn sm" id="auCsv" href="/api/admin/audit?csv=1" download>CSV</a></div>
+            <div id="auList" style="max-height:340px;overflow:auto"></div>
+            <h3>API 토큰 <small class="mut">스크립트·외부 연동(예: Grafana가 /metrics 읽기)</small></h3>
+            <div class="row"><input id="tkName" placeholder="토큰 이름(예: grafana)" maxlength="40" style="flex:1;min-width:140px"><select id="tkScope"><option value="metrics">/metrics만</option><option value="read">읽기</option><option value="write">읽기·쓰기</option></select><select id="tkDays"><option value="30">30일</option><option value="90" selected>90일</option><option value="365">1년</option><option value="0">만료 없음</option></select><button class="btn pri sm" id="tkMake">만들기</button></div>
+            <div id="tkNew"></div><div id="tkList"></div>
+            <div class="mut" style="font-size:12px;margin-top:4px">사용: <code>Authorization: Bearer dp_pat_…</code> · 지표: <code>GET /metrics</code>(Prometheus). 토큰으로는 관리 기능을 쓸 수 없습니다.</div>
+            <h3>설정 백업·복원</h3>
+            <div class="row"><a class="btn sm" href="/api/admin/settings/export" download>내보내기(비밀값 가림)</a><a class="btn sm" href="/api/admin/settings/export?secrets=1" download>비밀값 포함</a><label class="btn sm" style="cursor:pointer">가져오기<input type="file" id="setImp" accept=".json,application/json" hidden></label><button class="btn sm" id="chatTest">채팅 알림 테스트</button></div>
+            <div class="form"></div>
+          </div>
+        </section>
+
         <section class="card as" id="secBle" data-ic="broadcast" data-nav="블루투스로 Wi-Fi 켜기">
           <button class="as-h" aria-expanded="false"><span class="as-ic"><i data-ic="broadcast"></i></span><span class="as-t">블루투스로 Wi-Fi 켜기<small>폰이 블루투스로 대시캠에 붙으면 대시캠 Wi-Fi도 켜고 바로 연결</small></span><span id="bleBadge" class="chip">-</span><span class="as-chev"><i data-ic="chevDown"></i></span></button>
           <div class="as-b">
@@ -1756,12 +1779,13 @@ function renderPkgs() {
   $('pkgList').innerHTML = pkgCache.slice(0, 10).map((p) => `<div class="kv"><button class="btn sm" data-pkg="${esc(p.id)}">${p.kind === 'impact' ? '충격' : '보존'} · ${esc(p.title)}</button><span>
     ${p.share && p.share.expires > Date.now() / 1000 ? `<button class="btn sm" data-copy="${esc(p.share.token)}">링크 복사</button><button class="btn sm" data-unshare="${esc(p.id)}">공유 취소</button><span class="mut"> 열람 ${+p.views || 0}</span>`
       : `<button class="btn sm" data-share="${esc(p.id)}">공유(원본 7일)</button><button class="btn sm" data-share="${esc(p.id)}" data-blur="1">공유(가림본 7일)</button>`}
-    <button class="btn sm" data-pdel="${esc(p.id)}" aria-label="삭제">삭제</button></span></div>`).join('') || '<div class="mut" style="font-size:13px">아직 없습니다. 충격이 녹화되거나 "지금 보존"을 누르면 생깁니다.</div>';
+    ${p.hold ? `<span class="badge b-warn" title="${esc(p.hold.reason || '')}">법적 보존</span><button class="btn sm" data-hold="${esc(p.id)}" data-on="0">보존 풀기</button>` : `<button class="btn sm" data-hold="${esc(p.id)}" data-on="1" title="소송·보험 분쟁 등으로 지우면 안 되는 증거: 삭제를 막고 감사 로그에 남깁니다">법적 보존</button><button class="btn sm" data-pdel="${esc(p.id)}" aria-label="삭제">삭제</button>`}</span></div>`).join('') || '<div class="mut" style="font-size:13px">아직 없습니다. 충격이 녹화되거나 "지금 보존"을 누르면 생깁니다.</div>';
 }
 $('pkgList').onclick = async (e) => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.share) { const r = await api(`/api/packages/${b.dataset.share}/share`, { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ days:7, blur:b.dataset.blur === '1' }) }); await loadPkgs(); toast({ level:'info', title:'공유 링크를 만들었습니다', detail:b.dataset.blur ? `가림본(사람 흐리게·소리 없음)만 보입니다. ${r.blurScan || ''}` : '7일 동안 로그인 없이 이 패키지만 볼 수 있습니다' }); }
   else if (b.dataset.copy) { const url = `${location.origin}/p/${b.dataset.copy}`; try { await navigator.clipboard.writeText(url); toast({ level:'info', title:'링크 복사됨' }); } catch { prompt('공유 링크', url); } }
+  else if (b.dataset.hold) { const on = b.dataset.on === '1'; const reason = on ? prompt('법적 보존 사유(예: 보험 분쟁 접수번호)', '') : prompt('보존을 푸는 사유', ''); if (reason === null) return; await api(`/api/packages/${b.dataset.hold}/hold`, { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ hold:on, reason }) }); loadPkgs(); }
   else if (b.dataset.unshare) { await api(`/api/packages/${b.dataset.unshare}/share`, { method:'DELETE' }); loadPkgs(); }
   else if (b.dataset.pdel) { if (!confirm('이 패키지를 지울까요? 영상은 보존 기간 정리 대상으로 돌아갑니다.')) return; await api(`/api/packages/${b.dataset.pdel}`, { method:'DELETE' }); $('pkgDetail').hidden = true; loadPkgs(); }
   else if (b.dataset.pkg) {
@@ -2195,6 +2219,48 @@ document.addEventListener('click', async (e) => {
   const r = await api('/api/ai/test', { method:'POST' });
   $('aiTestMsg').textContent = r.ok ? `응답: ${r.reply} (${(r.ms / 1000).toFixed(1)}초)` : `실패: ${r.error}`;
 });
+// ======================= 보안·운영 =======================
+async function loadEnt() {
+  const [b, av, tk] = await Promise.all([api('/api/admin/banner'), api('/api/admin/avail?days=30'), api('/api/admin/tokens')]);
+  if (b.banner) { $('bnText').value = b.banner.text; $('bnLv').value = b.banner.level; }
+  const NM = { hub:'허브', phone:'폰', cam:'대시캠', live:'라이브', rec:'서버 녹화', frames:'1초 사진', worker:'분석기', backlog:'분석 대기', disk:'디스크', mtxfix:'라이브 설정' };
+  const days = []; for (let i = 29; i >= 0; i--) days.push(new Date(Date.now() + 9 * 3600e3 - i * 86400e3).toISOString().slice(0, 10));
+  const col = (v) => v == null ? 'var(--s3)' : v >= 99 ? '#22c55e' : v >= 95 ? '#84cc16' : v >= 80 ? '#f59e0b' : '#f43f5e';
+  $('avRep').innerHTML = Object.keys(av.comps || {}).length ? `<table><tr><th>구성 요소</th><th>30일</th><th>날마다</th></tr>${Object.entries(av.comps).map(([k, c]) => `<tr><td>${esc(NM[k] || k)}</td><td><b>${c.pct ?? '-'}%</b></td><td>${days.map((d) => `<i class="avc" style="background:${col(c.days[d])}" title="${d} ${c.days[d] ?? '기록 없음'}${c.days[d] != null ? '%' : ''}"></i>`).join('')}</td></tr>`).join('')}</table><div class="mut" style="font-size:11px">폰·대시캠은 차를 쓰지 않는 시간엔 꺼져 있는 게 정상입니다. 허브·분석기·디스크를 보세요.</div>` : '<span class="mut">1분마다 쌓입니다(배포 직후엔 비어 있음).</span>';
+  renderTokens(tk); loadAudit();
+}
+function renderTokens(tk) {
+  const l = (tk.tokens || []);
+  $('tkList').innerHTML = l.length ? `<table><tr><th>이름</th><th>범위</th><th>만료</th><th>마지막 사용</th><th></th></tr>${l.map((t) => `<tr${t.revoked ? ' style="opacity:.45"' : ''}><td>${esc(t.name)}</td><td>${esc(tk.scopes?.[t.scope] || t.scope)}</td><td>${t.exp ? esc(KST(t.exp, true)) : '없음'}</td><td>${t.last ? `${esc(KST(t.last, true))} <small class="mut">${esc(t.last_ip || '')}</small>` : '-'}</td><td>${t.revoked ? '폐기됨' : `<button class="btn sm" data-tkdel="${esc(t.id)}">폐기</button>`}</td></tr>`).join('')}</table>` : '';
+  $('tkList').querySelectorAll('[data-tkdel]').forEach((x) => x.onclick = async () => { if (!confirm('이 토큰을 폐기할까요? 쓰던 연동이 바로 끊깁니다.')) return; await api('/api/admin/tokens?id=' + x.dataset.tkdel, { method:'DELETE' }); renderTokens(await api('/api/admin/tokens')); });
+}
+async function loadAudit() {
+  const q = new URLSearchParams({ q:$('auQ').value.trim(), user:$('auU').value.trim(), limit:'300' });
+  $('auCsv').href = '/api/admin/audit?csv=1&' + q;
+  const r = await api('/api/admin/audit?' + q); const l = r.rows || [];
+  $('auList').innerHTML = l.length ? `<table><tr><th>시각</th><th>사용자</th><th>IP</th><th>요청</th><th>결과</th></tr>${l.map((a) => `<tr><td>${esc(KST(a.ts, true))}</td><td>${esc(a.user || '-')}${a.role && a.role !== 'admin' ? ` <small class="mut">${esc(a.role)}</small>` : ''}</td><td class="mono">${esc(a.ip)}</td><td class="mono">${esc(a.method)} ${esc(a.path)}${a.detail ? `<div style="font-family:inherit">${esc(a.detail)}</div>` : ''}</td><td style="color:${a.status >= 400 ? '#f43f5e' : 'inherit'}">${a.status}</td></tr>`).join('')}</table>` : '<span class="mut">기록 없음</span>';
+}
+$('auGo').onclick = () => loadAudit().catch(() => {});
+$('auQ').onkeydown = (e) => { if (e.key === 'Enter') loadAudit().catch(() => {}); };
+$('tkMake').onclick = async () => {
+  const r = await api('/api/admin/tokens', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ name:$('tkName').value, scope:$('tkScope').value, days:+$('tkDays').value }) });
+  if (r.error) return toast({ level:'warn', title:'토큰 못 만듦', detail:r.error });
+  $('tkNew').innerHTML = `<div class="note" style="margin:6px 0"><b>지금만 보입니다 — 복사해 두세요</b><div class="row"><code style="word-break:break-all;flex:1">${esc(r.token)}</code><button class="btn sm" id="tkCopy">복사</button></div></div>`;
+  $('tkCopy').onclick = () => navigator.clipboard?.writeText(r.token).then(() => toast({ level:'info', title:'복사함' }));
+  $('tkName').value = ''; renderTokens(await api('/api/admin/tokens'));
+};
+$('bnSet').onclick = async () => { const r = await api('/api/admin/banner', { method:'PUT', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ text:$('bnText').value, level:$('bnLv').value, hours:+$('bnH').value }) }); showBanner(r.banner); toast({ level:'info', title:r.banner ? '공지를 올렸습니다' : '공지를 내렸습니다' }); };
+$('bnOff').onclick = async () => { await api('/api/admin/banner', { method:'PUT', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ text:'' }) }); $('bnText').value = ''; showBanner(null); };
+$('chatTest').onclick = async () => { const r = await api('/api/admin/chat/test', { method:'POST' }); toast({ level:r.error || !r.results?.[0]?.ok ? 'warn' : 'info', title:r.error ? '채팅 알림' : r.results?.[0]?.ok ? '채팅으로 보냈습니다' : '채팅 전송 실패', detail:r.error || r.results?.[0]?.detail }); };
+$('setImp').onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  let o; try { o = JSON.parse(await f.text()); } catch { return toast({ level:'warn', title:'JSON이 아닙니다' }); }
+  if (!confirm(`${o.exported ? KST(o.exported, true) + '에 내보낸 ' : ''}설정으로 바꿀까요? 가려진 비밀값(***)은 지금 값을 그대로 둡니다.`)) return;
+  const r = await api('/api/admin/settings/import', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify(o) });
+  if (r.error) return toast({ level:'warn', title:'복원 못 함', detail:r.error });
+  adminCfg = r.settings; renderForms(); toast({ level:'info', title:'설정을 복원했습니다' });
+};
+
 // ======================= 블루투스로 Wi-Fi 켜기 =======================
 async function loadBle() {
   const b = await api('/api/admin/ble').catch(() => null); if (!b || b.error) return;
@@ -2668,7 +2734,12 @@ async function findNear(lat, lon) {
 // ---------- 4차 ----------
 FEAT_OP.homebackup = '집 백업'; FEAT_OP.sostest = '안전 확인 시험';
 let ROLE = 'admin';
-api('/api/me').then((m) => { ROLE = m.role || 'admin'; if (ROLE !== 'admin') document.body.classList.add('role-video'); });
+api('/api/me').then((m) => { ROLE = m.role || 'admin'; if (ROLE !== 'admin') document.body.classList.add('role-video'); showBanner(m.banner); });
+function showBanner(b) {
+  let el = $('opBanner'); if (!b) { if (el) el.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'opBanner'; el.setAttribute('role', 'status'); document.body.prepend(el); }
+  el.className = 'opb opb-' + b.level; el.textContent = (b.level === 'critical' ? '⛔ ' : b.level === 'warn' ? '⚠️ ' : '📢 ') + b.text + (b.until ? ` (${KST(b.until, true)}까지)` : '');
+}
 // 5차 8 차가 여러 대면 위에서 바꿔 보기(차마다 따로 도는 허브로 이동)
 fetch('/garage/cars').then((r) => r.json()).then((g) => {
   if (!Array.isArray(g.cars) || g.cars.length < 2) return;
@@ -3013,6 +3084,15 @@ const SECTIONS = {
     ['phone.maxLocalGb', '폰 저장 상한 (GB)', 'number', null, '넘으면 오래된 주행 클립부터 지웁니다.', { min:1, max:2000 }],
     ['phone.phoneGps', '폰 GPS도 전송', 'bool'],
     ['phone.telemetrySec', '대시캠 상태 읽기 주기 (초)', 'number', null, null, { min:3, max:600 }],
+  ],
+  secEnt: [
+    ['chatHookUrl', '채팅 알림 주소(Webhook URL)', 'text', null, 'Slack·Teams(워크플로)·Discord의 수신 웹훅 주소. https://만.'],
+    ['chatHookKind', '채팅 종류', 'select', [['slack', 'Slack'], ['teams', 'Microsoft Teams'], ['discord', 'Discord'], ['json', '일반 JSON(서명)']]],
+    ['chatHookLevel', '보낼 알림 등급', 'select', [['info', '모두'], ['warn', '주의 이상'], ['critical', '긴급만']]],
+    ['chatHookSecret', '서명 비밀값(일반 JSON)', 'text', null, '받는 쪽은 x-dashpic-signature = sha256=HMAC(비밀값, 타임스탬프 + "." + 본문)로 검증합니다.'],
+    ['adminIpAllow', '관리자 IP 허용 목록', 'text', null, '쉼표로 IP·CIDR(예: 203.0.113.0/24, 2001:db8::/32). 비우면 제한 없음. 목록 밖에서는 관리자 로그인 세션도 막힙니다(가족 계정은 그대로). 지금 접속한 IP가 빠지면 저장되지 않습니다.'],
+    ['sessIdleMin', '세션 유휴 만료 (분, 0=끔)', 'number', null, '이만큼 아무것도 안 하면 다시 로그인해야 합니다(5분 단위 기록).', { min:0, max:43200 }],
+    ['auditDays', '감사 로그 보관 (일)', 'number', null, '', { min:30, max:3650 }],
   ],
   secBle: [
     ['phone.bleWake', '블루투스로 대시캠 Wi-Fi 켜기', 'bool', null, '폰이 블루투스로 대시캠에 붙으면(시동) 켜는 명령을 보내고 곧바로 대시캠 Wi-Fi를 찾습니다. Wi-Fi가 안 보일 때도 15초마다 블루투스로 찾아 깨웁니다.'],
@@ -3406,7 +3486,7 @@ $('pdCopy').onclick = async () => {
 $('pdCrashClear').onclick = async () => { await api('/api/admin/phone/crashes', { method:'DELETE' }); loadPhoneDiag(); };
 
 async function loadSettings() {
-  if (ROLE === 'admin') { loadRecStat().catch(() => {}); loadBle().catch(() => {}); }
+  if (ROLE === 'admin') { loadRecStat().catch(() => {}); loadBle().catch(() => {}); loadEnt().catch(() => {}); }
   if (!fenceMap) {
     fenceMap = makeMap('fenceMap'); fenceLayer = L.layerGroup().addTo(fenceMap);
     pick = L.circle([0, 0], { radius:0, color:'#3b8bff', dashArray:'4 4' }).addTo(fenceMap);

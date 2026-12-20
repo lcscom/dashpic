@@ -62,6 +62,9 @@ const mediamtx = require('./src/mediamtx').create({ env, log });
 const frames = require('./src/frames').create({ env, cfg, log });
 const scene = require('./src/scene').create({ db, env, cfg, log, frames, alerts, broadcast, imageUrl: (ts) => (ts ? frames.signedPath(ts) : null) });
 const guard = { pending: true };
+const ent = require('./src/ent').create({ db, cfg, settings, log, alerts, guard });   // 감사 로그·API 토큰·지표·채팅 알림·IP 허용·가용성·법적 보존·공지
+alerts.addSink((a) => ent.chatSink(a));
+auth.idleSec = () => (cfg().sessIdleMin || 0) * 60;
 const vision = require('./src/vision').create({ frameJobs: scene, db, env, cfg, log, alerts, broadcast,
   clipFile: (n) => { if (n.includes('~')) { const f = vision.cutPath(n); return f && fs.existsSync(f) ? f : null; } const c = db.prepare('SELECT on_server FROM clips WHERE name = ?').get(n); const f = c?.on_server ? media.fileOf(n) : null; return f && fs.existsSync(f) ? f : null; } });
 setTimeout(() => { try { vision.purgeOsd(cfg().plateOsdBand / 100); } catch (e) { log('OSD 번호판 정리 오류', e.message); } }, 5000);   // 화면 아래 글자로 잘못 읽은 기존 번호판
@@ -705,7 +708,7 @@ function accessLog(user, p) {
 
 // ---------- 라우터 ----------
 const { NEXT } = require('./src/routes/next');
-const routeCtx = () => ({ syncRec, more, more2, highlight, guard, scene, frames, vision, telehist, track, tier, garage, PKG, accessLog, alerts, auth, body, cfg, clipGroups, control, dayParam, db, decode, env, evidence, extras, fs, handoffToken, hostOf, http, journal, json, kstDay, log, logs, media, mediamtx, now, num, ops, parseClip, path, pending, pipeline, pkgDetail, readJson, sendCmd, sendConfig, serveFile, settings, snaps, snapshot, sse, state, tunnel, uploading, wpush });
+const routeCtx = () => ({ ent, syncRec, more, more2, highlight, guard, scene, frames, vision, telehist, track, tier, garage, PKG, accessLog, alerts, auth, body, cfg, clipGroups, control, dayParam, db, decode, env, evidence, extras, fs, handoffToken, hostOf, http, journal, json, kstDay, log, logs, media, mediamtx, now, num, ops, parseClip, path, pending, pipeline, pkgDetail, readJson, sendCmd, sendConfig, serveFile, settings, snaps, snapshot, sse, state, tunnel, uploading, wpush });
 let routes = [];
 const STATE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const server = http.createServer(async (req, res) => {
@@ -766,15 +769,17 @@ const server = http.createServer(async (req, res) => {
       const f = new URLSearchParams((await body(req, 4096)).toString());
       if (f.has('otp')) {   // 2단계: 인증 앱 코드(또는 복구 코드)
         const r = auth.loginOtp(req, f.get('otp'));
+        ent.audit({ user: '', ip: auth.ip(req), method: 'POST', path: '/login', status: r.cookie ? 200 : 401, detail: r.cookie ? '2단계 인증 로그인' : '2단계 인증 실패' });
         if (r.cookie) { res.writeHead(303, { 'set-cookie': [r.cookie, auth.clearPending], location: '/' }); return res.end(); }
         res.writeHead(303, { location: r.locked ? '/login?e=locked' : r.expired ? '/login?e=expired' : '/login?step=otp&e=otp' }); return res.end();
       }
       const r = auth.login(req, f.get('user') || '', f.get('pass') || '');
+      ent.audit({ user: f.get('user') || '', ip: auth.ip(req), method: 'POST', path: '/login', status: r.cookie ? 200 : r.pending ? 202 : 401, detail: r.cookie ? '로그인' : r.pending ? '비밀번호 맞음 → 2단계 인증' : r.locked ? '로그인 잠김' : '로그인 실패' });
       if (r.cookie) { res.writeHead(303, { 'set-cookie': r.cookie, location: '/' }); return res.end(); }
       if (r.pending) { res.writeHead(303, { 'set-cookie': r.pending, location: '/login?step=otp' }); return res.end(); }
       res.writeHead(303, { location: r.locked ? '/login?e=locked' : '/login?e=1' }); return res.end();
     }
-    if (p === '/logout') { auth.logout(req); res.writeHead(303, { 'set-cookie': auth.logoutCookie, location: '/login' }); return res.end(); }
+    if (p === '/logout') { const s0 = auth.session(req); if (s0) ent.audit({ user: s0.user, role: s0.role, ip: auth.ip(req), method: 'GET', path: '/logout', status: 303, detail: '로그아웃' }); auth.logout(req); res.writeHead(303, { 'set-cookie': auth.logoutCookie, location: '/login' }); return res.end(); }
     if (p === '/login' || p === '/app' || p === '/manifest.webmanifest' || p === '/icon.svg' || p === '/sw.js') return serveFile(req, res, path.join(__dirname, 'public', STATIC[p]));
     if (p.startsWith('/vendor/')) {
       const f = p.slice(8);
@@ -825,13 +830,22 @@ const server = http.createServer(async (req, res) => {
       return serveFile(req, res, path.join(__dirname, 'public', 'invite.html'));
     }
 
-    // 이하 뷰어 인증(관리자 + 가족 계정)
-    const sess = gwSess || auth.session(req);
+    // 이하 뷰어 인증(관리자 + 가족 계정 + API 토큰)
+    const tok = ent.tokenSession(req, auth.ip(req));
+    if (tok?.error) { ent.audit({ user: 'token', ip: auth.ip(req), method: req.method, path: p, status: 401, detail: tok.error }); return json(res, 401, { error: tok.error }); }
+    const sess = gwSess || tok || auth.session(req);
+    if (sess?.token) { const why = ent.tokenDeny(sess.scope, req.method, p); if (why) return json(res, 403, { error: why }); }
+    if (sess && sess.role === 'admin' && ent.adminIpDenied(auth.ip(req))) {   // 관리자 IP 허용 목록
+      ent.audit({ user: sess.user, role: sess.role, ip: auth.ip(req), method: req.method, path: p, status: 403, detail: '허용되지 않은 IP' });
+      return json(res, 403, { error: '이 IP에서는 관리자로 접속할 수 없습니다(관리 → 보안 → 관리자 IP 허용 목록)' });
+    }
+    if (sess && ent.shouldAudit(req.method, p)) { const ip0 = auth.ip(req); res.on('finish', () => ent.audit({ user: sess.user, role: sess.role, ip: ip0, method: req.method, path: p + (u.search && /export|csv|report/.test(p) ? u.search : ''), status: res.statusCode, detail: req.auditDetail || '' })); }
+    if (p === '/metrics' && sess) { if (sess.role !== 'admin') return json(res, 403, {}); res.writeHead(200, { 'content-type': 'text/plain; version=0.0.4; charset=utf-8', 'cache-control': 'no-store' }); return res.end(await ent.metrics(state)); }
     if (!sess) {
       if (p === '/' || p === '/index.html' || p === '/car') { res.writeHead(303, { location: '/login' }); return res.end(); }
       return json(res, 401, { error: 'login required' });
     }
-    if (p === '/api/me') return json(res, 200, { ...sess, car: env.CAR_ID || 'main' });
+    if (p === '/api/me') return json(res, 200, { ...sess, car: env.CAR_ID || 'main', banner: ent.banner() });
     // 5차 8 차 목록·다른 차로 중계(역할 제한은 그 차 허브가 같은 규칙으로)
     if (p === '/garage/cars') return json(res, 200, { cars: garage ? garage.list() : [], current: env.CAR_ID || 'main' });
     if (gm) return garage.proxy(req, res, gm[0], gm[1], u.search, sess);
@@ -1063,6 +1077,8 @@ const timers = [
   setInterval(safe('추가 기능 2(끊긴 구간·재인식·점검·월간)', () => { more2.tick().catch((e) => log('추가 기능 2 오류', e.message)); }), 300e3),
   setInterval(safe('AI 주행 일지', () => { scene.driveTick().catch((e) => log('주행 일지 오류', e.message)); }), 60e3),
   setInterval(safe('서버 녹화 상태', () => syncRec()), 30e3),
+  setInterval(safe('가용성 기록', () => { ent.availTick().catch(() => {}); }), 60e3),
+  setInterval(safe('감사 로그 정리', () => ent.auditPrune()), 6 * 3600e3),
   setTimeout(safe('정리', () => { media.retention(); db.maintain(); }), 10000),
   resetTimer,
 ];

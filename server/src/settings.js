@@ -17,7 +17,7 @@ const DEFAULTS = {
   // 서버 상시 녹화: 폰이 대시캠에 붙어 있는 동안 라이브를 서버가 직접 녹화(폰은 녹화 파일을 올리지 않음)
   liveRec: true, liveRecSide: 'front', liveRecOtherLite: true, liveRecDays: 14, liveRecMaxGb: 200,
   // 인식(서버의 vision 컨테이너): 번호판·차·사람
-  vision: true, visionFps: 2, visionObjects: true, visionPlates: true, plateMinConf: 30, plateOsdBand: 15, plateAutoReread: true, plateRereadBelow: 70, plateRereadDaily: 40, gapFill: true, gapFillDaily: 30, selfCheck: true, maintAlert: true, monthlyAlert: true, loginAlert: true, plateDays: 90, followAlert: true, recGapAlert: true, liveRecFetch: 'impact', liveRecKeepImpactS: 120, rearRotate180: true,
+  vision: true, visionFps: 2, visionObjects: true, visionPlates: true, plateMinConf: 30, plateOsdBand: 15, plateAutoReread: true, plateRereadBelow: 70, plateRereadDaily: 40, gapFill: true, gapFillDaily: 30, selfCheck: true, maintAlert: true, monthlyAlert: true, loginAlert: true, auditDays: 365, adminIpAllow: '', sessIdleMin: 0, chatHookUrl: '', chatHookKind: 'slack', chatHookLevel: 'warn', chatHookSecret: '', plateDays: 90, followAlert: true, recGapAlert: true, liveRecFetch: 'impact', liveRecKeepImpactS: 120, rearRotate180: true,
   // 장면 분석(헤이홈 방식): 1초 사진 움직임 → 주차 중 이벤트 → 사물 확정 → (선택) AI 판독 → 알림·하루 요약
   sceneEnabled: true, motionSens: 1.5, motionMinSec: 2, motionEndSec: 5, motionMaxSec: 300, sceneAlert: true, sceneAlertTargets: 'person,moto,bike',
   sceneMask: '[]', driveCaptionMin: 5,
@@ -162,6 +162,13 @@ function validate(s) {
     maintAlert: s.maintAlert !== false,
     monthlyAlert: s.monthlyAlert !== false,
     loginAlert: s.loginAlert !== false,
+    auditDays: int(s.auditDays ?? 365, 30, 3650, '감사 로그 보관(일)'),
+    adminIpAllow: (() => { const v = String(s.adminIpAllow ?? '').trim().slice(0, 2000); for (const raw of v.split(/[\s,]+/).filter(Boolean)) { const [ip, b] = raw.split('/'); const k = require('net').isIP(ip); if (!k || (b != null && !(Number.isInteger(+b) && +b >= 0 && +b <= (k === 4 ? 32 : 128)))) throw new Error('관리자 IP 허용 목록 형식 오류: ' + raw); } return v; })(),
+    sessIdleMin: int(s.sessIdleMin ?? 0, 0, 43200, '세션 유휴 만료(분)'),
+    chatHookUrl: (() => { const v = String(s.chatHookUrl ?? '').trim(); if (v && !/^https:\/\/[^\s]{4,500}$/.test(v)) throw new Error('채팅 알림 주소는 https:// 로 시작해야 합니다'); return v; })(),
+    chatHookKind: ['slack', 'teams', 'discord', 'json'].includes(s.chatHookKind) ? s.chatHookKind : 'slack',
+    chatHookLevel: ['info', 'warn', 'critical'].includes(s.chatHookLevel) ? s.chatHookLevel : 'warn',
+    chatHookSecret: String(s.chatHookSecret ?? '').slice(0, 200),
     plateDays: int(s.plateDays ?? 90, 1, 3650, '번호판 기록 보존(일)'),
     followAlert: s.followAlert !== false,
     recGapAlert: s.recGapAlert !== false,

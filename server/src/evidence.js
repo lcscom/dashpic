@@ -40,7 +40,8 @@ function create({ db, cfg, alerts, log }) {
     return updatePkg(id, (p) => ({ ...p, share: { token: crypto.randomBytes(32).toString('hex'), expires: now() + days * 86400, days, blur: !!opts.blur } }));
   }
   const unshare = (id) => updatePkg(id, (p) => ({ ...p, share: null }));
-  const removePkg = (id) => { const l = packages(); const n = l.filter((p) => p.id !== id); savePkgs(n); if (n.length !== l.length) for (const f of hooks.remove) try { f(id); } catch {} return n.length !== l.length; };
+  const removePkg = (id) => { const l = packages(); if (l.find((p) => p.id === id)?.hold) return false;   // 법적 보존 중이면 안 지움
+    const n = l.filter((p) => p.id !== id); savePkgs(n); if (n.length !== l.length) for (const f of hooks.remove) try { f(id); } catch {} return n.length !== l.length; };
   /** 유효한 공유 토큰 → 패키지(만료·취소면 null). 시간 비교가 토큰 길이로 새지 않게 길이부터 확인 */
   function byToken(tok) {
     if (typeof tok !== 'string' || !/^[0-9a-f]{64}$/.test(tok)) return null;
@@ -158,7 +159,9 @@ function create({ db, cfg, alerts, log }) {
       accel: n('accel'), brake: n('brake'), turn: n('turn'), speeding: n('speed'), limitKmh: limit, events: ev.slice(0, 300) };
   }
 
-  return { onCreate: (f) => hooks.create.push(f), onRemove: (f) => hooks.remove.push(f), makePackage, getPkg, packages, share, unshare, removePkg, byToken, countView, protectedRanges,
+  /** 법적 보존 표시(켜면 지우기 막힘) */
+  const setHold = (id, on, reason) => updatePkg(id, (p) => ({ ...p, hold: on ? { at: now(), reason } : null }));
+  return { setHold, onCreate: (f) => hooks.create.push(f), onRemove: (f) => hooks.remove.push(f), makePackage, getPkg, packages, share, unshare, removePkg, byToken, countView, protectedRanges,
     ingestRecIndex, gapsIn, gapsOf, ingestCamCfg, camCfg, flatten, driveScore };
 }
 

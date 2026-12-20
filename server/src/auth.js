@@ -55,6 +55,8 @@ function create({ db, settings, env, log }) {
   function touchSess(sid, req) {
     const l = sessList(), x = l.find((y) => y.id === sid); if (!x) return false;
     const t = Math.floor(Date.now() / 1000);
+    const idle = typeof api?.idleSec === 'function' ? api.idleSec() : 0;
+    if (idle > 0 && t - x.last > idle + 300) { dropSess((y) => y.id === sid); return 'idle'; }   // 유휴 만료(기록이 5분 단위라 5분 여유)
     if (t - x.last > 300) { x.last = t; x.ip = ip(req); saveSess(l); }   // 5분에 한 번만 기록
     return true;
   }
@@ -144,7 +146,7 @@ function create({ db, settings, env, log }) {
     /** 로그인한 사람: {user, role: admin|video|location} 또는 null. Basic 인증은 관리자만 */
     session(req) {
       const o = verify(cookies(req).dp_s);
-      if (o) { touchSess(o.sid, req); return { user: o.u, role: o.r, sid: o.sid }; }
+      if (o) { if (touchSess(o.sid, req) === 'idle') return null; return { user: o.u, role: o.r, sid: o.sid }; }
       const h = String(req.headers.authorization || '');
       // Basic 인증(스크립트용)은 2단계 인증을 건너뛰므로, 2단계 인증을 켜면 쓰지 않는다
       if (/^Basic .{1,1000}$/.test(h) && !tf().enabled && checkBasic(req, h)) return { user: db.kv.get('admin')?.user, role: 'admin' };

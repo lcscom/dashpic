@@ -371,6 +371,35 @@ const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch 
     assert(r.json.tele['phone.battery']?.some((x) => +x[1] === 77), '폰 배터리 이력: ' + Object.keys(r.json.tele).filter((k) => k.startsWith('phone')).join());
     assert(Array.isArray(r.json.camSpd) && r.json.phone.some((p) => p[1] === 52.3 && p[2] === 4.5 && p[3] === 41), '폰 고도·오차·속도: ' + JSON.stringify(r.json.phone));
     console.log('OK 센서 그래프 데이터(폰 배터리·LTE 이력, 폰 고도·GPS 오차, 두 센서 속도)');
+    // ---- 엔터프라이즈: API 토큰·/metrics·감사 로그·IP 허용(자기 잠금 방지)·법적 보존·공지 ----
+    r = await req(A, 'POST', '/api/admin/tokens', jsonb({ name: 'e2e-read', scope: 'read', days: 1 })); const rt = r.json.token; assert(/^dp_pat_/.test(rt));
+    r = await req(A, 'POST', '/api/admin/tokens', jsonb({ name: 'e2e-met', scope: 'metrics', days: 1 })); const mt = r.json.token;
+    const TK = (t) => ({ ck: '', headers: { authorization: 'Bearer ' + t } });
+    r = await req(A, 'GET', '/api/state', TK(rt)); assert.strictEqual(r.code, 200, '읽기 토큰 GET');
+    r = await req(A, 'POST', '/api/packages', { ...TK(rt), ...jsonb({ from: 1, to: 2 }), headers: { authorization: 'Bearer ' + rt, 'content-type': 'application/json' } }); assert.strictEqual(r.code, 403, '읽기 토큰 쓰기 막음');
+    r = await req(A, 'GET', '/api/admin/settings', TK(rt)); assert.strictEqual(r.code, 403, '토큰 관리 막음');
+    r = await req(A, 'GET', '/metrics', TK(mt)); assert(r.code === 200 && r.raw.toString().includes('dashpic_phone_connected'), '지표');
+    r = await req(A, 'GET', '/api/state', TK(mt)); assert.strictEqual(r.code, 403);
+    r = await req(A, 'GET', '/metrics', TK(rt.slice(0, -3) + 'abc')); assert.strictEqual(r.code, 401, '틀린 토큰');
+    r = await req(A, 'GET', '/metrics', { ck: '' }); assert.strictEqual(r.code, 401);
+    r = await req(A, 'PUT', '/api/admin/settings', jsonb({ adminIpAllow: '203.0.113.0/24' })); assert(r.code === 400 && /지금 접속한 IP/.test(r.json.error), '자기 잠금 방지');
+    r = await req(A, 'PUT', '/api/admin/settings', jsonb({ sessIdleMin: 0, auditDays: 400 })); assert.strictEqual(r.code, 200);
+    await sleep(200);
+    r = await req(A, 'GET', '/api/admin/audit?q=settings'); assert(r.json.rows.some((x) => x.method === 'PUT' && /auditDays/.test(x.detail) && x.status === 200) && r.json.rows.some((x) => x.status === 400), '설정 변경 감사: ' + JSON.stringify(r.json.rows.slice(0, 3)));
+    r = await req(A, 'GET', '/api/admin/audit?q=tokens'); assert(r.json.rows.some((x) => /토큰 만듦: e2e-read/.test(x.detail)));
+    r = await req(A, 'GET', '/api/admin/audit?csv=1'); assert(r.code === 200 && r.raw.toString().includes('/api/admin/settings'));
+    r = await req(A, 'GET', '/api/admin/settings/export'); assert.strictEqual(r.json.kind, 'dashpic-settings');
+    r = await req(A, 'POST', '/api/admin/settings/import', jsonb(r.json)); assert.strictEqual(r.code, 200, '설정 복원');
+    const pk9 = (await req(A, 'POST', '/api/packages', jsonb({ from: t9 - 60, to: t9 }))).json.pkg;
+    r = await req(A, 'POST', `/api/packages/${pk9.id}/hold`, jsonb({ hold: true, reason: '보험 분쟁 #123' })); assert(r.json.hold?.reason.includes('#123'));
+    r = await req(A, 'DELETE', `/api/packages/${pk9.id}`); assert.strictEqual(r.code, 409, '법적 보존은 못 지움');
+    r = await req(A, 'POST', `/api/packages/${pk9.id}/hold`, jsonb({ hold: false })); r = await req(A, 'DELETE', `/api/packages/${pk9.id}`); assert(r.json.ok);
+    r = await req(A, 'PUT', '/api/admin/banner', jsonb({ text: '점검 안내', level: 'warn', hours: 1 })); r = await req(A, 'GET', '/api/me'); assert.strictEqual(r.json.banner.text, '점검 안내');
+    await req(A, 'PUT', '/api/admin/banner', jsonb({ text: '' }));
+    r = await req(A, 'GET', '/api/admin/avail'); assert.strictEqual(r.code, 200);
+    r = await req(A, 'GET', '/api/admin/tokens'); for (const t of r.json.tokens) await req(A, 'DELETE', '/api/admin/tokens?id=' + t.id);
+    r = await req(A, 'GET', '/api/state', TK(rt)); assert.strictEqual(r.code, 401, '폐기 뒤 막힘');
+    console.log('OK 엔터프라이즈(API 토큰 범위·/metrics·감사 로그·CSV·IP 자기 잠금 방지·설정 백업/복원·법적 보존·공지·가용성)');
     // 설정으로 끄면 녹화 멈춤, 대시캠 끊겨도 멈춤
     send({ t: 'cam', online: false });
     assert(await until(async () => mtxLog.filter((x) => /cam$/.test(x.url)).pop().body.record === false, 15000), '대시캠 끊기면 녹화 멈춤');
