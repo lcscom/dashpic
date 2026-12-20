@@ -59,10 +59,11 @@ def merge_tracks(reads, gap=4.0):
             if t - tr['last'] <= gap and any(similar(plate, p) for p in tr['votes']):
                 hit = tr; break
         if not hit:
-            hit = {'first': t, 'last': t, 'votes': {}, 'best': None}; tracks.append(hit)
+            hit = {'first': t, 'last': t, 'votes': {}, 'best': None, 'bw': 0.0}; tracks.append(hit)
         hit['last'] = t
-        hit['votes'][plate] = hit['votes'].get(plate, 0) + r[2]
-        if not hit['best'] or r[2] > hit['best'][2]: hit['best'] = r
+        w = r[2] * (r[7] if len(r) > 7 else 1.0)   # 정밀 읽기(글자 검출)는 표를 두 배로
+        hit['votes'][plate] = hit['votes'].get(plate, 0) + w
+        if not hit['best'] or w > hit['bw']: hit['best'], hit['bw'] = r, w
     out = []
     for tr in tracks:
         plate, score = max(tr['votes'].items(), key=lambda kv: kv[1])
@@ -83,6 +84,8 @@ def process(eng, job):
     osd_band = min(0.4, max(0.0, float(job.get('osdBand', 0.15))))
     rot = int(job.get('rotate') or 0) == 180
     reads, objs, i, t0 = [], [], 0, time.time()
+    eng.syl_left = int(job.get('sylMax', os.environ.get('PLATE_SYL_MAX', 30)))   # 정밀 읽기(약 0.6~1초씩) 한도: 1분 영상에 30번
+    eng._syl_recent = []
     boxes_at = []
     sec_obj = {}
     osd = []          # 화면 글자(시각·속도·좌표): 10초마다, 돌리기 전 원래 화면에서(글자는 바로 찍힘)
@@ -115,8 +118,8 @@ def process(eng, job):
                     if ph: cur['ph'] = ph
                 if want_plate:
                     H, W = frame.shape[:2]
-                    for plate, conf, raw, box, crop in eng.plates(frame):
-                        if conf >= min_conf: reads.append((off, plate, conf, raw, box, crop, frame))
+                    for plate, conf, raw, box, crop, wt in eng.plates(frame, off):
+                        if conf >= min_conf: reads.append((off, plate, conf, raw, box, crop, frame, wt))
                         # 재생 화면 위 상자용: 그 시각 번호판 위치(화면 비율)
                         if conf >= min_conf:
                             x1, y1, x2, y2 = box[0] / W, box[1] / H, box[2] / W, box[3] / H
@@ -129,7 +132,7 @@ def process(eng, job):
     for tr in merge_tracks(reads):
         # 한 번만 스친 낮은 확신 읽기는 버림(오인식 방지): 두 번 이상 읽혔거나 한 번이라도 확실하면 남김
         if tr['n'] < 2 and tr['best'][2] < max(0.6, min_conf): continue
-        off, _, conf, raw, (x1, y1, x2, y2), crop, frame = tr['best']
+        off, _, conf, raw, (x1, y1, x2, y2), crop, frame = tr['best'][:7]
         ctx = frame.copy(); cv2.rectangle(ctx, (x1, y1), (x2, y2), (0, 200, 255), 3)
         plates.append({'t': job['ts'] + off, 'plate': tr['plate'], 'conf': round(min(1.0, conf * (0.5 + 0.5 * tr['agree'])), 3), 'n': tr['n'], 'raw': raw,
                        'img': jpg(crop, 320, 90), 'frame': jpg(ctx, 960, 75)})

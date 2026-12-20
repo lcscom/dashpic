@@ -1,7 +1,9 @@
 """대시픽 인식 엔진: 사물(차·이륜차·사람) + 번호판 위치 + 한국 번호판 글자.
  - 사물: RF-DETR nano COCO (open-image-models, ONNX)
  - 번호판 위치: YOLOv9-t 번호판 end2end (open-image-models, ONNX)
- - 번호판 글자: EasyOCR korean_g2 인식기를 ONNX로 바꾼 것(models/ko_plate_rec.onnx, Apache-2.0)
+ - 번호판 글자(주): 한국 번호판 전용 글자 검출 모델(models/ko_plate_syl.onnx — sauce-Git/korean-license-plate-detector의
+   syllable_detect_v1, YOLOv8 512, 숫자·한글·지역명 75종, 2줄 번호판 포함). 무거워서(약 1초) 애매한 조각·큰 조각에만 쓴다
+ - 번호판 글자(빠른 1차): EasyOCR korean_g2 인식기를 ONNX로 바꾼 것(models/ko_plate_rec.onnx, Apache-2.0)
 모두 CPU(onnxruntime)로 돈다. 모델은 이미지 빌드 때 받아 둔다(실행 중 인터넷 불필요)."""
 import json, os, re
 import cv2
@@ -149,6 +151,60 @@ class PlateReader:
         return ''.join(s), (float(np.prod(cs)) ** (1 / len(cs)) if cs else 0.0)
 
 
+SYL_NAMES = list('0123456789가나다라마아자하거너더러머버서어저허고노도로모보소오조호구누두루무부수우주배') + \
+    ['외', '교', '임', '울', '산', '대', '구', '인', '천', '광', '전', '경', '기', '강', '원', '충', '북', '남', '전', '제', '세', '바', '사', '차', '카', '타', '파']
+REGION_SET = set(REGIONS.split('|'))
+
+
+class SyllableReader:
+    """번호판 조각 → 글자 하나하나를 상자로 찾아(YOLO) 줄·왼쪽부터 늘어놓아 읽기. 기울기·2줄·지역명·영업용에 강하다."""
+    def __init__(self, path=None):
+        path = path or os.path.join(HERE, 'models', 'ko_plate_syl.onnx')
+        so = ort.SessionOptions(); so.intra_op_num_threads = int(os.environ.get('SYL_THREADS', '2'))
+        self.sess = ort.InferenceSession(path, so, providers=['CPUExecutionProvider'])
+        self.size = int(self.sess.get_inputs()[0].shape[2])
+        nc = int(self.sess.get_outputs()[0].shape[1]) - 4
+        assert nc == len(SYL_NAMES), f'글자 수 다름 {nc}'
+
+    def _detect(self, img, thr=0.25):
+        S = self.size; h, w = img.shape[:2]; sc = min(S / h, S / w); nh, nw = max(1, int(h * sc)), max(1, int(w * sc))
+        pad = np.full((S, S, 3), 114, np.uint8); ph, pw = (S - nh) // 2, (S - nw) // 2
+        pad[ph:ph + nh, pw:pw + nw] = cv2.resize(img, (nw, nh), interpolation=cv2.INTER_CUBIC if sc > 1 else cv2.INTER_AREA)
+        x = cv2.cvtColor(pad, cv2.COLOR_BGR2RGB).astype(np.float32).transpose(2, 0, 1)[None] / 255.0
+        o = self.sess.run(None, {self.sess.get_inputs()[0].name: x})[0][0].T     # [N, 4+C]
+        cl = o[:, 4:]; c = cl.argmax(1); cf = cl.max(1); k = cf >= thr
+        o, c, cf = o[k], c[k], cf[k]
+        if not len(o): return []
+        cx, cy, bw, bh = (o[:, 0] - pw) / sc, (o[:, 1] - ph) / sc, o[:, 2] / sc, o[:, 3] / sc
+        rects = [[float(a - ww / 2), float(b - hh / 2), float(ww), float(hh)] for a, b, ww, hh in zip(cx, cy, bw, bh)]
+        keep = np.array(cv2.dnn.NMSBoxes(rects, cf.astype(float).tolist(), thr, 0.3), dtype=int).reshape(-1)
+        return [(float(cx[i]), float(cy[i]), float(bh[i]), int(c[i]), float(cf[i])) for i in keep]
+
+    def read_plate(self, crop):
+        """→ (번호판 또는 None, 확신도 0~1, 날 글자)"""
+        if crop is None or crop.size == 0: return None, 0.0, ''
+        if crop.ndim == 2: crop = cv2.cvtColor(crop, cv2.COLOR_GRAY2BGR)
+        d = self._detect(crop)
+        if not d: return None, 0.0, ''
+        hs = sorted(x[2] for x in d); hm = hs[len(hs) // 2]
+        ys = [x[1] for x in d]
+        two = max(ys) - min(ys) > hm * 0.7          # 2줄 번호판(옛 영업용·화물): 위 줄 먼저
+        top = [x for x in d if not two or x[1] < min(ys) + hm * 0.6]
+        bot = [x for x in d if two and x not in top]
+        seq = sorted(top, key=lambda x: x[0]) + sorted(bot, key=lambda x: x[0])
+        raw = ''.join(SYL_NAMES[x[3]] for x in seq)
+        # 지역명 두 글자 순서가 뒤바뀐 경우(위 줄에서 세로로 어긋남) 바로잡기
+        if len(raw) > 2 and not raw[0].isdigit() and raw[:2] not in REGION_SET and raw[1] + raw[0] in REGION_SET:
+            raw = raw[1] + raw[0] + raw[2:]
+        plate = normalize(raw)
+        if not plate: return None, 0.0, raw
+        # 번호판에 쓰인 글자 상자들의 확신도 기하평균(남는 잡상자는 뺌)
+        body = plate if plate[:2] not in REGION_SET else plate[2:]
+        used = [x[4] for x in seq if SYL_NAMES[x[3]] in body][:len(body)]
+        conf = float(np.exp(np.mean(np.log(np.maximum(used, 1e-6))))) if used else 0.0
+        return plate, conf, raw
+
+
 class OsdReader:
     """70mai 화면 아래에 찍히는 글자(OSD): 'YYYY-MM-DD HH:MM:SS   35km/h   127°5.254'E,37°37.212'N'.
     번호판처럼 '숫자 자리 형식'으로만 풀어(구분 기호는 빈칸 취급) 잘못 읽힘을 줄인다. 후방은 영상만 거꾸로이고 글자는 바로 찍힌다."""
@@ -216,6 +272,11 @@ class Engine:
         self.obj = create_detector('rf-detr-nano-384-coco', conf_thresh=0.45) if objects else None
         self.pdet = create_detector('yolo-v9-t-384-license-plate-end2end', conf_thresh=0.35) if plates else None
         self.reader = PlateReader() if plates else None
+        self.syl = None
+        if plates and os.environ.get('PLATE_SYL', '1') != '0' and os.path.exists(os.path.join(HERE, 'models', 'ko_plate_syl.onnx')):
+            self.syl = SyllableReader()
+        self.syl_left = 10 ** 9      # 작업마다 worker 가 정하는 정밀 읽기 한도
+        self._syl_recent = []        # [(초, 상자 가운데, 번호판, 확신)] — 같은 차를 바로 또 정밀 읽기 하지 않음
         self.clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(4, 8))
         self.osd = OsdReader(self.reader if self.reader else PlateReader())
 
@@ -254,11 +315,12 @@ class Engine:
         fv, ph = hazard(boxes, frame.shape[1], frame.shape[0])
         return cnt, fv, ph
 
-    def plates(self, frame):
-        """[(번호판, 확신도, 원문, 상자, 조각 BGR)] — 형식에 맞는 것만"""
+    def plates(self, frame, t=None):
+        """[(번호판, 확신도, 원문, 상자, 조각 BGR, 무게)] — 형식에 맞는 것만. 무게: 정밀 읽기(글자 검출)면 2, 빠른 읽기면 1"""
         out = []
         if not self.pdet: return out
         H, W = frame.shape[:2]
+        syl_trust = float(os.environ.get('PLATE_SYL_SKIP', '0.97'))
         for _, dconf, (x1, y1, x2, y2) in self._boxes(self.pdet.predict(frame)):
             if x2 - x1 < 24 or y2 - y1 < 8: continue
             px, py = int((x2 - x1) * 0.06), int((y2 - y1) * 0.12)
@@ -272,5 +334,22 @@ class Engine:
                 g = self.clahe.apply(g)
                 p2 = self.reader.read_plate(g)
                 if p2[0] and p2[1] > conf: plate, conf, raw = p2
-            if plate and conf >= float(os.environ.get('PLATE_MIN_CONF', '0.3')): out.append((plate, conf * dconf ** 0.25, raw, (x1, y1, x2, y2), crop))
+            weight = 1.0
+            # 정밀 읽기: 빠른 읽기가 아주 확실하지 않으면(대부분) 글자 검출 모델로 다시. 같은 자리에서 방금 확실히 읽은 차는 건너뜀
+            if self.syl and self.syl_left > 0 and (y2 - y1) >= int(os.environ.get('PLATE_SYL_MIN_H', '12')) and (not plate or conf < syl_trust):
+                c = ((x1 + x2) / 2 / W, (y1 + y2) / 2 / H)
+                near = None
+                if t is not None:
+                    self._syl_recent = [r for r in self._syl_recent if 0 <= t - r[0] <= 2.0]
+                    near = next((r for r in self._syl_recent if abs(r[1][0] - c[0]) < 0.08 and abs(r[1][1] - c[1]) < 0.08 and r[3] >= 0.85), None)
+                if near and (plate is None or plate == near[2]):
+                    if plate is None: plate, conf, raw, weight = near[2], near[3] * 0.9, 'syl~', 1.5
+                else:
+                    self.syl_left -= 1
+                    big = cv2.copyMakeBorder(crop, crop.shape[0] // 4, crop.shape[0] // 4, crop.shape[1] // 20, crop.shape[1] // 20, cv2.BORDER_REPLICATE)
+                    sp, sc, sraw = self.syl.read_plate(big)
+                    if sp and sc >= 0.5:
+                        plate, conf, raw, weight = sp, sc, 'syl:' + sraw, 2.0
+                        if t is not None: self._syl_recent.append((t, c, sp, sc))
+            if plate and conf >= float(os.environ.get('PLATE_MIN_CONF', '0.3')): out.append((plate, conf * dconf ** 0.25, raw, (x1, y1, x2, y2), crop, weight))
         return out

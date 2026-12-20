@@ -45,6 +45,7 @@ jobs:
           docker build -q -t dashpic-hub:vision-ci server/vision
           docker run --rm -v "$PWD/server/vision:/t:ro" dashpic-hub:vision-ci python worker.py file /t/test-plate-drive.mp4 | tee /tmp/vision.json
           grep -q '"12가3456"' /tmp/vision.json
+          grep -q '"345나6789"' /tmp/vision.json   # 정밀 글자 모델(ko_plate_syl)로만 읽히는 두 번째 번호판
       - name: Promote to server-stable
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: git push -f origin HEAD:refs/heads/server-stable
