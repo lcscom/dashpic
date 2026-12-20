@@ -183,10 +183,9 @@ function create(ctx) {
     if ((m = /^\/api\/plates\/(\d+)\/reread$/.exec(p)) && req.method === 'POST') {
       const pl = db.prepare('SELECT ts, side FROM plates WHERE id = ?').get(+m[1]);
       if (!pl) return json(res, 404, { error: '번호판 없음' });
-      const r = await sendCmd('', {}, 'uploadAt', 60000, { ts: pl.ts, rear: pl.side === 'rear' });
+      const r = await ctx.more2.reread(pl.ts, pl.side === 'rear');   // 새 앱: 4K 원본 ±1.5초 조각만 / 옛 앱: 1분 원본
       if (!r.ok) return json(res, 200, { ok: false, error: r.error || '폰 응답 없음' });
-      vision.queueClip(r.name, '다시 읽기');
-      return json(res, 200, { ok: true, name: r.name });
+      return json(res, 200, { ok: true, name: r.name, cut: !!r.cut });
     }
     if ((m = /^\/api\/plates\/(\d+)$/.exec(p)) && req.method === 'DELETE') return json(res, 200, { ok: vision.removePlate(+m[1]) > 0 });
     // ---- 추가 기능 2 ----
@@ -195,6 +194,7 @@ function create(ctx) {
     if (p === '/api/report-video' && req.method === 'GET') {
       const from = num(u.searchParams.get('from')), to = num(u.searchParams.get('to'));
       if (from === null || to === null) return json(res, 400, { error: 'from·to' });
+      if (u.searchParams.get('state') === '1') { if (!(to > from) || to - from > 600) return json(res, 400, { error: '구간은 10분 이내로' }); return json(res, 200, m2.videoState(from, to, u.searchParams.get('blur') !== '0')); }
       try { const r = await m2.insuranceVideo(from, to, { blur: u.searchParams.get('blur') !== '0' }); return sendFile(req, res, r.file, 'private, max-age=600'); }
       catch (e) { return json(res, 400, { error: e.message }); }
     }

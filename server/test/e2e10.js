@@ -98,9 +98,10 @@ const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch 
     console.log('OK 지도 타일(키 없음·로그인 없이·User-Agent·7일 캐시·조건부 요청·동시 요청 합치기·입력 검사)');
 
     // ---------------- 1 명령 검증표 ----------------
-    const msgs = [];
+    const msgs = []; let oldApp = false;
     const ws = new WebSocket(A.replace('http', 'ws') + '/agent', { headers: H });
     ws.on('message', (d, bin) => { if (bin) return; const m = JSON.parse(d); msgs.push(m);
+      if (m.t === 'cmd' && m.op === 'cutAt') { if (oldApp) { ws.send(JSON.stringify({ t: 'cmdres', id: m.id, ok: false, error: '허용되지 않은 명령: ' })); return; } const nm = kstName('NO', m.ts - 10, 777); ws.send(JSON.stringify({ t: 'cmdres', id: m.id, ok: true, name: m.rear ? nm.replace('F.MP4', 'R.MP4') : nm })); return; }
       if (m.t === 'cmd' && m.op === 'uploadAt') { const nm = kstName('NO', m.ts - 10, 777); ws.send(JSON.stringify({ t: 'cmdres', id: m.id, ok: true, name: m.rear ? nm.replace('F.MP4', 'R.MP4') : nm })); return; }
       if (m.t === 'cmd' && m.op) ws.send(JSON.stringify({ t: 'cmdres', id: m.id, ok: true, result: m.op + ':' + (m.id ? 'ok' : '') + (m.op === 'unblock' ? ':' + m.extra?.id : '') })); });
     await new Promise((ok) => ws.on('open', ok)); await sleep(200);
@@ -266,7 +267,8 @@ const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch 
     const V = { 'x-vision-token': vtok };
     r = await req(A, 'GET', '/internal/vision/next', { ck: '', headers: { 'x-vision-token': 'x'.repeat(64) } }); assert.strictEqual(r.code, 401, '작업자 비밀 값 확인');
     r = await req(A, 'GET', '/internal/vision/next', { ck: '' }); assert.strictEqual(r.code, 401);
-    const job = await until(async () => { const x = await req(A, 'GET', '/internal/vision/next', { ck: '', headers: V }); if (x.code === 200 && x.json.kind === 'frames') { await req(A, 'POST', '/internal/vision/done', { ck: '', ...jsonb({ id: x.json.id, motion: x.json.files.map((f) => [f.ts, 0]) }), headers: { ...V, 'content-type': 'application/json' } }); return null; } return x.code === 200 ? x.json : null; }, 40000);
+    const job = await until(async () => { const x = await req(A, 'GET', '/internal/vision/next', { ck: '', headers: V }); if (x.code === 200 && String(x.json.id).startsWith('clip:')) { await req(A, 'POST', '/internal/vision/done', { ck: '', ...jsonb({ id: x.json.id, plates: [] }), headers: { ...V, 'content-type': 'application/json' } }); return null; }   // 원본 조각 작업은 비우고 넘김
+      if (x.code === 200 && x.json.kind === 'frames') { await req(A, 'POST', '/internal/vision/done', { ck: '', ...jsonb({ id: x.json.id, motion: x.json.files.map((f) => [f.ts, 0]) }), headers: { ...V, 'content-type': 'application/json' } }); return null; } return x.code === 200 ? x.json : null; }, 40000);
     assert(job && job.file === 'rec/cam/2026-12-19_03-00-00-000000.mp4', '가장 오래된 끝난 조각부터: ' + JSON.stringify(job));
     assert(Math.abs(job.ts - (segEnd - 4)) <= 1, '시작 시각 = 마지막 기록 − 길이: ' + job.ts);
     assert.strictEqual(job.fps, 2); assert.strictEqual(job.minConf, 0.3);
@@ -288,9 +290,17 @@ const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch 
     r = await req(A, 'GET', '/rec/cam/../control/vision.token'); assert.notStrictEqual(r.code, 200, '녹화 경로 밖 접근 막음');
     r = await req(A, 'GET', '/rec/cam/x.mp4', { ck: '' }); assert.strictEqual(r.code, 401);
     // 원본으로 다시 읽기: 폰에 그 시각 원본을 요청 → 대기열(원본이 올라오면 작업자가 처리)
-    r = await req(A, 'POST', `/api/plates/${pl.id}/reread`); assert(r.json.ok && /^NO\d{8}-\d{6}-000777F\.MP4$/.test(r.json.name), JSON.stringify(r.json));
-    assert(msgs.some((m) => m.op === 'uploadAt' && m.ts === pl.ts && m.rear === false), '폰에 그 시각 원본 요청');
-    r = await req(A, 'GET', '/api/vision/status'); assert.strictEqual(r.json.clips.waiting, 1, '원본 대기');
+    r = await req(A, 'POST', `/api/plates/${pl.id}/reread`); assert(r.json.ok && r.json.cut && /^NO\d{8}-\d{6}-000777F\.MP4$/.test(r.json.name), JSON.stringify(r.json));
+    assert(msgs.some((m) => m.op === 'cutAt' && m.ts === pl.ts && m.rear === false), '새 앱: 그 시각 원본 ±1.5초 조각 요청');
+    // 폰이 잘라 올린 조각(kind=cut) → 다시 읽기 대기열
+    const cutName = r.json.name.replace('.MP4', '~8500.mp4'), cutBody = Buffer.alloc(3000, 1);
+    let u = await req(A, 'POST', `/api/upload?name=${cutName}&kind=cut&offset=0&total=${cutBody.length}`, { headers: H, body: cutBody }); assert(u.json.done, JSON.stringify(u.json));
+    u = await req(A, 'POST', `/api/upload?name=../x~1.mp4&kind=cut&offset=0&total=3`, { headers: H, body: Buffer.alloc(3) }); assert.strictEqual(u.code, 400, '조각 이름 검사');
+    r = await req(A, 'GET', '/api/vision/status'); assert.strictEqual(r.json.clips.waiting, 1, '원본 조각 대기');
+    oldApp = true;
+    r = await req(A, 'POST', `/api/plates/${pl.id}/reread`); assert(r.json.ok && !r.json.cut, '옛 앱이면 1분 원본으로: ' + JSON.stringify(r.json));
+    assert(msgs.some((m) => m.op === 'uploadAt' && m.ts === pl.ts), '옛 앱: 1분 원본 요청');
+    oldApp = false;
     r = await req(A, 'POST', '/api/plates/999999/reread'); assert.strictEqual(r.code, 404);
     r = await req(A, 'DELETE', '/api/plates/' + pl.id); assert(r.json.ok);
     r = await req(A, 'GET', '/api/plates'); assert.strictEqual(r.json.length, 0, '잘못 읽은 것 지우기');
@@ -315,7 +325,7 @@ const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch 
     r = await req(A, 'GET', `/api/recs/export?from=${job.ts}&to=${job.ts + 3}&side=rear`); assert.strictEqual(r.code, 404, '후방 녹화 없음');
     console.log('OK 충격 원본 자동 요청·앞뒤 보관·하루 타임라인·구간 내보내기');
     // 실패 보고 → 다시 시도 대기열
-    const job2 = await until(async () => { const x = await req(A, 'GET', '/internal/vision/next', { ck: '', headers: V }); if (x.code === 200 && x.json.kind === 'frames') { await req(A, 'POST', '/internal/vision/done', { ck: '', ...jsonb({ id: x.json.id, motion: x.json.files.map((f) => [f.ts, 0]) }), headers: { ...V, 'content-type': 'application/json' } }); return null; } return x.code === 200 ? x.json : null; }, 30000);
+    const job2 = await until(async () => { const x = await req(A, 'GET', '/internal/vision/next', { ck: '', headers: V }); if (x.code === 200 && String(x.json.id).startsWith('clip:')) { await req(A, 'POST', '/internal/vision/done', { ck: '', ...jsonb({ id: x.json.id, plates: [] }), headers: { ...V, 'content-type': 'application/json' } }); return null; } if (x.code === 200 && x.json.kind === 'frames') { await req(A, 'POST', '/internal/vision/done', { ck: '', ...jsonb({ id: x.json.id, motion: x.json.files.map((f) => [f.ts, 0]) }), headers: { ...V, 'content-type': 'application/json' } }); return null; } return x.code === 200 ? x.json : null; }, 30000);
     if (job2) { r = await req(A, 'POST', '/internal/vision/done', { ck: '', ...jsonb({ id: job2.id, error: '테스트 실패' }), headers: { ...V, 'content-type': 'application/json' } }); assert(r.json.ok); r = await req(A, 'GET', '/api/vision/status'); assert.strictEqual(r.json.lastError.error, '테스트 실패'); }
     // 녹화 잠시 멈춤(프라이버시) → 녹화 꺼짐, 해제 → 다시 켜짐
     r = await req(A, 'POST', '/api/privacy/pause', jsonb({ minutes: 30 })); assert(r.json.ok);

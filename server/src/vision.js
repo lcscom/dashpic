@@ -85,6 +85,16 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
   }
 
   /** 원본 다시 읽기 대기열에 올림(파일이 서버에 올라오면 처리) */
+  // 번호판 다시 읽기용 원본 조각(폰이 4K 원본에서 ±1.5초만 잘라 올림): <원본 이름>~<시작 ms>.mp4
+  const CUT_RE = /^(EV|PA|NO)(\d{8})-(\d{6})-\d+([FR])~(\d{1,6})\.mp4$/;
+  const cutDir = path.join(env.DATA_DIR, 'cuts');
+  const cutPath = (name) => { if (!CUT_RE.test(String(name || ''))) return null; fs.mkdirSync(cutDir, { recursive: true }); return path.join(cutDir, name); };
+  function queueCut(name, why = '원본 조각') {
+    const m = CUT_RE.exec(String(name || '')); if (!m) return false;
+    const ts = Math.round(Date.parse(`${m[2].slice(0, 4)}-${m[2].slice(4, 6)}-${m[2].slice(6, 8)}T${m[3].slice(0, 2)}:${m[3].slice(2, 4)}:${m[3].slice(4, 6)}+09:00`) / 1000 + +m[5] / 1000);
+    db.prepare("INSERT INTO cjobs (name, ts, side, why) VALUES (?, ?, ?, ?) ON CONFLICT(name) DO UPDATE SET state = 0, why = excluded.why").run(name, ts, m[4] === 'R' ? 'rear' : 'front', why);
+    return true;
+  }
   function queueClip(name, why) {
     const m = /^(EV|PA|NO)(\d{8})-(\d{6})-\d+([FR])\.MP4$/.exec(String(name || '')); if (!m) return false;
     const ts = Date.parse(`${m[2].slice(0, 4)}-${m[2].slice(4, 6)}-${m[2].slice(6, 8)}T${m[3].slice(0, 2)}:${m[3].slice(2, 4)}:${m[3].slice(4, 6)}+09:00`) / 1000;
@@ -100,7 +110,7 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
       const f = clipFile(j.name);
       if (!f) { if (t - (j.at || t) > 3 * 86400) db.prepare('UPDATE cjobs SET state = 4, err = ? WHERE name = ?').run('원본이 3일 안에 올라오지 않음', j.name); else if (!j.at) db.prepare('UPDATE cjobs SET at = ? WHERE name = ?').run(t, j.name); continue; }
       db.prepare('UPDATE cjobs SET state = 2, at = ?, tries = tries + 1 WHERE name = ?').run(t, j.name);
-      return { file: path.relative(env.DATA_DIR, f), id: 'clip:' + j.name, side: j.side, ts: j.ts, dur: 60, fps: Math.max(3, c.visionFps), objects: false, plates: true, osd: false, minConf: c.plateMinConf / 100, rotate: j.side === 'rear' && c.rearRotate180 ? 180 : 0, clip: true, osdBand: c.plateOsdBand / 100 };
+      return { file: path.relative(env.DATA_DIR, f), id: 'clip:' + j.name, side: j.side, ts: j.ts, dur: j.name.includes('~') ? 4 : 60, fps: Math.max(3, c.visionFps), objects: false, plates: true, osd: false, minConf: c.plateMinConf / 100, rotate: j.side === 'rear' && c.rearRotate180 ? 180 : 0, clip: true, osdBand: c.plateOsdBand / 100 };
     }
     // 1초 사진 장면 분석(1분 묶음) — 녹화 조각보다 먼저(주차 감시는 늦으면 의미가 줄어듦)
     if (frameJobs) { const fj = frameJobs.next(sideHint()); if (fj) { status.worker = t; return fj; } }
@@ -129,11 +139,13 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
       const near = db.prepare('SELECT id, plate, conf FROM plates WHERE ts BETWEEN ? AND ? ORDER BY ABS(ts - ?)').all(ts - 90, ts + 90, ts);
       const same = near.find((x) => x.plate === plate);
       const close = near.find((x) => x.plate !== plate && x.plate.length === plate.length && [...x.plate].filter((ch, i) => ch !== plate[i]).length <= 2);
-      const hit = same || close;
+      // 원본 조각(±1.5초)은 그 번호판을 겨냥해 자른 것 — 글자가 많이 달라도 바로 옆(±3초) 같은 쪽 라이브 판독을 고친다
+      const aimed = name.includes('~') && !same && !close ? db.prepare("SELECT id, plate, conf FROM plates WHERE side = ? AND src = 'live' AND ts BETWEEN ? AND ? ORDER BY ABS(ts - ?) LIMIT 1").get(j.side, ts - 3, ts + 3, ts) : null;
+      const hit = same || close || aimed;
       if (hit) {
-        db.prepare("UPDATE plates SET plate = ?, conf = MAX(conf, ?), src = 'orig', raw = ? WHERE id = ?").run(plate, conf, close && !same ? `라이브 ${hit.plate} → 원본` : String(p.raw || '').slice(0, 40), hit.id);
+        db.prepare("UPDATE plates SET plate = ?, conf = MAX(conf, ?), src = 'orig', raw = ? WHERE id = ?").run(plate, conf, (close || aimed) && !same ? `라이브 ${hit.plate} → 원본` : String(p.raw || '').slice(0, 40), hit.id);
         if (p.img) writeImgs(hit.id, ts, p);
-        if (close && !same) fixed++;
+        if ((close || aimed) && !same) fixed++;
       } else {
         const g = gpsAt.get(ts - 10, ts + 10, ts) || {};
         const id = db.prepare("INSERT INTO plates (ts, plate, conf, n, raw, side, file, lat, lon, img, src) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'orig')").run(ts, plate, conf, Math.max(1, Math.floor(+p.n || 1)), String(p.raw || '').slice(0, 40), j.side, 'clip:' + name, g.lat ?? null, g.lon ?? null).lastInsertRowid;
@@ -142,6 +154,7 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
       }
     }
     db.prepare('UPDATE cjobs SET state = 3, at = ?, plates = ?, err = NULL WHERE name = ?').run(now(), fixed + added, name);
+    if (name.includes('~')) try { fs.unlinkSync(cutPath(name)); } catch {}   // 원본 조각은 읽고 나면 지움(번호판 사진은 따로 저장됨)
     if (fixed || added) broadcast({ t: 'platesFixed', clip: name, fixed, added });
     return { ok: true, fixed, added };
   }
@@ -388,7 +401,7 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
     return { clips: cj, recs: r, plates: p, worker: status.worker, workerAlive: !!status.worker && now() - status.worker < 120, lastDone: status.lastDone, lastError: status.lastError };
   }
 
-  return { purgeOsd, dropOldestRec, queueClip, applyOsd, boxRange, hazards, setKeep, day, filesFor, lastWriteAge, scan, next, done, list, plateList, objsRange, removePlate, retention, stats, checkToken, imgPath, recPath, setSideHint: (f) => { sideHint = f; }, token: () => token };
+  return { purgeOsd, queueCut, cutPath, dropOldestRec, queueClip, applyOsd, boxRange, hazards, setKeep, day, filesFor, lastWriteAge, scan, next, done, list, plateList, objsRange, removePlate, retention, stats, checkToken, imgPath, recPath, setSideHint: (f) => { sideHint = f; }, token: () => token };
 }
 
 function normPlate(v) { const t = String(v || '').replace(/[\s-]/g, ''); return /^[가-힣]{0,2}\d{2,3}[가-힣]\d{4}$/.test(t) ? t : ''; }

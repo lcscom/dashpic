@@ -128,6 +128,28 @@ class ClipSync(
     /** 서버가 원본을 달라고 한 클립(받은 뒤 바로 올림) */
     private val uploadAfterFetch: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private val liteAfterFetch: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    /** 번호판 다시 읽기: 원본을 받으면 이 시각(클립 안 ms)들 주변만 잘라 올림 */
+    private val cutAfterFetch = java.util.concurrent.ConcurrentHashMap<String, MutableSet<Long>>()
+
+    /** 서버 요청: 이 시각 원본에서 ±1.5초만 잘라 올림(4K 번호판 다시 읽기). 원본이 폰에 없으면 대시캠에서 먼저 받음 */
+    fun requestCut(tsSec: Long, rear: Boolean): String? {
+        if (prefs.camToken.isEmpty()) return null
+        val names = (api.fileList("Normal") + api.fileList("Event")).map { it.name }
+        val name = ServiceLogic.clipAt(names, tsSec, rear) ?: return null
+        val offMs = (tsSec - (ServiceLogic.clipStartSec(name) ?: return null)) * 1000
+        val f = File(File(root, name.substring(2, 10)), name)
+        if (f.exists()) cutAndSend(f, offMs)
+        else { cutAfterFetch.getOrPut(name) { java.util.concurrent.ConcurrentHashMap.newKeySet() }.add(offMs); urgent.add(name); synchronized(seen) { seen.remove(name) }; enqueue(name, null) }
+        return name
+    }
+    private fun cutAndSend(f: File, offMs: Long) {
+        val (a, b) = Cut.range(offMs)
+        val tmp = File(File(ctx.cacheDir, "cut"), "${f.name}-$offMs.mp4")
+        val start = Cut.cut(f, tmp, a, b) ?: return
+        val name = Cut.nameOf(f.name, start)
+        Bus.log("번호판 다시 읽기용 원본 ${tmp.length() / 1_000_000}MB 잘라 올림 $name")
+        side.trySend(Side(tmp, name, "cut") { tmp.delete() })
+    }
 
     /**
      * 서버(웹)에서 '폰에서 가져오기'·'원본으로 다시 읽기'를 누른 클립: 정책·한도와 상관없이 올린다.
@@ -377,6 +399,7 @@ class ClipSync(
         send(JSONObject().put("t", "clip").put("name", f.name).put("kind", f.name.take(2)).put("size", f.length()).put("status", "phone"))
         if (uploadAfterFetch.remove(f.name)) { queueUpload(f, force = true); return }   // 서버가 달라고 한 원본
         if (liteAfterFetch.remove(f.name)) { side.trySend(Side(f, f.name, "lite-make")); return }   // 서버가 달라고 한 경량본(끊긴 구간)
+        cutAfterFetch.remove(f.name)?.let { offs -> offs.forEach { cutAndSend(f, it) }; return }   // 번호판 다시 읽기(원본 조금만)
         // 최신 우선 연속 동기화: 일반 주행은 720p 경량본을 바로 올림(원본은 폰에 두고 서버가 요청하면 올림)
         if (f.name.take(2) == "NO" && prefs.syncLatest && !ClipStore.markerOf(f).exists() && (if (f.name.endsWith("R.MP4")) prefs.syncRear else prefs.syncFront)) {
             when {

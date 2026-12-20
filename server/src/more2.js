@@ -152,22 +152,43 @@ function create({ db, env, cfg, log, alerts, vision, sendCmd, more, clipFile = (
     return pr;
   }
 
+  /** 제출용 영상을 기다리지 않고 만들기 시작 → 상태 { ready | building | error } */
+  const videoErr = new Map();
+  function videoState(from, to, blur = true) {
+    from = Math.floor(from); to = Math.ceil(to);
+    const out = path.join(outDir, `ins-${from}-${to}${blur ? '-b' : ''}.mp4`);
+    if (fs.existsSync(out) && fs.statSync(out).size > 1000) return { ready: true, size: fs.statSync(out).size };
+    if (building.has(out)) return { building: true };
+    const e = videoErr.get(out); if (e && now() - e.at < 60) return { error: e.msg };
+    insuranceVideo(from, to, { blur }).catch((x) => videoErr.set(out, { msg: x.message, at: now() }));
+    return building.has(out) ? { building: true } : videoErr.has(out) ? { error: videoErr.get(out).msg } : { building: true };
+  }
+
   // ---------- 3 애매한 번호판 자동 재인식 ----------
+  /** 그 시각 4K 원본 ±1.5초만 잘라 받기(새 앱). 옛 앱이면 1분 원본을 받아 통째로 다시 읽음 */
+  async function reread(ts, rear) {
+    let r = await sendCmd('', {}, 'cutAt', 60000, { ts, rear }).catch((e) => ({ ok: false, error: e.message }));
+    if (r.ok) return { ...r, cut: true };
+    if (!/허용되지 않은 명령/.test(r.error || '')) return r;
+    r = await sendCmd('', {}, 'uploadAt', 60000, { ts, rear }).catch((e) => ({ ok: false, error: e.message }));
+    if (r.ok) vision.queueClip(r.name, '다시 읽기');
+    return r;
+  }
   async function autoReread() {
     const c = cfg(); if (!c.plateAutoReread || !sendCmd || !c.vision) return { asked: 0 };
     const left = c.plateRereadDaily - todayCount('rereq'); if (left <= 0) return { asked: 0, capped: true };
     let rows = [];
     try {
       rows = db.prepare(`SELECT id, ts, side FROM plates WHERE conf < ? AND ts BETWEEN ? AND ? AND (src IS NULL OR src = 'live')
-        AND id NOT IN (SELECT plate_id FROM rereq) ORDER BY conf ASC LIMIT ?`).all(c.plateRereadBelow / 100, now() - 6 * 3600, now() - 180, Math.min(2, left));
+        AND id NOT IN (SELECT plate_id FROM rereq) ORDER BY conf ASC LIMIT ?`).all(c.plateRereadBelow / 100, now() - 6 * 3600, now() - 180, Math.min(6, left));
     } catch { return { asked: 0 }; }
     let n = 0; const minutes = new Set();
     for (const p of rows) {
       const m = Math.floor(p.ts / 60) + ':' + p.side; if (minutes.has(m)) { db.prepare('INSERT OR REPLACE INTO rereq (plate_id, at, ok, name) VALUES (?, ?, 1, NULL)').run(p.id, now()); continue; }
-      const r = await sendCmd('', {}, 'uploadAt', 60000, { ts: p.ts, rear: p.side === 'rear' }).catch((e) => ({ ok: false, error: e.message }));
+      const r = await reread(p.ts, p.side === 'rear');
       if (!r.ok && /미연결|연결|offline|응답 없음|timeout/i.test(r.error || '')) break;
       db.prepare('INSERT OR REPLACE INTO rereq (plate_id, at, ok, name) VALUES (?, ?, ?, ?)').run(p.id, now(), r.ok ? 1 : 0, r.name || null);
-      if (r.ok) { minutes.add(m); n++; vision.queueClip(r.name, '자동 다시 읽기'); log('애매한 번호판 원본으로 다시 읽기', r.name); }
+      if (r.ok) { minutes.add(m); n++; log('애매한 번호판 원본으로 다시 읽기', r.name, r.cut ? '(±1.5초 조각)' : '(1분 원본)'); }
     }
     return { asked: n };
   }
@@ -356,6 +377,21 @@ function create({ db, env, cfg, log, alerts, vision, sendCmd, more, clipFile = (
     return true;
   }
 
+  const devices = () => kv('knownDevices', []);
+  function forgetDevice(u, fp) { const l = devices(); const n = l.filter((d) => !(d.u === u && d.fp === fp)); db.kv.set('knownDevices', n); return l.length - n.length; }
+
+  /** 블랙박스 시계: 녹화 화면 글자(OSD) 시각과 서버 시각 차이(최근 30분 중간값)가 크면 알림 — 증거 영상 시각이 틀어짐 */
+  function clockCheck() {
+    if (!cfg().selfCheck || !alerts) return null;
+    let l = []; try { l = db.prepare('SELECT shift FROM recs WHERE shift IS NOT NULL AND ts >= ?').all(now() - 1800).map((r) => r.shift).sort((a, b) => a - b); } catch { return null; }
+    if (l.length < 3) return null;
+    const med = l[l.length >> 1];
+    const st = kv('selfCheck', {}); if (st.clock !== med) db.kv.set('selfCheck', { ...st, clock: med });
+    if (Math.abs(med) >= 30) alerts.raise({ type: 'dvr', level: 'warn', title: `블랙박스 시계가 ${Math.abs(med) >= 120 ? Math.round(Math.abs(med) / 60) + '분' : Math.abs(med) + '초'} 어긋나 있습니다`,
+      detail: '영상 속 시각이 실제와 달라 증거로 쓸 때 문제가 될 수 있습니다. 대시픽 앱이 대시캠에 붙으면 시계를 맞추도록 기능 → 시계 맞춤을 켜 두세요(서버는 화면 글자로 보정해 기록합니다).', key: 'dvr-clock', dedupe: 86400 });
+    return med;
+  }
+
   // ---------- 10 자주 가는 곳 제안 ----------
   function suggestPlaces(days = 90) {
     const fs_ = fences();
@@ -387,12 +423,13 @@ function create({ db, env, cfg, log, alerts, vision, sendCmd, more, clipFile = (
     lastSlow = now();
     try { await autoReread(); } catch (e) { log('자동 다시 읽기 오류', e.message); }
     try { maintCheck(); } catch (e) { log('정기 점검 오류', e.message); }
+    try { clockCheck(); } catch (e) { log('시계 점검 오류', e.message); }
     try { monthlyTick(); } catch (e) { log('월간 리포트 오류', e.message); }
     const hm = kst(now()).slice(11, 16);
     if (hm >= '01:00' && hm < '05:00' && db.kv.get('dangerFor') !== kstDay(now())) { db.kv.set('dangerFor', kstDay(now())); try { danger(90); } catch (e) { log('위험 구간 계산 오류', e.message); } }
   }
 
-  return { gaps, gapFill, gapStatus, insuranceVideo, graph, autoReread, selfCheck, selfStatus, routes, danger, dangerDay, maint, setMaint, maintDone, maintCheck, monthly, monthlyTick, devFp, onLogin, suggestPlaces, tick };
+  return { videoState, devices, forgetDevice, clockCheck, reread, gaps, gapFill, gapStatus, insuranceVideo, graph, autoReread, selfCheck, selfStatus, routes, danger, dangerDay, maint, setMaint, maintDone, maintCheck, monthly, monthlyTick, devFp, onLogin, suggestPlaces, tick };
 }
 
 module.exports = { create, MAINT_DEFAULT };

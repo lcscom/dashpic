@@ -71,6 +71,7 @@
 .mt:last-child { border-bottom:0; } .mt b { flex:1; } .mt .due { color:#f43f5e; } .mt .soon { color:#f59e0b; }
 .rt { padding:8px 0; border-bottom:1px solid var(--line); } .rt:last-child { border-bottom:0; }
 .rt .bars { display:flex; gap:2px; align-items:flex-end; height:28px; margin-top:4px; } .rt .bars i { flex:1; background:var(--acc); opacity:.7; border-radius:2px 2px 0 0; min-height:2px; }
+.plc .pnum.guess { opacity:.55; } .plc .pnum small { font-size:12px; font-weight:600; color:#f59e0b; vertical-align:middle; }
 .plc .pnote { font-size:13px; color:var(--tx); background:var(--s3); border-radius:6px; padding:2px 8px; justify-self:start; }
 .plframe { max-width:100%; border-radius:10px; display:block; margin:0 auto; }
 /* 후방 뒤집어 보기(후방 카메라가 거꾸로 달린 대시캠) · 번호판 상자 */
@@ -854,6 +855,7 @@ body.saving main { padding-bottom:120px; }
       <button class="btn" id="plGroup" aria-pressed="false">차별로 묶기</button>
       <button class="btn" id="plFuzzy" aria-pressed="false" title="한 글자 잘못 읽힌 번호판까지 찾기(4글자 이상)">비슷한 번호도</button>
       <button class="btn" id="plFreq" aria-pressed="false" title="최근 30일, 서로 다른 날 2일 이상 본 차">자주 본 차</button>
+      <button class="btn" id="plWeak" aria-pressed="false" title="확신 50% 미만(라이브 화면이 작아 잘못 읽었을 수 있음 — 자동으로 4K 원본을 받아 다시 읽는 중)도 보기">애매한 것도</button>
       <span class="sp"></span>
       <span class="mut" id="plStat"></span>
     </div>
@@ -1107,6 +1109,7 @@ body.saving main { padding-bottom:120px; }
             <p class="note">켜면 로그인 때 비밀번호 다음에 인증 코드를 묻고, 스크립트용 Basic 인증은 꺼집니다.</p>
             <h3 class="sub-h">로그인한 기기</h3>
             <div class="rep" id="sessList"></div>
+            <div class="rep" id="devList"></div>
             <div class="row"><button class="btn" id="sessOthers">이 기기 말고 모두 로그아웃</button></div>
           </div>
         </section>
@@ -1985,9 +1988,11 @@ loadPrivacy().catch(() => {});
 $('monM').value = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 7);
 $('monM').onchange = () => loadMonthly().catch(() => {});
 async function loadMonthly() {
-  const r = await api('/api/monthly?m=' + encodeURIComponent($('monM').value)); if (r.error) { $('monRep').innerHTML = `<span class="mut">${esc(r.error)}</span>`; return; }
-  $('monRep').innerHTML = kvl('주행', `${r.km.toLocaleString()}km · ${r.trips}회 · ${r.hours}시간 · ${r.driveDays}일`) + kvl('운전 점수', r.score == null ? '-' : `평균 ${r.score}점${r.best ? ` · 최고 ${r.best.score}점(${esc(r.best.day.slice(5))})` : ''}`)
-    + kvl('급제동·급가속·과속', `${r.harsh.brake} · ${r.harsh.accel} · ${r.harsh.speed}`) + kvl('앞차·보행자 근접', `${r.harsh.tailgate} · ${r.harsh.pedestrian}`)
+  const m = $('monM').value, pm = new Date(Date.parse(m + '-15T00:00:00Z') - 30 * 86400e3).toISOString().slice(0, 7);
+  const [r, p] = await Promise.all([api('/api/monthly?m=' + encodeURIComponent(m)), api('/api/monthly?m=' + pm).catch(() => null)]); if (r.error) { $('monRep').innerHTML = `<span class="mut">${esc(r.error)}</span>`; return; }
+  const d = (a, b, good = 'down', unit = '') => b == null || a == null || !p ? '' : a === b ? ' <small class="mut">지난달과 같음</small>' : ` <small style="color:${(a < b) === (good === 'down') ? '#22c55e' : '#f43f5e'}">${a > b ? '▲' : '▼'}${Math.abs(Math.round((a - b) * 10) / 10)}${unit}</small>`;
+  $('monRep').innerHTML = kvl('주행', `${r.km.toLocaleString()}km${d(r.km, p?.km, 'none', 'km')} · ${r.trips}회 · ${r.hours}시간 · ${r.driveDays}일`) + kvl('운전 점수', r.score == null ? '-' : `평균 ${r.score}점${d(r.score, p?.score, 'up')}${r.best ? ` · 최고 ${r.best.score}점(${esc(r.best.day.slice(5))})` : ''}`)
+    + kvl('급제동·급가속·과속', `${r.harsh.brake}${d(r.harsh.brake, p?.harsh.brake)} · ${r.harsh.accel}${d(r.harsh.accel, p?.harsh.accel)} · ${r.harsh.speed}${d(r.harsh.speed, p?.harsh.speed)}`) + kvl('앞차·보행자 근접', `${r.harsh.tailgate} · ${r.harsh.pedestrian}`)
     + kvl('충격 · 주차 중 움직임', `${r.impacts} · ${r.parkScenes}`) + kvl('번호판', `${r.plates}건 · ${r.cars}대`) + kvl('최고 속도 · 라이브 데이터', `${r.vmax}km/h · ${r.liveGb}GB`);
 }
 let MT = [];
@@ -2011,6 +2016,7 @@ async function loadRoutes() {
     const mx = Math.max(...r.recent.map((x) => x.min), 1);
     const hrs = Object.entries(r.byHour).sort((a, b) => a[1].avg - b[1].avg);
     return `<div class="rt"><div class="kv"><span><b>${esc(placeName(r.from))} → ${esc(placeName(r.to))}</b> <small class="mut">${r.n}회 · 약 ${r.km}km</small></span><b>보통 ${r.med}분 <small class="mut">(${r.min}~${r.max}분)</small></b></div>
+      ${(() => { const h = new Date(Date.now() + 9 * 3600e3).getUTCHours(), x = r.byHour[h] || r.byHour[(h + 1) % 24] || r.byHour[(h + 23) % 24]; return x ? `<div style="font-size:13px">지금(${h}시대) 출발하면 보통 <b>${x.avg}분</b> <small class="mut">(이 시간대 ${x.n}번 기준)</small></div>` : ''; })()}
       ${hrs.length > 1 ? `<div class="mut" style="font-size:12px">가장 빨랐던 출발 ${+hrs[0][0]}시대(평균 ${hrs[0][1].avg}분) · 가장 느렸던 ${+hrs.at(-1)[0]}시대(평균 ${hrs.at(-1)[1].avg}분)</div>` : ''}
       <div class="bars" title="최근 ${r.recent.length}번 소요 시간">${r.recent.map((x) => `<i style="height:${Math.round((x.min / mx) * 100)}%" title="${esc(KST(x.ts, true))} · ${x.min}분"></i>`).join('')}</div></div>`;
   }).join('') || '<span class="mut">같은 출발·도착을 3번 이상 다닌 길이 아직 없습니다. 집·회사를 장소(관리 → 지오펜스)로 등록하면 더 잘 묶입니다.</span>';
@@ -2039,7 +2045,12 @@ async function loadSuggest() {
   $('plSug').querySelectorAll('[data-sug]').forEach((b) => b.onclick = async () => {
     const p = l[+b.dataset.sug]; const name = prompt('장소 이름', p.guess); if (!name) return;
     const r = await api('/api/geofences', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ name, lat:p.lat, lon:p.lon, radius_m:150 }) });
-    if (r.error) toast({ level:'warn', title:'추가 못 함', detail:r.error }); loadFences();
+    if (r.error) { toast({ level:'warn', title:'추가 못 함', detail:r.error }); return; }
+    if (p.guess === '집' && confirm(`'${name}'을(를) 프라이버시 구역으로도 지정할까요?\n집 안에서는 서버 녹화·1초 사진을 자동으로 멈춥니다(주차 충격 원본은 그대로).`)) {
+      const s = (await api('/api/admin/settings')).settings || {}; const z = String(s.privacyZones || '').split(',').map((x) => x.trim()).filter(Boolean);
+      if (!z.includes(name)) { const u = await api('/api/admin/settings', { method:'PUT', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ privacyZones:[...z, name].join(', ') }) }); toast({ level:u.error ? 'warn' : 'info', title:u.error ? '지정 못 함' : '프라이버시 구역 지정됨', detail:u.error || name }); }
+    }
+    loadFences();
   });
 }
 
@@ -2125,7 +2136,7 @@ function addLivePlates(list, fresh) {
   $('livePlateRow').querySelectorAll('[data-t]').forEach((b) => b.onclick = () => { const t = +b.dataset.t; openSim({ from:t - 90, to:t + 90, at:t - 4 }, `번호판 앞뒤 · ${KST(t, true)}`); });
 }
 api('/api/plates?limit=12&from=' + (Math.floor(Date.now() / 1000) - 86400)).then((l) => Array.isArray(l) && addLivePlates(l, false)).catch(() => {});
-let plGroup = false, plTimer = 0, plFuzzy = false, plFreq = false;
+let plGroup = false, plTimer = 0, plFuzzy = false, plFreq = false, plWeak = false;
 const plDays = () => +$('plRange').value;
 async function loadPlates() {
   const q = $('plQ').value.trim(), d = plDays();
@@ -2140,7 +2151,7 @@ async function loadPlates() {
   const place = (r) => r.lat != null ? `<a href="https://www.openstreetmap.org/?mlat=${r.lat}&mlon=${r.lon}#map=17/${r.lat}/${r.lon}" target="_blank" rel="noopener">지도</a>` : '';
   $('plList').innerHTML = plGroup
     ? rows.map((r) => `<div class="plc"><div class="pshot" data-zoom="${+r.id}"><img src="/plates-img/${+r.id}.jpg" alt="" loading="lazy"></div><div class="pbody"><div class="pnum">${esc(r.plate)}</div>${r.note ? `<div class="pnote">📝 ${esc(r.note)}</div>` : ''}<div class="pmeta">${r.days ? `${+r.days}일에 걸쳐 ` : ''}${+r.times}번 · 처음 ${esc(KST(r.first, true))} · 마지막 ${esc(KST(r.last, true))}</div><div class="pact"><button class="btn sm" data-q="${esc(r.plate)}">기록 보기</button>${ROLE === 'admin' ? `<button class="btn sm" data-note="${esc(r.plate)}" data-cur="${esc(r.note || '')}">메모</button>` : ''}</div></div></div>`).join('')
-    : rows.map((r) => `<div class="plc"><div class="pshot" data-zoom="${+r.id}"><img src="/plates-img/${+r.id}.jpg" alt="" loading="lazy"></div><div class="pbody"><div class="pnum">${esc(r.plate)}</div>${r.note ? `<div class="pnote">📝 ${esc(r.note)}</div>` : ''}
+    : rows.filter((r) => plWeak || r.src === 'orig' || r.conf >= 0.5).map((r) => `<div class="plc"><div class="pshot" data-zoom="${+r.id}"><img src="/plates-img/${+r.id}.jpg" alt="" loading="lazy"></div><div class="pbody"><div class="pnum${r.src !== 'orig' && r.conf < 0.5 ? ' guess' : ''}">${esc(r.plate)}${r.src !== 'orig' && r.conf < 0.5 ? '<small> 추정</small>' : ''}</div>${/^라이브 /.test(r.raw || '') ? `<div class="pmeta">${esc(r.raw.replace('→ 원본', '→ 4K 원본으로 고침'))}</div>` : ''}${r.note ? `<div class="pnote">📝 ${esc(r.note)}</div>` : ''}
         <div class="pmeta">${esc(KST(r.ts, true))} · ${r.side === 'rear' ? '후방' : '전방'} · ${+r.n}장에서 읽음 · <span class="${r.conf < 0.5 ? 'low' : ''}">확신 ${Math.round(r.conf * 100)}%</span> ${place(r)}${r.src === 'orig' ? ` · <b class="orig" title="${esc(r.raw || '')}">4K 원본 확인</b>` : ''}</div>
         <div class="pact"><button class="btn sm pri" data-sim="${+r.ts}">그때 영상</button><button class="btn sm" data-zoom="${+r.id}">장면</button>${ROLE === 'admin' && r.src !== 'orig' ? `<button class="btn sm" data-reread="${+r.id}" title="폰이 대시캠에서 그 시각 4K 원본을 받아 올리면 그걸로 다시 읽어 고칩니다">원본으로 다시 읽기</button>` : ''}${ROLE === 'admin' ? `<button class="btn sm" data-del="${+r.id}" aria-label="잘못 읽은 것 지우기">지우기</button>` : ''}</div></div></div>`).join('');
   plGroup = wasGroup;
@@ -2166,6 +2177,7 @@ function plZoom(id) {
 }
 $('plQ').oninput = () => { clearTimeout(plTimer); plTimer = setTimeout(loadPlates, 300); };
 $('plRange').onchange = loadPlates;
+$('plWeak').onclick = () => { plWeak = !plWeak; $('plWeak').setAttribute('aria-pressed', String(plWeak)); loadPlates(); };
 $('plFreq').onclick = () => { plFreq = !plFreq; $('plFreq').setAttribute('aria-pressed', String(plFreq)); loadPlates(); };
 $('plFuzzy').onclick = () => { plFuzzy = !plFuzzy; $('plFuzzy').setAttribute('aria-pressed', String(plFuzzy)); loadPlates(); };
 $('plGroup').onclick = () => { plGroup = !plGroup; $('plGroup').setAttribute('aria-pressed', String(plGroup)); loadPlates(); };
@@ -2213,7 +2225,7 @@ async function loadRecStat() {
     + kv('인식 작업자', st.workerAlive ? `동작 중 · 대기 ${st.recs.queued || 0}개${st.recs.failed ? ` · 실패 ${st.recs.failed}개` : ''}` : '응답 없음(vision 컨테이너 확인)')
     + kv('번호판', `${st.plates.n}건 · ${st.plates.uniq}대`)
     + kv('1초 사진', st.frames ? `${st.frames.running ? '● 쌓는 중' : st.frames.active ? '라이브 기다리는 중' : '대기'}${st.frames.lastAgo != null ? ` · 마지막 ${st.frames.lastAgo}초 전` : ''} · ${st.frames.hours}시간분 · ${(st.frames.bytes / 1e9).toFixed(1)}GB${st.frames.first ? ` · ${esc(st.frames.first)}부터` : ''}` : '-')
-    + kv('블랙박스 점검', sc && sc.at ? `녹화 ${sc.rec === '0' ? '<span style="color:#f43f5e">멈춤</span>' : sc.rec === '1' ? '중' : '-'} · 후방 ${sc.back === '0' ? '<span style="color:#f59e0b">빠짐</span>' : sc.back === '1' ? '연결' : '-'} · 전원 ${sc.usb === '0' ? '<span style="color:#f59e0b">끊김</span>' : sc.usb === '1' ? '공급' : '-'}${sc.sdPct != null ? ` · SD ${sc.sdPct}%` : ''}${sc.fw ? ` · 펌웨어 ${esc(sc.fw)}` : ''}` : '아직 없음')
+    + kv('블랙박스 점검', sc && sc.at ? `녹화 ${sc.rec === '0' ? '<span style="color:#f43f5e">멈춤</span>' : sc.rec === '1' ? '중' : '-'} · 후방 ${sc.back === '0' ? '<span style="color:#f59e0b">빠짐</span>' : sc.back === '1' ? '연결' : '-'} · 전원 ${sc.usb === '0' ? '<span style="color:#f59e0b">끊김</span>' : sc.usb === '1' ? '공급' : '-'}${sc.sdPct != null ? ` · SD ${sc.sdPct}%` : ''}${sc.fw ? ` · 펌웨어 ${esc(sc.fw)}` : ''}${sc.clock != null ? ` · 시계 ${Math.abs(sc.clock) >= 30 ? `<span style="color:#f59e0b">${sc.clock > 0 ? '+' : ''}${sc.clock}초 어긋남</span>` : '맞음'}` : ''}` : '아직 없음')
     + kv('끊긴 구간 메우기', gp ? `지금 빈 분 ${gp.gaps} · 오늘 요청 ${gp.today}${gp.recent?.[0] ? ` · 최근 ${esc(KST(gp.recent[0].ts))} ${gp.recent[0].ok ? '요청됨' : esc(gp.recent[0].err || '실패')}` : ''}` : '-')
     + kv('라이브 데이터', du ? `이번 달 ${(du.monthBytes / 1e9).toFixed(1)}GB${du.budgetGb ? ` / 예산 ${du.budgetGb}GB` : ''} · 오늘 ${((du.days.at(-1)?.bytes || 0) / 1e9).toFixed(2)}GB` : '-')
     + kv('카메라 상태', ch && ch.at ? `선명도 ${Math.round(ch.sharp)} · 밝기 ${Math.round(ch.bright)}${ch.frozen ? ' · <span style="color:#f59e0b">화면 멈춤</span>' : ''} (${esc(KST(ch.at))})` : '아직 없음')
@@ -2391,6 +2403,9 @@ async function openSim(q, title) {
   ].filter((e) => e.ts >= SIM.t0 && e.ts <= SIM.t1).sort((a, b) => a.ts - b.ts);
   if (!SIM.map) {
     SIM.map = makeMap('sMap'); SIM.line = L.layerGroup().addTo(SIM.map);
+    // 위험 구간(최근 90일 급제동·과속·근접이 몰린 곳)을 옅게 깔아 둔다 — 재생 중 '여기서 자주 위험했다'가 보이게
+    api('/api/danger?days=90').then((r) => { if (!r?.cells || !SIM.map) return; const g = L.layerGroup().addTo(SIM.map); const mx = Math.max(1, ...r.cells.map((c) => c.n));
+      for (const c of r.cells) L.circle([c.lat, c.lon], { radius:50 + 100 * (c.n / mx), color:'#f43f5e', weight:0, fillOpacity:.12 + .25 * (c.n / mx), interactive:false }).addTo(g); }).catch(() => {});
     SIM.map.on('dragstart', () => { if (SIM.follow) setFollow(false); });   // 손으로 지도를 끌면 따라가기를 잠시 끔(버튼으로 다시 켬)
     SIM.mk = L.marker([0, 0], { icon:L.divIcon({ className:'', html:'<div class="carrow"><i></i></div>', iconSize:[22, 22], iconAnchor:[11, 11] }), keyboard:false, zIndexOffset:1000 }).addTo(SIM.map);
   }
@@ -2436,10 +2451,22 @@ $('sExport').onclick = () => {
   location.href = `/api/recs/export?from=${Math.floor(a)}&to=${Math.ceil(b)}&side=${side}`;
   toast({ level:'info', title:'내보내기 시작', detail:`${KST(a)} ~ ${KST(b)} · ${side === 'rear' ? '후방' : '전방'}` });
 };
-$('sIns').onclick = () => {
+$('sIns').onclick = async () => {
   const [a0, b0] = simRecRange(); const a = Math.floor(Math.max(a0, SIM.t - 300)), b = Math.ceil(Math.min(b0, a + 600));
-  toast({ level:'info', title:'제출용 영상 만드는 중', detail:`${KST(a)} ~ ${KST(b)} · 길이에 따라 1~3분 걸립니다(다 되면 내려받기 시작)` });
-  location.href = `/api/report-video?from=${a}&to=${b}`;
+  const q = `from=${a}&to=${b}`, btn = $('sIns');
+  btn.disabled = true; btn.textContent = '만드는 중…';
+  toast({ level:'info', title:'제출용 영상 만드는 중', detail:`${KST(a)} ~ ${KST(b)} · 길이에 따라 1~3분 · 다 되면 저절로 내려받습니다(창을 닫아도 서버는 계속 만듦)` });
+  const t0 = Date.now();
+  try {
+    for (;;) {
+      const s = await api('/api/report-video?state=1&' + q);
+      if (s.ready) { location.href = '/api/report-video?' + q; toast({ level:'info', title:'제출용 영상 완성', detail:`${(s.size / 1e6).toFixed(1)}MB` }); break; }
+      if (s.error) { toast({ level:'warn', title:'제출용 영상 실패', detail:s.error }); break; }
+      if (Date.now() - t0 > 15 * 60e3) { toast({ level:'warn', title:'오래 걸립니다', detail:'잠시 뒤 다시 눌러 보세요(만든 건 서버에 남음)' }); break; }
+      btn.textContent = `만드는 중… ${Math.round((Date.now() - t0) / 1000)}초`;
+      await new Promise((ok) => setTimeout(ok, 3000));
+    }
+  } finally { btn.disabled = false; btn.textContent = '제출용 영상'; }
 };
 function closeSim() { $('sVid').classList.remove('zoom'); $('sVid').querySelectorAll('.sv').forEach((x) => x.classList.remove('big')); simPlay(false); cancelAnimationFrame(SIM.raf); for (const id of ['sV', 'sVR']) { $(id).removeAttribute('src'); $(id).load(); } $('sim').classList.remove('on'); }
 $('sClose').onclick = closeSim;
@@ -3139,6 +3166,9 @@ async function loadAcct() {
   const br = (ua) => /Edg\//.test(ua) ? 'Edge' : /SamsungBrowser/.test(ua) ? '삼성 인터넷' : /Chrome\//.test(ua) ? 'Chrome' : /Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : '';
   $('sessList').innerHTML = l.map((x) => `<div class="kv"><span><b>${esc(x.user)}</b>${x.role !== 'admin' ? ` <span class="badge b-mut">${x.role === 'video' ? '가족·영상' : '가족·위치'}</span>` : ''} · ${esc(dev(x.ua))} ${esc(br(x.ua))}${x.current ? ' <span class="badge b-ok">이 기기</span>' : ''}<span class="mut"> · ${esc(x.ip)} · 최근 ${esc(ago(x.last))} · 로그인 ${esc(KST(x.created, true))}</span></span>${x.current ? '<span></span>' : `<button class="btn sm danger" data-sout="${esc(x.id)}">로그아웃</button>`}</div>`).join('') || '<div class="mut">없음</div>';
   $('sessList').querySelectorAll('[data-sout]').forEach((b) => b.onclick = async () => { await api('/api/admin/sessions?id=' + encodeURIComponent(b.dataset.sout), { method:'DELETE' }); loadAcct(); });
+  const dv = (await api('/api/admin/devices').catch(() => ({}))).devices || [];
+  $('devList').innerHTML = dv.length ? '<h3 style="font-size:13px;margin:12px 0 4px">로그인한 적 있는 기기 <small class="mut">(처음 보는 기기로 로그인하면 알림)</small></h3>' + dv.map((d) => `<div class="kv"><span><b>${esc(d.u)}</b> · ${esc(d.fp)} <small class="mut">${esc(KST(d.first, true))}부터</small></span><button class="btn sm" data-dvf="${esc(d.u)}" data-fp="${esc(d.fp)}" title="잊으면 다음에 그 기기로 로그인할 때 다시 알립니다">잊기</button></div>`).join('') : '';
+  $('devList').querySelectorAll('[data-dvf]').forEach((b) => b.onclick = async () => { await api(`/api/admin/devices?u=${encodeURIComponent(b.dataset.dvf)}&fp=${encodeURIComponent(b.dataset.fp)}`, { method:'DELETE' }); loadAcct(); });
 }
 $('sessOthers').onclick = async () => { if (!confirm('이 기기를 뺀 모든 기기(가족 계정 포함)를 로그아웃할까요?')) return; const r = await api('/api/admin/sessions?id=others', { method:'DELETE' }); toast({ level:'info', title:`${r.removed || 0}곳 로그아웃` }); loadAcct(); };
 $('tfStart').onclick = async () => {

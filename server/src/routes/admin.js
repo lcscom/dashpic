@@ -31,6 +31,10 @@ function create(ctx) {
     }
     if (p === '/api/admin/2fa/enable' && req.method === 'POST') { const o = await readJson(req, 512); const r = auth.enable2fa(String(o.code || '')); return json(res, r.error ? 400 : 200, r); }
     if (p === '/api/admin/2fa/disable' && req.method === 'POST') { const o = await readJson(req, 1024); const r = auth.disable2fa(req, String(o.pass || ''), String(o.code || '')); return json(res, r.error ? 400 : 200, r); }
+    if (p === '/api/admin/devices') {   // 새 기기 로그인 알림이 기억하는 기기
+      if (req.method === 'GET') return json(res, 200, { devices: ctx.more2.devices() });
+      if (req.method === 'DELETE') return json(res, 200, { removed: ctx.more2.forgetDevice(u.searchParams.get('u') || '', u.searchParams.get('fp') || '') });
+    }
     if (p === '/api/admin/sessions') {
       if (req.method === 'GET') return json(res, 200, { sessions: auth.sessions(sess?.sid) });
       if (req.method === 'DELETE') { const id = String(u.searchParams.get('id') || ''); if (!/^(others|[\w-]{8,40})$/.test(id)) return json(res, 400, {}); return json(res, 200, { removed: auth.revoke(id, sess?.sid) }); }

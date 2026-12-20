@@ -36,6 +36,7 @@ process.on('unhandledRejection', (e) => logErr('unhandledRejection', e));
 
 const db = require('./src/db').open(env.DATA_DIR);
 const settings = require('./src/settings').create(db, env);
+try { const c0 = settings.get(); if (c0.plateRereadDaily === 5 && c0.plateRereadBelow === 55) settings.update({ plateRereadDaily: 40, plateRereadBelow: 70 }); } catch {}   // 원본 조각 방식(수십 MB)이라 기준·한도를 올림
 const cfg = () => settings.get();
 // 실시간 스트림(SSE). 느린 클라이언트가 메모리를 잡아먹지 않도록 밀린 양이 1MB를 넘으면 끊는다(브라우저가 자동 재연결).
 const sse = new Set();
@@ -62,7 +63,7 @@ const frames = require('./src/frames').create({ env, cfg, log });
 const scene = require('./src/scene').create({ db, env, cfg, log, frames, alerts, broadcast, imageUrl: (ts) => (ts ? frames.signedPath(ts) : null) });
 const guard = { pending: true };
 const vision = require('./src/vision').create({ frameJobs: scene, db, env, cfg, log, alerts, broadcast,
-  clipFile: (n) => { const c = db.prepare('SELECT on_server FROM clips WHERE name = ?').get(n); const f = c?.on_server ? media.fileOf(n) : null; return f && fs.existsSync(f) ? f : null; } });
+  clipFile: (n) => { if (n.includes('~')) { const f = vision.cutPath(n); return f && fs.existsSync(f) ? f : null; } const c = db.prepare('SELECT on_server FROM clips WHERE name = ?').get(n); const f = c?.on_server ? media.fileOf(n) : null; return f && fs.existsSync(f) ? f : null; } });
 setTimeout(() => { try { vision.purgeOsd(cfg().plateOsdBand / 100); } catch (e) { log('OSD 번호판 정리 오류', e.message); } }, 5000);   // 화면 아래 글자로 잘못 읽은 기존 번호판
 const snaps = require('./src/snaps').create({ db, env, log });
 const evidence = require('./src/evidence').create({ db, cfg, alerts, log });
@@ -534,7 +535,7 @@ async function handleUpload(req, res, u, p) {
   if (!auth.agent(req)) { req.resume(); return json(res, 401, { error: 'unauthorized' }); }
   const name = u.searchParams.get('name') || '';
   const kind = u.searchParams.get('kind') || '';   // '' 원본 | lite 720p 경량본 | tl 타임랩스
-  const file = kind === 'lite' ? media.liteOf(name) : kind === 'tl' ? extras.tlFile(name) : kind === '' ? media.fileOf(name) : null;
+  const file = kind === 'lite' ? media.liteOf(name) : kind === 'tl' ? extras.tlFile(name) : kind === 'cut' ? vision.cutPath(name) : kind === '' ? media.fileOf(name) : null;
   if (!file) { req.resume(); return json(res, 400, { error: 'bad name' }); }
   if (kind === '' && db.prepare('SELECT tier FROM clips WHERE name = ?').get(name)?.tier) { req.resume(); return json(res, 200, { size: 0, done: true, tiered: true }); }   // 이미 옮겨 둔 원본
   if (kind === 'lite' && statOr(media.fileOf(name))) { req.resume(); return json(res, 200, { size: 0, done: true, original: true }); }   // 원본이 이미 있으면 경량본 불필요
@@ -599,6 +600,7 @@ async function handleUpload(req, res, u, p) {
   if (total && size >= total) {
     fs.renameSync(part, file);
     if (kind === 'tl') { extras.addTimelapse(name, size); return json(res, 200, { size, done: true }); }
+    if (kind === 'cut') { vision.queueCut(name); log('번호판 다시 읽기용 원본 조각', name, size); return json(res, 200, { size, done: true }); }   // 4K 원본 ±1.5초
     if (kind === 'lite') {
       media.registerLite(name, size); media.makePoster(name);
       log('경량본 완료', name, size);

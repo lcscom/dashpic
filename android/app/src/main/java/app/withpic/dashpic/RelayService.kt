@@ -527,6 +527,12 @@ class RelayService : Service() {
                 return if (name != null) JSONObject().put("ok", true).put("name", name)
                 else JSONObject().put("ok", false).put("error", "그 시각 원본이 대시캠에 없습니다(루프 녹화로 지워졌을 수 있음)")
             }
+            "cutAt" -> {     // 번호판 다시 읽기: 그 시각 4K 원본 ±1.5초만 잘라 올림
+                if (links.camHttp == null) return JSONObject().put("ok", false).put("error", "대시캠 Wi-Fi 미연결")
+                val name = clips.requestCut(o.optLong("ts"), o.optBoolean("rear"))
+                return if (name != null) JSONObject().put("ok", true).put("name", name)
+                else JSONObject().put("ok", false).put("error", "그 시각 원본이 대시캠에 없습니다(루프 녹화로 지워졌을 수 있음)")
+            }
             "upload" -> {
                 val a = o.optJSONArray("names") ?: org.json.JSONArray()
                 val n = clips.requestUpload((0 until a.length()).map { a.getString(it) })
