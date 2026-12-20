@@ -204,6 +204,12 @@ class Tunnel(
         if (o.has("bleWake")) prefs.bleWake = o.optBoolean("bleWake", true)
         if (o.has("bleWakeSteps")) o.optString("bleWakeSteps").take(4000).let { s -> if (s.isBlank() || BleLogic.parseOrNull(s) != null) { if (s != prefs.bleWakeSteps) Bus.log("블루투스 Wi-Fi 켜는 명령 갱신(${BleLogic.parseOrNull(s)?.size ?: 0}단계)"); prefs.bleWakeSteps = s } }
         if (o.has("bleName")) prefs.bleName = o.optString("bleName").take(200)
+        // 차 안 내부망 공유 (키는 서버 관리 → 외부 앱 연동의 공유 키)
+        if (o.has("lanShare")) prefs.lanShare = o.optBoolean("lanShare")
+        if (o.has("lanPort")) prefs.lanPort = o.optLong("lanPort", 8554).coerceIn(1024, 65535)
+        if (o.has("lanKey")) o.optString("lanKey").let { k -> if (k.isEmpty() || Regex("^[A-Za-z0-9_-]{16,80}$").matches(k)) prefs.lanKey = k }
+        o.optString("livePath").takeIf { Regex("^/[\\w./-]{0,99}$").matches(it) }?.let { prefs.lanFront = it } // 공유 주소 /front → 대시캠 경로 (서버의 전방·후방 경로와 같게)
+        o.optString("livePath2").takeIf { Regex("^/[\\w./-]{0,99}$").matches(it) }?.let { prefs.lanRear = it }
         o.optJSONObject("features")?.let { applyFeatures(it) }
         prefs.managed = true
         val after = listOf(prefs.uploadPolicy, prefs.dailyCapMb, prefs.uploadRearOnNormal, prefs.downloadNormal, prefs.maxLocalGb, prefs.phoneGps, prefs.telemetrySec, prefs.syncLatest, prefs.syncOriginal, prefs.syncRear, prefs.syncFront)

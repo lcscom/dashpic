@@ -3,9 +3,11 @@
 logLevel: info
 api: yes
 apiAddress: :9997
-# RTSP: 컨테이너 내부망에서만(포트를 호스트에 열지 않음) — hub가 1초 사진을 뜨려고 cam을 읽는다
+# RTSP: hub(1초 사진·외부 앱 MJPEG)가 cam·cam2 를 읽는다. 호스트 8554 로도 열림 → 내부망 다른 앱(VLC·NVR)이 '외부 앱 연동' 키로 읽기
+#  (UDP 포트를 열지 않으므로 TCP 로만 — 클라이언트가 UDP 를 먼저 시도해 늦게 붙는 일이 없게)
 rtsp: yes
 rtspAddress: :8554
+rtspTransports: [tcp]
 rtmp: no
 # WebRTC: 지연 1초 안쪽. 같은 망(또는 8189 포트 포워딩)에서만 영상이 이어진다 → 웹은 실패하면 HLS로 자동 전환
 webrtc: yes
@@ -22,15 +24,14 @@ hlsSegmentCount: 7
 hlsSegmentDuration: 1s
 hlsPartDuration: 200ms
 
-# 내부 네트워크 전용이므로 hub의 API 호출을 허용한다
-authInternalUsers:
-  - user: any
-    pass:
-    ips: []
-    permissions:
-      - action: read
-      - action: playback
-      - action: api
+# 인증: hub 가 판단 (src/ext.js mtxAuth) — 서버 안 컨테이너(hub)는 그대로, 밖(내부망 앱)은 외부 앱 연동이 켜져 있고
+#  허용 대역 + 사용자 dashpic / 비밀번호 = 공유 키 일 때 cam·cam2 읽기만. API(hub 가 경로를 바꿈)는 인증 제외(포트를 밖에 열지 않음)
+authMethod: http
+authHTTPAddress: http://hub:8080/internal/mtx-auth
+authHTTPExclude:
+  - action: api
+  - action: metrics
+  - action: pprof
 
 paths:
   cam:

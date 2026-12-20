@@ -31,6 +31,7 @@ mkdir -p "$T/hu" && run highlight-unit node --no-warnings test/highlight-unit.js
 mkdir -p "$T/mu" && run more-unit node --no-warnings test/more-unit.js "$T/mu"   # 추가 기능 10종
 run btsnoop-unit node --no-warnings test/btsnoop-unit.js   # 블루투스 켜는 명령 학습기
 mkdir -p "$T/m2u" && run more2-unit node --no-warnings test/more2-unit.js "$T/m2u"   # 추가 기능 10종(2)
+run ext-unit node --no-warnings test/ext-unit.js   # 외부 앱 연동(내부망): 키·대역·RTSP 인증·사진·MJPEG 공유
 mkdir -p "$T/entu" && run ent-unit node --no-warnings test/ent-unit.js "$T/entu"   # 엔터프라이즈 운영
 [ $FAIL = 0 ] || { echo "---- 실패한 묶음의 서버 로그(끝부분) ----"; tail -n 40 "$T"/*.log; }
 rm -rf "$T"

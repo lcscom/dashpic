@@ -143,6 +143,12 @@ class Prefs(ctx: Context) {
     // 블루투스로 대시캠 Wi-Fi 켜기(서버 관리 → 폰 동작에서 내려받음)
     var bleWake by bool("bleWake", true)
     var bleWakeSteps by str("bleWakeSteps", "")      // BleLogic.parse 형식(btsnoop 학습 결과)
+    // 차 안 내부망 공유(서버 관리 → 외부 앱 연동): 같은 핫스팟·와이파이의 다른 앱이 폰에서 바로 RTSP 로 전방·후방
+    var lanShare by bool("lanShare", false)
+    var lanPort by long("lanPort", 8554L)
+    var lanKey by str("lanKey", "")
+    var lanFront by str("lanFront", "/livestream/12")
+    var lanRear by str("lanRear", "/livestream/13")
     var bleName by str("bleName", "")                // 대시캠 블루투스 이름 규칙(정규식, 비우면 70mai/A810…)
     var bleAddr by str("bleAddr", "")                // 찾은 대시캠 블루투스 주소(자동 기록)
     var bleGatt by str("bleGatt", "")                // 마지막으로 훑은 GATT 목록(진단용)

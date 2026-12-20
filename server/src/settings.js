@@ -38,6 +38,8 @@ const DEFAULTS = {
     maxLocalGb: 20,
     phoneGps: true,
     telemetrySec: 10,
+    // 차 안 내부망 공유: 같은 핫스팟·와이파이의 다른 앱이 폰에서 바로 RTSP 로 전방·후방을 가져감(서버 안 거침, 키는 extKey)
+    lanShare: false, lanPort: 8554,
     // 블루투스로 대시캠 Wi-Fi 켜기: 폰이 블루투스로 대시캠에 붙으면(또는 Wi-Fi가 안 보이면 찾아서) 켜는 명령을 보냄
     bleWake: true,
     bleWakeSteps: '',        // 켜는 명령(관리 → 블루투스 Wi-Fi 켜기에서 btsnoop으로 학습). 비면 연결만 유지
@@ -77,6 +79,8 @@ const DEFAULTS = {
     },
   },
   scoreSpeedKmh: 110,   // 6 운전 점수의 과속 기준
+  // 외부 앱 연동(내부망 전용): 다른 앱·NVR·홈 어시스턴트가 전방·후방 라이브를 RTSP·HLS·MJPEG·JPEG 로 가져감 (src/ext.js)
+  extApi: false, extKey: '', extHost: '', extCidrs: '192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, fc00::/7', extRtsp: true, extMjpegFps: 5, extMaxWidth: 1280, extMaxClients: 8,
   sosNtfyUrl: '', sosNtfyToken: '', sosWebhookUrl: '',
   // 서버 운영
   backupDir: '/backup',   // compose가 호스트 /opt/dashpic/backup을 붙인다(NAS를 거기에 마운트하면 다른 디스크로). 쓸 수 없으면 데이터 폴더
@@ -148,6 +152,14 @@ function validate(s) {
     liveRecSide: s.liveRecSide === 'rear' ? 'rear' : 'front',
     liveRecOtherLite: s.liveRecOtherLite !== false,
     liveRecDays: int(s.liveRecDays ?? 14, 1, 3650, '서버 녹화 보존(일)'),
+    extApi: !!s.extApi,
+    extKey: (() => { const v = String(s.extKey ?? '').trim(); if (v && !/^[A-Za-z0-9_-]{16,80}$/.test(v)) throw new Error('외부 앱 키: 영문·숫자·_- 16~80자'); if (s.extApi && !v) throw new Error('외부 앱 연동을 켜려면 키가 필요합니다 (키 만들기)'); return v; })(),
+    extCidrs: (() => { const v = String(s.extCidrs ?? '').trim().slice(0, 2000); const net = require('net'); for (const raw of v.split(/[\s,]+/).filter(Boolean)) { const [ip, b] = raw.split('/'); const k = net.isIP(ip); if (!k || (b != null && !(Number.isInteger(+b) && +b >= 0 && +b <= (k === 4 ? 32 : 128)))) throw new Error('외부 앱 허용 대역 형식 오류: ' + raw); } return v; })(),
+    extHost: (() => { const v = String(s.extHost ?? '').trim().replace(/^https?:\/\//, '').replace(/\/.*$/, ''); if (v && !/^[\w.:[\]-]{1,100}$/.test(v)) throw new Error('서버 내부망 주소 형식 오류'); return v; })(),
+    extRtsp: s.extRtsp !== false,
+    extMjpegFps: int(s.extMjpegFps ?? 5, 1, 15, 'MJPEG 기본 fps'),
+    extMaxWidth: int(s.extMaxWidth ?? 1280, 320, 3840, '외부 앱 최대 가로(px)'),
+    extMaxClients: int(s.extMaxClients ?? 8, 1, 50, 'MJPEG 동시 시청'),
     liveRecMaxGb: int(s.liveRecMaxGb ?? 200, 0, 100000, '서버 녹화 용량 상한(GB)'),
     vision: s.vision !== false,
     visionFps: int(s.visionFps ?? 2, 1, 10, '인식 프레임(초당)'),
@@ -228,6 +240,8 @@ function validate(s) {
       bleWakeSteps: require('./btsnoop').validateSteps(s.phone.bleWakeSteps ?? ''),
       bleName: (() => { const v = String(s.phone.bleName ?? '').trim().slice(0, 200); if (v) { try { new RegExp(v, 'i'); } catch { throw new Error('블루투스 이름 규칙(정규식) 오류'); } } return v; })(),
       telemetrySec: int(s.phone.telemetrySec, 3, 600, '대시캠 상태 주기(초)'),
+      lanShare: (() => { if (s.phone.lanShare && !String(s.extKey ?? '').trim()) throw new Error('폰 내부망 공유를 켜려면 외부 앱 키가 필요합니다 (키 만들기)'); return !!s.phone.lanShare; })(),
+      lanPort: int(s.phone.lanPort ?? 8554, 1024, 65535, '폰 내부망 공유 포트'),
       features: (() => {
         const f = s.phone.features || {};
         const raw = (v, re) => { v = String(v ?? '').trim(); if (v && !re.test(v)) throw new Error('주차 감도·차단 전압: 숫자(또는 비움)'); return v; };

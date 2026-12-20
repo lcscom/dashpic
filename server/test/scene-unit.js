@@ -20,7 +20,7 @@ const put = (ts) => { const f = frames.fileOf(ts); fs.mkdirSync(path.dirname(f),
 const gps = (ts, kmh) => db.prepare("INSERT INTO gps (ts, src, fix, lat, lon, kmh) VALUES (?, 'cam', 1, 37.5, 127, ?)").run(ts, kmh);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 (async () => {
-  const M0 = Math.floor((T - 3600) / 60);         // 1시간 전 분부터
+  const M0 = Math.floor((T - 3600) / 3600) * 60;  // 1시간 전의 정시부터 (분 위치에 따라 시간대 집계가 두 시간으로 갈리지 않게)
   for (let s = M0 * 60; s < M0 * 60 + 180; s++) put(s);
   gps(M0 * 60, 0); gps(M0 * 60 + 60, 0); gps(M0 * 60 + 120, 0);
   // 대기열: 사진이 있는 끝난 10초 구간만

@@ -1060,6 +1060,14 @@ body.saving main { padding-bottom:120px; }
           </div>
         </section>
 
+        <section class="card as" id="secExt" data-ic="link" data-nav="외부 앱 연동">
+          <button class="as-h" aria-expanded="false"><span class="as-ic"><i data-ic="link"></i></span><span class="as-t">외부 앱 연동 (내부망)<small>다른 앱·NVR·홈 어시스턴트·VLC 가 전방·후방 라이브를 RTSP·HLS·MJPEG·사진으로</small></span><span class="as-chev"><i data-ic="chevDown"></i></span></button>
+          <div class="as-b"><div class="form"></div>
+            <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn" id="extKeyBtn" type="button">키 만들기 · 바꾸기</button><button class="btn ghost" id="extCopy" type="button">주소 모두 복사</button></div>
+            <div class="kv sub" id="extInfo"></div>
+          </div>
+        </section>
+
         <section class="card as" id="secRetain" data-ic="archive" data-nav="보존">
           <button class="as-h" aria-expanded="false"><span class="as-ic"><i data-ic="archive"></i></span><span class="as-t">보존<small>클립·위치 기록 보존 기간과 용량</small></span><span class="as-chev"><i data-ic="chevDown"></i></span></button>
           <div class="as-b"><div class="form"></div><div class="kv sub" id="srv"></div></div>
@@ -3252,6 +3260,18 @@ const SECTIONS = {
     ['watchNtfyUrl', '서버 불통 알림 ntfy 주소(선택)', 'text', null, '공개 ntfy.sh 등 서버와 다른 곳에 있어야 합니다(같은 VM의 ntfy면 함께 죽음).', { url:true }],
     ['watchNtfyToken', '서버 불통 알림 ntfy 토큰(선택)', 'text'],
   ],
+  secExt: [
+    ['extApi', '서버 내부망 API 켜기', 'bool', null, '서버 VM 과 같은 내부망(집·랩)의 다른 앱이 키로 가져갑니다. 공개 주소(Cloudflare)로 들어온 요청은 항상 거절합니다.'],
+    ['extKey', '공유 키', 'text', null, '주소에 들어가는 비밀 값(영문·숫자 16자 이상). 아래 \'키 만들기\'로 만들고, 새어 나가면 바꾸세요(예전 키로 보던 앱은 바로 끊김).', { re:/^([A-Za-z0-9_-]{16,80})?$/, msg:'영문·숫자·_- 16~80자' }],
+    ['extHost', '서버 VM 내부망 주소(안내용)', 'text', null, '아래 주소 예시에 쓰입니다. 예: 192.168.0.20'],
+    ['extCidrs', '허용 대역', 'text', null, '이 대역에서 온 요청만 받습니다(쉼표로). 기본: 사설망 전체. 예: 192.168.0.0/24'],
+    ['extRtsp', 'RTSP 열기 (포트 8554)', 'bool', null, '가장 가볍고 지연이 짧습니다(원본 그대로, 변환 없음). 사용자 dashpic · 비밀번호 = 공유 키. TCP 로만.'],
+    ['extMjpegFps', 'MJPEG 기본 fps', 'number', null, '주소에 ?fps= 로 바꿀 수 있습니다(1~15). 같은 화면·크기·fps 를 여럿이 봐도 변환은 한 번.', { min:1, max:15 }],
+    ['extMaxWidth', '사진·MJPEG 최대 가로 (px)', 'number', null, '?w= 로 줄일 수 있습니다.', { min:320, max:3840 }],
+    ['extMaxClients', 'MJPEG 동시 시청 상한', 'number', null, null, { min:1, max:50 }],
+    ['phone.lanShare', '차 안 폰에서 바로 공유 (RTSP)', 'bool', null, '같은 핫스팟·와이파이의 다른 기기가 폰에서 바로 가져갑니다(서버·LTE 안 거침, 같은 키). 주소는 폰 앱 설정에 나옵니다.'],
+    ['phone.lanPort', '폰 공유 포트', 'number', null, null, { min:1024, max:65535 }],
+  ],
   secRetain: [
     ['retainDaysNormal', '일반 클립 보존 (일)', 'number', null, null, { min:1, max:3650 }], ['retainDaysEvent', '충격·주차 클립 보존 (일)', 'number', null, null, { min:1, max:3650 }],
     ['retainDaysGps', '위치 기록 보존 (일)', 'number', null, null, { min:1, max:36500 }], ['maxClipsGb', '클립 전체 용량 상한 (GB, 0=무제한)', 'number', null, null, { min:0, max:100000 }],
@@ -3376,8 +3396,30 @@ function renderForms() {
       return `<div class="f" data-f="${name}"><div><label for="${name}">${label}</label>${hint ? `<div class="f-h" id="${name}-h">${hint}</div>` : ''}<div class="f-e" id="${name}-e"></div></div>${input}</div>`;
     }).join('');
   }
-  formsReady = true; updateSaveBar();
+  formsReady = true; updateSaveBar(); renderExt();
 }
+// 외부 앱 연동: 쓸 수 있는 주소 안내 (저장된 설정 기준)
+function extUrls() {
+  const c = adminCfg || {}, key = c.extKey || '<키>', host = (c.extHost || '<서버 내부망 IP>').replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  const base = `http://${host}${/:\d+$/.test(host) ? '' : ':8080'}/ext/${key}`, h = host.replace(/:\d+$/, '');
+  const L = [['목록·상태', `${base}/streams.json`], ['전방 사진', `${base}/front.jpg`], ['후방 사진', `${base}/rear.jpg`], ['전방 MJPEG', `${base}/front.mjpg?fps=${c.extMjpegFps || 5}`], ['후방 MJPEG', `${base}/rear.mjpg`],
+    ['전방 HLS', `${base}/hls/front/index.m3u8`], ['후방 HLS', `${base}/hls/rear/index.m3u8`], ['상태(GPS·속도)', `${base}/state.json`]];
+  if (c.extRtsp) L.push(['전방 RTSP', `rtsp://dashpic:${key}@${h}:8554/cam`], ['후방 RTSP', `rtsp://dashpic:${key}@${h}:8554/cam2`]);
+  if (c.phone?.lanShare) L.push(['차 안 폰 RTSP', `rtsp://dashpic:${key}@<폰 핫스팟 IP>:${c.phone.lanPort || 8554}/front · /rear`]);
+  return L;
+}
+function renderExt() {
+  const box = $('extInfo'); if (!box || !adminCfg) return;
+  const on = adminCfg.extApi || adminCfg.phone?.lanShare;
+  box.innerHTML = (on ? '' : '<div class="f-h">켜고 저장하면 아래 주소를 쓸 수 있습니다.</div>') + extUrls().map(([k, v]) => `<div><span>${esc(k)}</span><code style="word-break:break-all;user-select:all">${esc(v)}</code></div>`).join('')
+    + '<div class="f-h">A810 은 라이브를 한 번에 한 화면만 내보냅니다 — 전방·후방을 동시에 보면 한쪽이 끊길 수 있어요. 서버 RTSP 는 VM 의 8554 포트가 내부망에 열려 있어야 합니다(도커가 엶).</div>';
+}
+$('extKeyBtn').onclick = async () => {
+  if (adminCfg?.extKey && !confirm('키를 바꾸면 지금 키로 보던 앱·NVR 이 모두 끊깁니다. 바꿀까요?')) return;
+  const r = await api('/api/admin/ext/key', { method:'POST' }).catch(() => null);
+  if (r?.settings) { adminCfg = r.settings; renderForms(); toast({ level:'info', title:'새 키를 만들었어요', detail:'앱에 새 주소를 넣어 주세요' }); }
+};
+$('extCopy').onclick = () => { navigator.clipboard?.writeText(extUrls().map(([k, v]) => `${k}: ${v}`).join('\n')).then(() => toast({ level:'info', title:'주소를 복사했어요' }), () => {}); };
 function updateSaveBar() {
   if (!formsReady || !adminCfg) { $('saveBar').hidden = true; return; }
   const dirty = FIELDS.filter(isDirty), bad = FIELDS.filter((fd) => !checkField(fd));

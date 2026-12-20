@@ -109,10 +109,16 @@ function create(ctx) {
       if (req.method === 'PUT') {
         const patch = await readJson(req, 65536);
         req.auditDetail = '설정 변경: ' + Object.keys(patch || {}).map((k) => (k === 'phone' && patch.phone && typeof patch.phone === 'object' ? 'phone.' + Object.keys(patch.phone).join('·phone.') : k)).join(', ').slice(0, 280);
+        // 외부 앱 연동을 처음 켜면 키를 저절로 만듦
+        if (patch && (patch.extApi || patch.phone?.lanShare) && !cfg().extKey && !patch.extKey) patch.extKey = require('crypto').randomBytes(24).toString('base64url');
         try { if ('adminIpAllow' in (patch || {})) ctx.ent.checkSelfLock(patch.adminIpAllow, ctx.auth.ip(req)); return json(res, 200, { settings: settings.update(patch) }); }
         catch (e) { return json(res, 400, { error: e.message }); }
       }
       return json(res, 405, {});
+    }
+    if (p === '/api/admin/ext/key' && req.method === 'POST') { // 외부 앱 공유 키 새로 (예전 키는 바로 무효)
+      req.auditDetail = '외부 앱 키 새로 만듦';
+      return json(res, 200, { settings: settings.update({ extKey: require('crypto').randomBytes(24).toString('base64url') }) });
     }
     if (p === '/api/admin/token' && req.method === 'POST') {
       // handoff(기본): 새 토큰을 연결된 폰에 넘기고 이전 토큰은 폰이 받았다고 알리거나 유예 시간이 지나면 폐기(QR 다시 안 찍어도 됨)

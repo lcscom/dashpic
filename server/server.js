@@ -60,6 +60,8 @@ const tiles = require('./src/tiles').create({ env, cfg, log, version: PKG.versio
 const garage = env.BASE_PATH ? null : require('./src/garage').create({ db, env, cfg, control, log });
 const mediamtx = require('./src/mediamtx').create({ env, log });
 const frames = require('./src/frames').create({ env, cfg, log });
+// 외부 앱 연동(내부망 전용 — RTSP·HLS·MJPEG·JPEG). snapshot 은 아래에서 정의되는 함수라 늦게 부름
+const extApi = require('./src/ext').create({ cfg, env, log, frames, snapshot: () => snapshot() });
 const scene = require('./src/scene').create({ db, env, cfg, log, frames, alerts, broadcast, imageUrl: (ts) => (ts ? frames.signedPath(ts) : null) });
 const guard = { pending: true };
 const ent = require('./src/ent').create({ db, cfg, settings, log, alerts, guard });   // 감사 로그·API 토큰·지표·채팅 알림·IP 허용·가용성·법적 보존·공지
@@ -170,10 +172,10 @@ function sendConfig() {
   // A810 라이브는 한 화면만 → 녹화하지 않는 반대쪽(보통 후방)은 폰이 대시캠 원본을 720p 경량본으로 줄여 최신부터 올림
   const other = s.liveRecOtherLite, rearOther = s.liveRecSide !== 'rear';
   const recMode = s.liveRec ? { uploadPolicy: 'none', syncLatest: other, syncOriginal: false, syncRear: other && rearOther, syncFront: other && !rearOther, serverRec: true } : { serverRec: false, syncFront: true };
-  agentSend({ t: 'config', ...s.phone, ...recMode,
+  agentSend({ t: 'config', ...s.phone, ...recMode, lanKey: s.phone.lanShare ? s.extKey : '', // 차 안 내부망 공유 키(관리 → 외부 앱 연동)
     // 5차 3 서버 장애 감시: 서버가 닿지 않으면 폰이 직접 알릴 곳(관리 → 알림의 ntfy와 같거나 따로)
     watchNtfy: s.watchNtfyUrl || s.ntfyUrl || '', watchNtfyToken: s.watchNtfyUrl ? s.watchNtfyToken : s.ntfyToken, watchAfterMin: s.watchAfterMin,
-    features: { ...f, quietZones: zones, profiles: JSON.stringify(profiles), homeZones: homes }, livePath: s.livePath, publicUrl: s.publicUrl });
+    features: { ...f, quietZones: zones, profiles: JSON.stringify(profiles), homeZones: homes }, livePath: s.livePath, livePath2: s.livePath2, publicUrl: s.publicUrl });
 }
 
 // ---------- 원격 명령 ----------
@@ -722,6 +724,14 @@ const server = http.createServer(async (req, res) => {
     // 지도 타일(API 키 없음, OSM을 서버가 중계·캐시) — 공유 링크 화면도 쓰므로 로그인 없이
     if (p.startsWith('/tiles/') && req.method === 'GET') return await tiles.handle(req, res, p);
     if (p.startsWith('/fimg/') && req.method === 'GET') { const f = frames.verifySigned(p); return f ? serveFile(req, res, f, 'private, max-age=3600') : json(res, 404, {}); }
+    // 외부 앱 연동: 내부망 + 공유 키 (로그인 없이 — 다른 앱·NVR 이 그대로 씀)
+    if (p === '/ext' || p.startsWith('/ext/')) { if (await extApi.handle(req, res, p, u, { json, http, pipeline })) return; }
+    // mediamtx 의 RTSP 인증 질문 — 서버 안의 컨테이너에서만
+    if (p === '/internal/mtx-auth' && req.method === 'POST') {
+      if (!extApi.internalIp(req.socket.remoteAddress)) return json(res, 403, {});
+      const o = await body(req, 8192).then((b) => JSON.parse(b)).catch(() => ({}));
+      res.writeHead(extApi.mtxAuth(o) ? 200 : 401); return res.end();
+    }
     // 인식 작업자(vision 컨테이너) 전용: 세션 대신 데이터 폴더의 비밀 값
     if (p.startsWith('/internal/vision/')) {
       if (!vision.checkToken(req.headers['x-vision-token'])) return json(res, 401, { error: 'token' });
@@ -1101,6 +1111,7 @@ const timers = [
 let stopping = false;
 function shutdown(sig) {
   try { frames.stop(); } catch {}
+  try { extApi.close(); } catch {}
   if (stopping) return;
   stopping = true;
   log('종료 신호', sig, '— 연결 정리 후 종료');

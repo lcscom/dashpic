@@ -184,7 +184,15 @@ function create({ env, cfg, log, now = () => Math.floor(Date.now() / 1000), spaw
     return { active: want, running: !!proc, lastAgo: last, error: lastErr, stalls, restarts, ...usage() };
   }
 
-  return { keepRange, keptList, keptFile, dropKept, dropOldestHour, signedPath, verifySigned, setActive, list, fileOf, urlOf, resolve, day, retention, status, moveCur, stop: () => { want = false; stop(); clearInterval(mover); } };
+  /** 가장 최근 1초 사진 (maxAgeMs 안이면 Buffer, 아니면 null) — 외부 앱 사진 주소가 씀 */
+  function latest(maxAgeMs = 3000) {
+    const t = now(); let best = 0, bestP = '';
+    const scan = (d, skipNow) => { let ns; try { ns = fs.readdirSync(d); } catch { return; } for (const n of ns) { const m = FILE_RE.exec(n); if (!m) continue; const ts = +m[1]; if (skipNow && t - ts < 1) continue; if (ts > best) { best = ts; bestP = path.join(d, n); } } };
+    scan(path.join(root, 'cur'), true); scan(dirOf(t), false);
+    if (!best || (t - best) * 1000 > maxAgeMs + 1000) return null;
+    try { return fs.readFileSync(bestP); } catch { return null; }
+  }
+  return { keepRange, keptList, keptFile, dropKept, dropOldestHour, signedPath, verifySigned, setActive, list, fileOf, urlOf, resolve, day, retention, status, moveCur, latest, stop: () => { want = false; stop(); clearInterval(mover); } };
 }
 
 module.exports = { create };

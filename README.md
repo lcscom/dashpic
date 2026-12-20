@@ -137,6 +137,24 @@ A810은 Novatek NT98529 기반이고, 공개 자료만으로는 아래 항목이
 | `GET /api/push/key` · `POST /api/push/subscribe` `/api/push/unsubscribe` `/api/push/test` · `GET /sw.js` | 세션(sw.js는 없음) | 브라우저 웹 푸시 |
 | `GET /hls/{cam,cam2}/index.m3u8` · `POST/PATCH/DELETE /webrtc/{cam,cam2}/whep` | 세션 | 라이브(저지연 HLS · WebRTC 신호) |
 
+## 4-1. 외부 앱 연동 (내부망) — 다른 앱이 전방·후방 라이브를 가져가기
+
+관리 → **외부 앱 연동**에서 켜면 키가 저절로 만들어집니다(바꾸기 버튼 있음). 공개 주소(Cloudflare)로 들어온 요청은 항상 거절하고, 허용 대역(기본 사설망)에서 온 것만 받습니다.
+
+| 어디서 | 형식 | 주소 | 비고 |
+|---|---|---|---|
+| 집·랩 내부망 (서버 VM) | RTSP | `rtsp://dashpic:<키>@<VM IP>:8554/cam` (전방) · `/cam2` (후방) | 원본 그대로·변환 없음·지연 최소. TCP 만(UDP 요청은 곧바로 TCP 로) |
+| | 저지연 HLS | `http://<VM IP>:8080/ext/<키>/hls/front/index.m3u8` · `rear` | 브라우저·TV 앱 |
+| | MJPEG | `http://<VM IP>:8080/ext/<키>/front.mjpg?fps=5&w=1280` · `rear.mjpg` | `<img src>` 로 바로. 같은 화면·크기·fps 는 여럿이 봐도 변환 한 번 |
+| | JPEG 한 장 | `http://<VM IP>:8080/ext/<키>/front.jpg` · `rear.jpg` (`?w=`) | 전방은 1초 사진의 원본 크기 최신 장을 바로 |
+| | 목록·상태 | `…/ext/<키>/streams.json` · `state.json`(GPS·속도) | |
+| 차 안 (같은 핫스팟·와이파이) | RTSP | `rtsp://dashpic:<키>@<폰 IP>:8554/front` · `/rear` (비밀번호 칸이 없으면 `rtsp://<폰 IP>:8554/<키>/front`) | 폰이 대시캠 RTSP 를 그대로 넘김 — 서버·LTE 안 거침. 관리 → 외부 앱 연동의 '차 안 폰에서 바로 공유' |
+
+- 알고리즘: MJPEG·사진은 서버가 화면·크기·fps 별로 ffmpeg 하나만 돌려 여러 앱에 나눠 줌, 느린 앱은 그 장만 건너뜀(소켓 1MB 넘게 밀리면), 아무도 안 보면 15초 뒤 끔, 끊기면 1~30초 간격으로 다시, 변환기 4개·동시 시청 상한(설정). 사진은 돌고 있는 변환기의 최신 장(2초 이내) → 1초 사진(전방, 3초 이내) → 1fps 변환기를 잠깐 켜 첫 장 순.
+- RTSP 인증은 mediamtx 가 `authMethod: http` 로 허브(`/internal/mtx-auth`)에 물어봄: 서버 안 컨테이너는 그대로, 밖은 켜짐 + 허용 대역 + 키 + cam·cam2 읽기만(녹화 재생·올리기 없음).
+- 폰 공유는 키가 맞기 전엔 대시캠에 한 바이트도 보내지 않고(401), 사설·링크로컬·폰 자신 주소에서 온 연결만, 동시 4개.
+- **A810 은 라이브를 한 번에 한 화면만** 내보냅니다 — 전방·후방을 동시에 열면 한쪽이 끊길 수 있습니다(서버 상시 녹화 중인 쪽이 우선).
+
 ## 5. 개발·테스트
 
 ```bash

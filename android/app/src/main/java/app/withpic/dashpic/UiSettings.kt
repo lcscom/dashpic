@@ -103,6 +103,17 @@ internal fun SettingsScreen(prefs: Prefs, pad: PaddingValues) {
                     Hint(if (prefs.agentToken.isBlank()) "아직 서버 토큰이 없습니다." else "토큰이 저장되어 있습니다. 바꾸면 저장 후 다시 연결합니다.")
                 }
             }
+            if (prefs.lanShare) item {
+                Panel("차 안 내부망 공유", trailing = { Tag(if (LanShare.clients > 0) "보는 중 ${LanShare.clients}" else "켜짐", c.accent) }) {
+                    Hint("같은 핫스팟·와이파이의 다른 앱(VLC·NVR 등)이 이 폰에서 바로 가져갑니다. 서버·LTE 를 거치지 않고 변환도 없습니다. 끄고 켜기·키는 웹 관리 → 외부 앱 연동.")
+                    val ips = LanShare.localAddrs().ifEmpty { listOf("<폰 IP>") }
+                    for (ip in ips) {
+                        Kv("전방", "rtsp://dashpic:<키>@${ip}:${prefs.lanPort}/front")
+                        Kv("후방", "rtsp://dashpic:<키>@${ip}:${prefs.lanPort}/rear")
+                    }
+                    Hint("비밀번호 칸이 없는 앱은 rtsp://${ips.first()}:${prefs.lanPort}/<키>/front 처럼 주소에 키를 넣으세요. A810 은 한 번에 한 화면만 내보내 전방·후방을 함께 열면 한쪽이 끊길 수 있어요.")
+                }
+            }
             if (prefs.managed) item {
                 Panel("업로드·저장·GPS", trailing = { Tag("서버 관리", c.accent) }) {
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.accent.copy(alpha = .10f)).padding(12.dp),
