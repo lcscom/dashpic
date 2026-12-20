@@ -63,5 +63,19 @@ const ent = require('../src/ent').create({ db, cfg, settings, log: () => {}, gua
   // 10 공지
   assert.strictEqual(ent.banner(), null); ent.setBanner({ text: '점검', level: 'warn', hours: 2 }); assert.strictEqual(ent.banner().level, 'warn');
   T += 3 * 3600; assert.strictEqual(ent.banner(), null, '시간 지나면 내려감'); ent.setBanner({ text: '' });
+  // 알림: 방해 금지 시간(긴급 제외) · 종류별 끄기 — 기록은 남고 바깥 전송만 멈춤
+  const pushed = [];
+  const alerts = require('../src/alerts').create({ db, broadcast: () => {}, cfg, log: () => {} });
+  alerts.addSink(async (a) => { pushed.push(a.title); return []; });
+  settings.update({ quietFrom: '23:00', quietTo: '07:00', chatHookUrl: '' });
+  const at = (hm) => Date.parse(`2027-01-05T${hm}:00+09:00`) / 1000;
+  let row = alerts.raise({ type: 'parkscene', level: 'warn', title: '밤 움직임', ts: at('02:10'), dedupe: 0 }); assert.strictEqual(row.held, '방해 금지 시간');
+  row = alerts.raise({ type: 'parkimpact', level: 'critical', title: '밤 충격', ts: at('02:11'), dedupe: 0 }); assert(!row.held, '긴급은 보냄');
+  row = alerts.raise({ type: 'parkscene', level: 'warn', title: '낮 움직임', ts: at('12:00'), dedupe: 0 }); assert(!row.held);
+  settings.update({ quietFrom: '', quietTo: '' }); alerts.mute('parkscene', 2); row = alerts.raise({ type: 'parkscene', level: 'warn', title: '끈 동안', dedupe: 0 }); assert.strictEqual(row.held, '이 종류 알림 끔');
+  assert(alerts.mutes().parkscene > 0);
+  alerts.mute('parkscene', 0); assert.deepStrictEqual(alerts.mutes(), {});
+  await new Promise((ok) => setTimeout(ok, 50)); assert.deepStrictEqual(pushed.sort(), ['낮 움직임', '밤 충격'].sort(), JSON.stringify(pushed));
+  assert.throws(() => settings.update({ quietFrom: '25:00' }), /HH:MM/);
   console.log('ENT UNIT PASS'); process.exit(0);
 })().catch((e) => { console.error('ENT UNIT FAIL', e); process.exit(1); });

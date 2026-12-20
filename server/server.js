@@ -890,7 +890,21 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/trips') {
       const [a, b] = dayRange(dayParam(u.searchParams.get('day')) || kstDay(now()));
-      return json(res, 200, journal.decorate(db.prepare('SELECT * FROM trips WHERE start_ts >= ? AND start_ts < ? ORDER BY start_ts DESC').all(a, b)));
+      const list = journal.decorate(db.prepare('SELECT * FROM trips WHERE start_ts >= ? AND start_ts < ? ORDER BY start_ts DESC').all(a, b));
+      // 목록 카드용 작은 경로(최대 40점) — 지도 없이도 어느 길이었는지 보이게
+      const q = db.prepare("SELECT lat, lon FROM gps WHERE fix = 1 AND src = 'cam' AND ts >= ? AND ts <= ? ORDER BY ts");
+      for (const t of list.slice(0, 60)) { const pts = q.all(t.start_ts, t.end_ts || now()); const st = Math.max(1, Math.ceil(pts.length / 40)); t.thumb = pts.filter((_, i) => i % st === 0 || i === pts.length - 1).map((g) => [+g.lat.toFixed(5), +g.lon.toFixed(5)]); }
+      return json(res, 200, list);
+    }
+    if (p === '/api/trips/near') {   // 시뮬레이터에서 이전·다음 주행으로
+      const ts = num(u.searchParams.get('ts')) || now();
+      const prev = db.prepare('SELECT id, start_ts, end_ts FROM trips WHERE start_ts < ? ORDER BY start_ts DESC LIMIT 1').get(ts - 60);
+      const next = db.prepare('SELECT id, start_ts, end_ts FROM trips WHERE start_ts > ? ORDER BY start_ts ASC LIMIT 1').get(ts + 60);
+      return json(res, 200, { prev: prev || null, next: next || null });
+    }
+    if (p === '/api/alerts/mute') {
+      if (req.method === 'GET') return json(res, 200, { mutes: alerts.mutes(), quiet: { from: cfg().quietFrom, to: cfg().quietTo } });
+      if (req.method === 'POST' && sess.role === 'admin') { const o = await readJson(req, 512); try { return json(res, 200, { mutes: alerts.mute(o.type, +o.hours || 0) }); } catch (e) { return json(res, 400, { error: e.message }); } }
     }
     if (p === '/api/track') {
       let from = num(u.searchParams.get('from')), to = num(u.searchParams.get('to'));

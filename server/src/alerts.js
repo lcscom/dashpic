@@ -56,11 +56,33 @@ function create({ db, broadcast, cfg, log }) {
     const row = { id: Number(r.lastInsertRowid), ts, type: String(a.type), level, title, detail, lat: fin(a.lat), lon: fin(a.lon), clip: a.clip ? String(a.clip).slice(0, 64) : null };
     broadcast({ t: 'alert', ...row });
     log('알림', row.level, row.title, row.detail || '');
-    if (!a.silent) push(row).catch(() => {});
+    const why = a.silent ? null : held(row);
+    if (why) row.held = why;
+    else if (!a.silent) push(row).catch(() => {});
     return row;
   }
+  /** 바깥으로 보내지 않을 이유: 방해 금지 시간(긴급은 예외) · 이 종류 잠시 끔 — 기록·화면 알림은 그대로 */
+  function held(row) {
+    const c = cfg(), t = row.ts;
+    const mute = db.kv.get('alertMute') || {}, m = mute[row.type];
+    if (m && (m === -1 || m > t)) return '이 종류 알림 끔';
+    if (row.level !== 'critical' && c.quietFrom && c.quietTo) {
+      const hm = new Date((t + 9 * 3600) * 1000).toISOString().slice(11, 16);
+      const inQ = c.quietFrom <= c.quietTo ? hm >= c.quietFrom && hm < c.quietTo : hm >= c.quietFrom || hm < c.quietTo;
+      if (inQ) return '방해 금지 시간';
+    }
+    return null;
+  }
+  /** 종류별 알림 끄기: hours>0 그 시간만, -1 계속, 0 다시 켬 */
+  function mute(type, hours) {
+    type = String(type || '').slice(0, 40); if (!type) throw new Error('알림 종류가 필요합니다');
+    const m = db.kv.get('alertMute') || {};
+    if (!hours) delete m[type]; else m[type] = hours === -1 ? -1 : now() + Math.min(24 * 365, Math.max(1, +hours)) * 3600;
+    db.kv.set('alertMute', m); return mutes();
+  }
+  const mutes = () => { const t = now(); return Object.fromEntries(Object.entries(db.kv.get('alertMute') || {}).filter(([, v]) => v === -1 || v > t)); };
 
-  return { raise, addSink: (f) => sinks.push(f), test: (row) => push({ id: 0, ts: Math.floor(Date.now() / 1000), type: 'test', level: 'warn', title: '대시픽 테스트 알림', detail: '알림 설정이 정상입니다', ...row }) };
+  return { raise, held, mute, mutes, addSink: (f) => sinks.push(f), test: (row) => push({ id: 0, ts: Math.floor(Date.now() / 1000), type: 'test', level: 'warn', title: '대시픽 테스트 알림', detail: '알림 설정이 정상입니다', ...row }) };
 }
 
 module.exports = { create };

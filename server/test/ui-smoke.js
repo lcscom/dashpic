@@ -151,6 +151,14 @@ const post = (p, body, type) => new Promise((ok, no) => { const r = http.request
     await page.click('#srRes .srr'); await sleep(900);
     assert(await page.evaluate(() => $('sim').classList.contains('on') && !$('sPkg').hidden), '검색 → 시뮬레이터(증거로 보존 버튼)');
     await page.evaluate(() => closeSim()); await page.fill('#srQ', '');
+    // 빠른 이동(Ctrl+K): 메뉴·날짜
+    await page.keyboard.press('Control+k'); await sleep(300);
+    assert(await page.$eval('#cmdk', (e) => e.classList.contains('on')), 'Ctrl+K 열림');
+    await page.fill('#cmdkQ', '어제'); await sleep(300);
+    assert(await page.$eval('#cmdkR', (e) => e.textContent.includes('주행 기록 보기')), '날짜 해석');
+    await page.fill('#cmdkQ', '알림'); await sleep(300); await page.keyboard.press('Enter'); await sleep(500);
+    assert(await page.evaluate(() => tab === 'alerts' && !$('cmdk').classList.contains('on')), 'Enter로 이동');
+    await sleep(800); assert(await page.$eval('#alerts', (e) => !e.querySelector('.al') || !!e.querySelector('[data-sim]')), '알림마다 그때 영상');
     // 주행 탭: 운전 점수 그래프(30칸)
     await page.evaluate(() => document.querySelector('[data-tab="trips"]').click()); await sleep(900);
     assert(await page.$eval('#scoreChart', (e) => e.children.length === 30), '운전 점수 30일');

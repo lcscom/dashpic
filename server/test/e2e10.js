@@ -400,6 +400,14 @@ const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch 
     r = await req(A, 'GET', '/api/admin/tokens'); for (const t of r.json.tokens) await req(A, 'DELETE', '/api/admin/tokens?id=' + t.id);
     r = await req(A, 'GET', '/api/state', TK(rt)); assert.strictEqual(r.code, 401, '폐기 뒤 막힘');
     console.log('OK 엔터프라이즈(API 토큰 범위·/metrics·감사 로그·CSV·IP 자기 잠금 방지·설정 백업/복원·법적 보존·공지·가용성)');
+    // 체감 기능: 주행 카드 경로·이전/다음 주행·알림 끄기
+    r = await req(A, 'GET', '/api/trips/near?ts=' + t9); assert.strictEqual(r.code, 200); assert('prev' in r.json && 'next' in r.json);
+    r = await req(A, 'GET', '/api/trips?day=' + new Date((t9 + 9 * 3600) * 1000).toISOString().slice(0, 10)); assert(Array.isArray(r.json));
+    r = await req(A, 'POST', '/api/alerts/mute', jsonb({ type: 'parkscene', hours: 3 })); assert(r.json.mutes.parkscene > t9);
+    r = await req(A, 'GET', '/api/alerts/mute'); assert(r.json.mutes.parkscene); await req(A, 'POST', '/api/alerts/mute', jsonb({ type: 'parkscene', hours: 0 }));
+    r = await req(A, 'PUT', '/api/admin/settings', jsonb({ quietFrom: '23:00', quietTo: '07:00' })); assert.strictEqual(r.code, 200);
+    r = await req(A, 'PUT', '/api/admin/settings', jsonb({ quietFrom: '', quietTo: '' }));
+    console.log('OK 체감 기능 API(이전·다음 주행·알림 끄기·방해 금지)');
     // 설정으로 끄면 녹화 멈춤, 대시캠 끊겨도 멈춤
     send({ t: 'cam', online: false });
     assert(await until(async () => mtxLog.filter((x) => /cam$/.test(x.url)).pop().body.record === false, 15000), '대시캠 끊기면 녹화 멈춤');

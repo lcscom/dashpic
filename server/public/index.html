@@ -69,6 +69,15 @@
 .opb { padding:8px 16px; font-size:13px; font-weight:600; text-align:center; } .opb-info { background:#dbeafe; color:#1e3a8a; } .opb-warn { background:#fef3c7; color:#78350f; } .opb-critical { background:#fee2e2; color:#7f1d1d; }
 .ent table { width:100%; border-collapse:collapse; font-size:12px; } .ent th, .ent td { text-align:left; padding:5px 6px; border-bottom:1px solid var(--line); vertical-align:top; } .ent td.mono { font-family:ui-monospace,monospace; word-break:break-all; }
 .ent .avc { display:inline-block; width:12px; height:12px; border-radius:2px; margin-right:1px; } .ent h3 { font-size:14px; margin:16px 0 6px; }
+.al-n { display:inline-block; min-width:22px; padding:0 6px; margin-left:6px; border-radius:99px; background:var(--s3); font-size:11px; font-weight:700; text-align:center; }
+.al-sub { padding-left:42px; } .al-acts { display:flex; gap:4px; margin-top:4px; } .al-acts .btn { height:24px; font-size:11.5px; padding:0 8px; }
+.amute { display:flex; flex-wrap:wrap; gap:6px; margin:4px 0 8px; font-size:12px; } .amute span { background:var(--s2); border:1px solid var(--line); border-radius:99px; padding:2px 10px; }
+.trip-th { width:84px; height:52px; flex:none; border-radius:8px; background:var(--s2); } .trip.withth { display:flex; gap:10px; align-items:center; } .trip.withth > .tb { flex:1; min-width:0; }
+.kbd { display:inline-block; min-width:20px; padding:1px 6px; border:1px solid var(--line); border-bottom-width:2px; border-radius:5px; font:600 11px ui-monospace,monospace; text-align:center; background:var(--s2); }
+#cmdk { position:fixed; inset:0; z-index:99; background:rgba(0,0,0,.35); display:none; align-items:flex-start; justify-content:center; padding-top:12vh; } #cmdk.on { display:flex; }
+#cmdk .box { width:min(620px, 94vw); background:var(--s1, var(--bg)); border:1px solid var(--line); border-radius:14px; box-shadow:0 20px 60px rgba(0,0,0,.3); overflow:hidden; }
+#cmdk input { width:100%; border:0; border-bottom:1px solid var(--line); padding:14px 16px; font-size:16px; background:transparent; color:var(--tx); outline:none; }
+#cmdk .res { max-height:52vh; overflow:auto; } #cmdk .it { display:flex; gap:10px; align-items:center; padding:9px 16px; cursor:pointer; font-size:14px; } #cmdk .it small { color:var(--tx-2); margin-left:auto; } #cmdk .it.on { background:var(--s2); }
 .grid2 { display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:12px; }
 .mt { display:flex; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid var(--line); }
 .mt:last-child { border-bottom:0; } .mt b { flex:1; } .mt .due { color:#f43f5e; } .mt .soon { color:#f59e0b; }
@@ -582,6 +591,7 @@ body.saving main { padding-bottom:120px; }
 </style>
 </head>
 <body>
+<div id="cmdk" role="dialog" aria-modal="true" aria-label="빠른 이동"><div class="box"><input id="cmdkQ" placeholder="번호판·날짜(어제, 12-19)·메뉴·기능 이름 — ↑↓ Enter" autocomplete="off"><div class="res" id="cmdkR"></div></div></div>
 <a class="sr" href="#main">본문으로 건너뛰기</a>
 <header class="top">
   <div class="bar">
@@ -603,6 +613,7 @@ body.saving main { padding-bottom:120px; }
       <span id="pBatt" class="chip plain" style="display:none"></span>
     </div>
     <div class="hact">
+      <button class="ibtn" id="cmdkBtn" aria-label="빠른 이동 (Ctrl+K)" title="빠른 이동 (Ctrl+K · /)"><i data-ic="search"></i></button>
       <button class="ibtn" id="themeBtn" aria-label="테마 바꾸기" title="테마"><i data-ic="moon"></i></button>
       <a href="/logout" class="ibtn" aria-label="로그아웃" title="로그아웃"><i data-ic="logout"></i></a>
     </div>
@@ -873,9 +884,12 @@ body.saving main { padding-bottom:120px; }
     <div class="toolbar">
       <div class="fchips" id="alertChips" role="group" aria-label="중요도"><button class="fchip" data-l="" aria-pressed="true">전체</button><button class="fchip" data-l="critical" aria-pressed="false">긴급</button><button class="fchip" data-l="warn" aria-pressed="false">주의</button><button class="fchip" data-l="info" aria-pressed="false">정보</button></div>
       <span class="sp"></span>
+      <input id="alertQ" type="search" placeholder="알림 검색" aria-label="알림 검색" style="width:150px">
       <button class="btn" id="alertReadAll"><i data-ic="checks"></i>모두 읽음</button>
       <button class="btn" id="notifyBtn"><i data-ic="bell"></i>브라우저 알림 켜기</button>
     </div>
+    <div class="fchips" id="alertTypes" role="group" aria-label="알림 종류" style="margin:6px 0"></div>
+    <div id="alertMutes"></div>
     <div id="alerts"></div>
   </section>
 
@@ -1203,6 +1217,9 @@ body.saving main { padding-bottom:120px; }
         <button class="btn sm" id="sIns" title="보험사·경찰 제출용: 전방 + 후방(작은 창) 한 편, 시각·속도·좌표 글자, 다른 차 번호판 가림(최대 10분)">제출용 영상</button>
         <button class="btn sm" id="sPkg" data-admin title="이 구간을 증거 패키지로 보존(녹화·1초 사진이 지워지지 않음)하고 기한 있는 공유 링크를 만들 수 있게">증거로 보존</button>
         <button class="btn sm" id="sFollow" aria-pressed="true">지도 따라가기</button>
+        <button class="btn sm" id="sShot" title="지금 화면을 시각·속도·위치와 함께 사진으로 저장 (S)">화면 저장</button>
+        <button class="btn sm" id="sPrevT" title="이전 주행">◀ 이전 주행</button><button class="btn sm" id="sNextT" title="다음 주행">다음 주행 ▶</button>
+        <button class="btn sm" id="sHelp" title="단축키 (?)">?</button>
       </div>
       <button class="btn icon" id="sClose" aria-label="닫기 (Esc)"><i data-ic="x"></i></button>
     </div>
@@ -1302,6 +1319,7 @@ const P = {
   chev:'<path d="M9 6l6 6-6 6"/>',
   chevDown:'<path d="M6 9l6 6 6-6"/>',
   terminal:'<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 9l3 3-3 3M12 15h5"/>',
+  search:'<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/>',
   lock:'<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/>',
   cloud:'<path d="M17.5 19H8a6 6 0 115.7-7.9A4.5 4.5 0 1117.5 19z"/>',
   qr:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3M21 14v.01M14 21h7v-4"/>',
@@ -1922,9 +1940,10 @@ $('dayAll').onclick = () => { document.querySelectorAll('#trips .trip').forEach(
 async function loadDay(day) {
   const trips = await api('/api/trips?day=' + encodeURIComponent(day));
   $('tripsTitle').innerHTML = `${ic('route')}${esc(dayLabel(day))} 주행 <span class="mut num">${trips.length}회</span>`;
-  $('trips').innerHTML = trips.map((t) => `<button class="trip" data-id="${+t.id}" aria-pressed="false">
+  const thumb = (pts) => { if (!pts || pts.length < 2) return ''; const la = pts.map((p) => p[0]), lo = pts.map((p) => p[1]); const a0 = Math.min(...la), a1 = Math.max(...la), o0 = Math.min(...lo), o1 = Math.max(...lo); const k = Math.cos(a0 * Math.PI / 180); const w = Math.max((o1 - o0) * k, a1 - a0, 1e-5); const X = (o) => 6 + ((o - o0) * k / w) * 72 + (72 - ((o1 - o0) * k / w) * 72) / 2, Y = (a) => 46 - ((a - a0) / w) * 40 - (40 - ((a1 - a0) / w) * 40) / 2; const d = pts.map((p, i) => `${i ? 'L' : 'M'}${X(p[1]).toFixed(1)} ${Y(p[0]).toFixed(1)}`).join(''); return `<svg class="trip-th" viewBox="0 0 84 52" aria-hidden="true"><path d="${d}" fill="none" stroke="var(--acc)" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${X(pts[0][1]).toFixed(1)}" cy="${Y(pts[0][0]).toFixed(1)}" r="3" fill="#22c55e"/><circle cx="${X(pts.at(-1)[1]).toFixed(1)}" cy="${Y(pts.at(-1)[0]).toFixed(1)}" r="3" fill="#f43f5e"/></svg>`; };
+  $('trips').innerHTML = trips.map((t) => `<button class="trip${t.thumb?.length > 1 ? ' withth' : ''}" data-id="${+t.id}" aria-pressed="false">${thumb(t.thumb)}<span class="tb">
       <span class="trip-t"><b>${hhmm(t.start_ts)}</b><span class="arr">→</span><b>${hhmm(t.end_ts)}</b>${t.tag_eff ? `<span class="tagc">${esc(t.tag_eff)}${t.tag ? '' : '(자동)'}</span>` : ''}${t.events ? `<span class="badge k-EV">${ic('tri')}이벤트 ${+t.events}</span>` : ''}</span>
-      <span class="trip-s"><span><em>${km(+t.dist_m || 0)}</em>거리</span><span><em>${dur(t.end_ts - t.start_ts)}</em>시간</span><span><em>${Math.round(+t.max_kmh || 0)} km/h</em>최고 속도</span></span></button>`).join('')
+      <span class="trip-s"><span><em>${km(+t.dist_m || 0)}</em>거리</span><span><em>${dur(t.end_ts - t.start_ts)}</em>시간</span><span><em>${Math.round(+t.max_kmh || 0)} km/h</em>최고 속도</span></span></span></button>`).join('')
     || `<div class="empty">${ic('route')}<b>이 날 주행 기록이 없습니다</b><span>대시캠 GPS가 잡히고 8 km/h를 넘으면 주행이 기록됩니다.</span></div>`;
   drawTrack(`/api/track?day=${encodeURIComponent(day)}`);
   $('tripReport').hidden = true; stopReplay();
@@ -2563,6 +2582,40 @@ function simTick(ts) {
 }
 function simSeek(t) { SIM.t = Math.max(SIM.t0, Math.min(SIM.t1, t)); simUpdate(true); }
 function simPlay(on) { SIM.play = on; setIc($('sPlay'), on ? 'pause' : 'play'); if (!on) { $('sV').pause(); $('sVR').pause(); } else if (SIM.t >= SIM.t1) SIM.t = SIM.t0; simUpdate(false); }
+/** 다음(1)·이전(-1) 사건으로: 충격·번호판·급제동·위험·주차 장면 */
+function simJumpEv(dir) {
+  const ev = (SIM.ev || []).map((e) => e.ts).sort((a, b) => a - b);
+  const t = dir > 0 ? ev.find((x) => x > SIM.t + 2) : [...ev].reverse().find((x) => x < SIM.t - 2);
+  if (t == null) return toast({ level:'info', title:dir > 0 ? '뒤로 사건 없음' : '앞으로 사건 없음' });
+  const e = SIM.ev.find((x) => x.ts === t); simSeek(t - 5); toast({ level:'info', title:KST(t), detail:e?.title || '' });
+}
+function simHelp() {
+  if ($('simHelp')) return $('simHelp').remove();
+  const rows = [['Space · K', '재생/멈춤'], ['← →', '10초 (Shift 1분)'], ['J · L', '5초'], [', .', '1초씩(멈춤)'], ['N · P', '다음·이전 사건'], ['1~5', '1×·2×·4×·8×·16×'], ['[ ]', '이전·다음 주행'], ['F', '지도 따라가기'], ['S', '화면 저장'], ['Esc', '닫기']];
+  const d = document.createElement('div'); d.id = 'simHelp'; d.className = 'card'; d.style.cssText = 'position:fixed;right:20px;bottom:20px;z-index:60;padding:14px 18px;min-width:240px';
+  d.innerHTML = `<b style="font-size:14px">시뮬레이터 단축키</b>${rows.map(([a, b]) => `<div class="kv" style="font-size:13px"><span>${a.split(' · ').map((x) => `<span class="kbd">${esc(x)}</span>`).join(' ')}</span><span>${esc(b)}</span></div>`).join('')}`;
+  d.onclick = () => d.remove(); document.body.append(d);
+}
+$('sHelp').onclick = simHelp;
+/** 지금 화면 저장: 보이는 전방(+후방) + 시각·속도·위치 글자 */
+$('sShot').onclick = () => {
+  const vs = [$('sV'), $('sVR')].filter((v) => v.videoWidth && !v.closest('.sv').classList.contains('nov'));
+  if (!vs.length) return toast({ level:'warn', title:'이 시각 영상이 없습니다' });
+  const W = 1280, H = 720, c = document.createElement('canvas'); c.width = W * vs.length; c.height = H + 56;
+  const g = c.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, c.width, c.height);
+  vs.forEach((v, i) => { g.save(); if (v.id === 'sVR' && $('sFlip').getAttribute('aria-pressed') === 'true') { g.translate(i * W + W, H); g.rotate(Math.PI); g.drawImage(v, 0, 0, W, H); } else g.drawImage(v, i * W, 0, W, H); g.restore(); });
+  const gp = SIM.lastG; g.fillStyle = '#fff'; g.font = '600 26px system-ui, sans-serif';
+  g.fillText(`${new Date((Math.floor(SIM.t) + 9 * 3600) * 1000).toISOString().slice(0, 19).replace('T', ' ')}   ${$('sKmh').textContent.trim()}   ${gp ? gp.lat.toFixed(5) + ', ' + gp.lon.toFixed(5) : ''}   대시픽`, 16, H + 38);
+  try { c.toBlob((b) => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `dashpic-${Math.floor(SIM.t)}.png`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); toast({ level:'info', title:'화면을 저장했습니다' }); }, 'image/png'); }
+  catch { toast({ level:'warn', title:'이 영상은 저장할 수 없습니다' }); }
+};
+async function simTripJump(dir) {
+  const r = await api('/api/trips/near?ts=' + Math.floor((SIM.d?.from || SIM.t0) + 30)); const t = dir > 0 ? r.next : r.prev;
+  if (!t) return toast({ level:'info', title:dir > 0 ? '다음 주행 없음' : '이전 주행 없음' });
+  openSim({ trip:t.id }, `주행 ${KST(t.start_ts, true)} ${hhmm(t.start_ts)}`);
+}
+$('sPrevT').onclick = () => simTripJump(-1);
+$('sNextT').onclick = () => simTripJump(1);
 async function openSim(q, title) {
   $('sim').classList.add('on'); $('sTitle').textContent = title || '주행 시뮬레이터'; $('sMsg').textContent = '불러오는 중…';
   const d = await api('/api/replay?' + new URLSearchParams(q));
@@ -2682,10 +2735,24 @@ $('sFollow').onclick = () => setFollow(!SIM.follow);
 })();
 document.addEventListener('keydown', (e) => {
   if (!$('sim').classList.contains('on') || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
-  if (e.key === 'Escape') closeSim();
-  else if (e.key === ' ') { e.preventDefault(); simPlay(!SIM.play); }
-  else if (e.key === 'ArrowRight') simSeek(SIM.t + 10);
-  else if (e.key === 'ArrowLeft') simSeek(SIM.t - 10);
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key;
+  if (k === 'Escape') { if ($('simHelp')) $('simHelp').remove(); else closeSim(); }
+  else if (k === ' ' || k === 'k' || k === 'K') { e.preventDefault(); simPlay(!SIM.play); }
+  else if (k === 'ArrowRight') simSeek(SIM.t + (e.shiftKey ? 60 : 10));
+  else if (k === 'ArrowLeft') simSeek(SIM.t - (e.shiftKey ? 60 : 10));
+  else if (k === 'l' || k === 'L') simSeek(SIM.t + 5);
+  else if (k === 'j' || k === 'J') simSeek(SIM.t - 5);
+  else if (k === '.') { simPlay(false); simSeek(SIM.t + 1); }
+  else if (k === ',') { simPlay(false); simSeek(SIM.t - 1); }
+  else if (k === 'n' || k === 'N') simJumpEv(1);
+  else if (k === 'p' || k === 'P') simJumpEv(-1);
+  else if (/^[1-5]$/.test(k)) { $('sRate').value = [1, 2, 4, 8, 16][+k - 1]; $('sRate').onchange(); toast({ level:'info', title:`${$('sRate').value}× 재생` }); }
+  else if (k === 'f' || k === 'F') $('sFollow').click();
+  else if (k === 's' || k === 'S') $('sShot').click();
+  else if (k === '[') $('sPrevT').click();
+  else if (k === ']') $('sNextT').click();
+  else if (k === '?') simHelp();
 });
 
 async function drawTrack(url) {
@@ -3019,27 +3086,55 @@ let readSet = new Set((store.get('dp.alertReadIds') || '').split(',').filter(Boo
 const isRead = (a) => a.id <= readMark || readSet.has(a.id);
 const saveRead = () => { store.set('dp.alertRead', String(readMark)); store.set('dp.alertReadIds', [...readSet].filter((x) => x > readMark).slice(-300).join(',')); };
 const recount = () => { unread = alertsCache.filter((a) => !isRead(a)).length; badge(); };
+$('alertQ').oninput = () => { alertQ = $('alertQ').value.trim(); renderAlerts(); };
+$('alertTypes').onclick = (e) => { const b = e.target.closest('[data-t]'); if (!b) return; alertType = b.dataset.t; renderAlerts(); };
 async function loadAlerts() {
-  alertsCache = await api('/api/alerts?limit=200'); alertsLoaded = true;
+  loadAlertMutes().catch(() => {});
+  alertsCache = await api('/api/alerts?limit=500'); alertsLoaded = true;
   recount(); renderAlerts();
 }
 const AL_IC = { critical:'oct', warn:'tri', info:'info' };
 const dayHead = (d) => { const l = dayLabel(d); return l === '오늘' || l === '어제' ? `${l} · ${+d.slice(5, 7)}월 ${+d.slice(8, 10)}일` : `${+d.slice(5, 7)}월 ${+d.slice(8, 10)}일 ${l.slice(-3)}`; };
+const AL_TYPE = { impact:'충격', parkimpact:'주차 충격', parkscene:'주차 중 움직임', follow:'따라오는 차', geofence:'장소', battery:'배터리', dvr:'블랙박스', camhealth:'카메라 상태', recgap:'녹화 끊김', pipeline:'서버', login:'로그인', maint:'점검', monthly:'월간', weekly:'주간', rest:'휴식', data:'데이터', plate:'번호판', sos:'SOS', test:'테스트' };
+let alertType = '', alertQ = '', alertOpen = new Set(), alertMutes = {};
+const alKey = (a) => a.type + '|' + String(a.title).replace(/\d+(\.\d+)?/g, '#');
+async function loadAlertMutes() {
+  const r = await api('/api/alerts/mute').catch(() => null); if (!r) return; alertMutes = r.mutes || {};
+  const q = r.quiet?.from && r.quiet?.to ? `<span>🌙 방해 금지 ${esc(r.quiet.from)}~${esc(r.quiet.to)} (긴급 제외, 푸시만 멈춤)</span>` : '';
+  $('alertMutes').innerHTML = (q || Object.keys(alertMutes).length) ? `<div class="amute">${q}${Object.entries(alertMutes).map(([t, v]) => `<span>🔕 ${esc(AL_TYPE[t] || t)} ${v === -1 ? '계속' : esc(KST(v, true)) + '까지'} <a href="#" data-unmute="${esc(t)}">다시 켜기</a></span>`).join('')}</div>` : '';
+  $('alertMutes').querySelectorAll('[data-unmute]').forEach((x) => x.onclick = async (e) => { e.preventDefault(); await api('/api/alerts/mute', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ type:x.dataset.unmute, hours:0 }) }); loadAlertMutes(); });
+}
 function renderAlerts() {
-  const list = alertLevel ? alertsCache.filter((a) => a.level === alertLevel) : alertsCache;
+  const types = [...new Set(alertsCache.map((a) => a.type))];
+  $('alertTypes').innerHTML = types.length > 1 ? [['', '모든 종류'], ...types.map((t) => [t, AL_TYPE[t] || t])].map(([t, n]) => `<button class="fchip" data-t="${esc(t)}" aria-pressed="${alertType === t}">${esc(n)}${t ? ` <small>${alertsCache.filter((a) => a.type === t && !isRead(a)).length || ''}</small>` : ''}</button>`).join('') : '';
+  const qq = alertQ.toLowerCase();
+  const flat = alertsCache.filter((a) => (!alertLevel || a.level === alertLevel) && (!alertType || a.type === alertType) && (!qq || (a.title + ' ' + (a.detail || '')).toLowerCase().includes(qq)));
+  // 30분 안에 같은 종류·같은 문구(숫자만 다름)가 이어지면 한 줄로 묶음
+  const list = [];
+  for (const a of flat) { const l = list[list.length - 1]; if (l && alKey(l) === alKey(a) && l.ts - a.ts <= 1800 + (l.span || 0)) { (l.more ||= []).push(a); l.span = l.ts - a.ts; } else list.push({ ...a }); }
   const groups = new Map();
   for (const a of list) { const d = kstDay(a.ts); if (!groups.has(d)) groups.set(d, []); groups.get(d).push(a); }
   $('alerts').innerHTML = [...groups].map(([d, items]) => `<div class="agroup"><h3>${esc(dayHead(d))}</h3><div class="alist">${items.map((a) => {
     const lv = AL_IC[a.level] ? a.level : 'info';
-    return `<button class="al${isRead(a) ? '' : ' unread'}" data-id="${+a.id}" data-clip="${esc(a.clip || '')}" data-lat="${fin(a.lat) ? +a.lat : ''}" data-lon="${fin(a.lon) ? +a.lon : ''}">
+    const n = a.more?.length || 0, unread = !isRead(a) || (a.more || []).some((x) => !isRead(x)), open = alertOpen.has(a.id);
+    return `<button class="al${unread ? ' unread' : ''}" data-id="${+a.id}" data-ids="${[a.id, ...(a.more || []).map((x) => x.id)].join(',')}" data-ts="${+a.ts}" data-clip="${esc(a.clip || '')}" data-lat="${fin(a.lat) ? +a.lat : ''}" data-lon="${fin(a.lon) ? +a.lon : ''}">
       <span class="al-ic ${lv}" title="${LEVEL[lv]}">${ic(AL_IC[lv])}</span>
-      <span class="al-b"><b>${esc(a.title)}</b>${a.detail ? `<span class="mut">${esc(a.detail)}</span>` : ''}</span>
-      <span class="al-r"><span>${hhmm(a.ts)}</span>${a.clip ? `<span class="go">${ic('play')}클립</span>` : fin(a.lat) ? `<span class="go">${ic('pin')}위치</span>` : ''}</span></button>`;
+      <span class="al-b"><b>${esc(a.title)}${n ? `<span class="al-n" title="30분 안 같은 알림">×${n + 1}</span>` : ''}</b>${a.detail ? `<span class="mut">${esc(a.detail)}</span>` : ''}
+        <span class="al-acts"><span class="btn sm" data-sim="${+a.ts}" role="button">${ic('play')}그때 영상</span>${n ? `<span class="btn sm" data-exp="${+a.id}" role="button">${open ? '접기' : `${n}개 더`}</span>` : ''}${ROLE === 'admin' && a.level !== 'critical' ? `<span class="btn sm" data-mute="${esc(a.type)}" role="button" title="이 종류 알림을 폰·채팅으로 보내지 않음(기록은 남음)">이 종류 끄기</span>` : ''}</span></span>
+      <span class="al-r"><span>${n ? `${hhmm(a.more[n - 1].ts)}~` : ''}${hhmm(a.ts)}</span>${a.clip ? `<span class="go">${ic('play')}클립</span>` : fin(a.lat) ? `<span class="go">${ic('pin')}위치</span>` : ''}</span></button>${open ? `<div class="al-sub">${a.more.map((x) => `<button class="al${isRead(x) ? '' : ' unread'}" data-id="${+x.id}" data-ids="${+x.id}" data-ts="${+x.ts}" data-clip="${esc(x.clip || '')}" data-lat="${fin(x.lat) ? +x.lat : ''}" data-lon="${fin(x.lon) ? +x.lon : ''}"><span class="al-b"><b>${esc(x.title)}</b>${x.detail ? `<span class="mut">${esc(x.detail)}</span>` : ''}</span><span class="al-r"><span>${hhmm(x.ts)}</span></span></button>`).join('')}</div>` : ''}`;
   }).join('')}</div></div>`).join('') || `<div class="empty">${ic('bell')}<b>알림이 없습니다</b><span>충격·주차 이벤트, 지오펜스, 배터리 경고가 여기에 모입니다.</span></div>`;
 }
-$('alerts').onclick = (e) => {
+$('alerts').onclick = async (e) => {
+  const sim = e.target.closest('[data-sim]'), exp = e.target.closest('[data-exp]'), mu = e.target.closest('[data-mute]');
   const el = e.target.closest('.al'); if (!el) return;
-  readSet.add(+el.dataset.id); saveRead(); el.classList.remove('unread'); recount();
+  for (const id of (el.dataset.ids || el.dataset.id).split(',')) readSet.add(+id); saveRead(); el.classList.remove('unread'); recount();
+  if (sim) { const t = +sim.dataset.sim; return openSim({ from:t - 90, to:t + 60, at:t - 15 }, '알림 · ' + KST(t, true)); }
+  if (exp) { const id = +exp.dataset.exp; alertOpen.has(id) ? alertOpen.delete(id) : alertOpen.add(id); return renderAlerts(); }
+  if (mu) {
+    const h = prompt(`'${AL_TYPE[mu.dataset.mute] || mu.dataset.mute}' 알림을 폰·채팅으로 보내지 않을 시간(시간 단위, 계속 끄려면 -1). 기록과 이 화면 알림은 그대로 남습니다.`, '24'); if (h === null) return;
+    const r = await api('/api/alerts/mute', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ type:mu.dataset.mute, hours:+h }) });
+    if (r.error) toast({ level:'warn', title:'못 껐습니다', detail:r.error }); return loadAlertMutes();
+  }
   if (el.dataset.clip) openClip(el.dataset.clip);
   else if (el.dataset.lat) { show('live'); $('follow').checked = false; liveMap.setView([+el.dataset.lat, +el.dataset.lon], 17); }
 };
@@ -3148,6 +3243,7 @@ const SECTIONS = {
     ['sosWebhookUrl', '비상 연락 웹훅(선택)', 'text', null, null, { url:true }],
   ],
   secAlert: [
+    ['quietFrom', '방해 금지 시작 (HH:MM)', 'text', null, '이 시간대엔 긴급이 아닌 알림을 폰·채팅으로 보내지 않습니다(기록·화면 알림은 그대로). 예: 23:00'], ['quietTo', '방해 금지 끝 (HH:MM)', 'text', null, '예: 07:00'],
     ['ntfyUrl', 'ntfy 주소', 'text', null, null, { url:true }], ['ntfyToken', 'ntfy 토큰(선택)', 'text'], ['webhookUrl', '웹훅 주소(선택, JSON POST)', 'text', null, null, { url:true }],
     ['alertCamPower', '대시캠 켜짐·꺼짐도 푸시', 'bool'],
     ['phoneOfflineAlertS', '폰 끊김 알림 (초)', 'number', null, '대시캠은 켜져 있는데 폰이 이 시간 동안 응답이 없으면 알립니다.', { min:30, max:86400 }],
@@ -3399,6 +3495,55 @@ $('pwSave').onclick = async () => {
 const sections = [...document.querySelectorAll('#adminBody > .as')];
 $('anav').innerHTML = sections.map((s) => `<button data-go="${s.id}">${ic(s.dataset.ic)}${esc(s.dataset.nav)}</button>`).join('');
 const narrow = window.matchMedia('(max-width:1020px)');
+// ======================= 빠른 이동(Ctrl+K · /) =======================
+const CMDK_TABS = [['live', '실시간'], ['trips', '주행 기록'], ['clips', '클립'], ['plates', '인식(번호판·장면)'], ['alerts', '알림'], ['settings', '관리']];
+let cmdkItems = [], cmdkIx = 0, cmdkSeq = 0;
+function cmdkOpen() { $('cmdk').classList.add('on'); $('cmdkQ').value = ''; cmdkRender(''); setTimeout(() => $('cmdkQ').focus(), 0); }
+function cmdkClose() { $('cmdk').classList.remove('on'); }
+function dayOf(q) {
+  const t = Date.now() + 9 * 3600e3, d = (n) => new Date(t - n * 86400e3).toISOString().slice(0, 10);
+  if (/^오늘$/.test(q)) return d(0); if (/^어제$/.test(q)) return d(1); if (/^그저께|그제$/.test(q)) return d(2);
+  let m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(q); if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+  m = /^(\d{1,2})[-./월 ]\s*(\d{1,2})일?$/.exec(q); if (m) return `${d(0).slice(0, 4)}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`;
+  return null;
+}
+async function cmdkRender(q) {
+  const seq = ++cmdkSeq, qq = q.trim(), lo = qq.toLowerCase(), items = [];
+  const day = dayOf(qq);
+  if (day) items.push({ t:`${day} 주행 기록 보기`, s:'날짜', go:() => { show('trips'); curDay = day; loadTrips(); } });
+  for (const [id, n] of CMDK_TABS) if (!qq || n.includes(qq)) items.push({ t:n, s:'화면', go:() => show(id) });
+  const acts = [['지금 보존(앞 2분·뒤 30초)', () => { show('live'); $('saveNow').click(); }], ['하이라이트·타임랩스', () => { show('plates'); }], ['위험 구간 지도', () => { show('trips'); setTimeout(() => $('dgBtn').click(), 600); }],
+    ['자주 다니는 길', () => { show('trips'); setTimeout(() => $('rtList').scrollIntoView({ block:'center' }), 600); }], ['월간 리포트', () => { show('trips'); setTimeout(() => $('monRep').scrollIntoView({ block:'center' }), 600); }],
+    ['모든 알림 읽음', () => $('alertReadAll').click()], ['테마 바꾸기', () => $('themeBtn').click()]];
+  for (const [n, f] of acts) if (qq && n.includes(qq)) items.push({ t:n, s:'기능', go:f });
+  if (ROLE === 'admin') for (const sec of document.querySelectorAll('#tab-settings [data-nav]')) { const n = sec.dataset.nav; if (qq && n.includes(qq)) items.push({ t:'관리 · ' + n, s:'설정', go:() => { show('settings'); sec.classList.add('open'); sec.scrollIntoView({ block:'start' }); } }); }
+  cmdkItems = items; cmdkIx = 0; cmdkPaint();
+  // 번호판(숫자 2개 이상 또는 한글+숫자)
+  if (/\d{2}/.test(qq) || /[가-힣]\d/.test(qq)) {
+    const r = await api('/api/plates?q=' + encodeURIComponent(qq.replace(/\s/g, '')) + '&limit=8').catch(() => []);
+    if (seq !== cmdkSeq || !Array.isArray(r)) return;
+    for (const p of r.slice(0, 8)) cmdkItems.push({ t:`${p.plate} · ${KST(p.ts, true)}`, s:'번호판 → 그때 영상', go:() => openSim({ from:p.ts - 60, to:p.ts + 60, at:p.ts - 5 }, `번호판 ${p.plate}`) });
+    cmdkPaint();
+  }
+}
+function cmdkPaint() {
+  $('cmdkR').innerHTML = cmdkItems.map((x, i) => `<div class="it${i === cmdkIx ? ' on' : ''}" data-i="${i}">${esc(x.t)}<small>${esc(x.s)}</small></div>`).join('') || '<div class="it mut">결과 없음 — 번호판, 날짜(어제·12-19), 메뉴 이름을 입력하세요</div>';
+}
+function cmdkGo(i) { const x = cmdkItems[i]; if (!x) return; cmdkClose(); x.go(); }
+$('cmdkQ').oninput = () => cmdkRender($('cmdkQ').value);
+$('cmdkQ').onkeydown = (e) => {
+  if (e.key === 'ArrowDown') { e.preventDefault(); cmdkIx = Math.min(cmdkItems.length - 1, cmdkIx + 1); cmdkPaint(); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); cmdkIx = Math.max(0, cmdkIx - 1); cmdkPaint(); }
+  else if (e.key === 'Enter') { e.preventDefault(); cmdkGo(cmdkIx); }
+  else if (e.key === 'Escape') cmdkClose();
+};
+$('cmdkR').onclick = (e) => { const it = e.target.closest('[data-i]'); if (it) cmdkGo(+it.dataset.i); };
+$('cmdk').onclick = (e) => { if (e.target.id === 'cmdk') cmdkClose(); };
+$('cmdkBtn').onclick = cmdkOpen;
+document.addEventListener('keydown', (e) => {
+  if ((e.key === 'k' || e.key === 'K') && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $('cmdk').classList.contains('on') ? cmdkClose() : cmdkOpen(); }
+  else if (e.key === '/' && !/INPUT|SELECT|TEXTAREA/.test(e.target.tagName) && !$('sim').classList.contains('on')) { e.preventDefault(); cmdkOpen(); }
+});
 $('anav').onclick = (e) => { const b = e.target.closest('[data-go]'); if (!b) return; const s = $(b.dataset.go); s.classList.add('open'); s.scrollIntoView({ behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block:'start' }); };
 sections.forEach((s) => s.querySelector('.as-h').addEventListener('click', () => {
   if (!narrow.matches) return;
