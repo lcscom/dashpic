@@ -100,6 +100,10 @@
 .simbar .spd b { font-size:26px; }
 .simgrid { display:grid; grid-template-columns:minmax(0,1.2fr) minmax(0,1fr); gap:12px; margin-top:12px; }
 #sMap { height:340px; }
+.smx { margin-top:8px; } .smx summary { cursor:pointer; font-weight:600; font-size:13px; padding:4px 0; }
+.smxsel { display:flex; flex-wrap:wrap; gap:6px; margin:4px 0 6px; } .smxsel label { font-size:12px; display:flex; gap:4px; align-items:center; background:var(--s2); border:1px solid var(--line); border-radius:99px; padding:2px 9px; cursor:pointer; }
+.mxl { position:relative; margin-bottom:4px; } .mxl svg { width:100%; height:58px; display:block; cursor:pointer; touch-action:none; }
+.mxl .mxh { position:absolute; left:6px; top:2px; font-size:11px; color:var(--tx-2); pointer-events:none; } .mxl .mxv { position:absolute; right:6px; top:2px; font-size:11px; font-weight:700; pointer-events:none; }
 .simtl { width:100%; height:96px; display:block; cursor:pointer; user-select:none; touch-action:none; margin-top:10px; }
 .simside { display:grid; gap:12px; align-content:start; }
 .simside h3 { margin:0 0 6px; font-size:13px; color:var(--tx-2); font-weight:600; }
@@ -1191,6 +1195,10 @@ body.saving main { padding-bottom:120px; }
       <span class="spd"><b id="sKmh">-</b><span>km/h</span><span class="mut" id="sDir"></span></span>
     </div>
     <svg class="simtl" id="sTl" viewBox="0 0 1000 96" preserveAspectRatio="none" role="slider" aria-label="재생 위치(눌러서 이동)" tabindex="0"></svg>
+    <details class="smx" id="sMxBox" open><summary>센서 그래프 <small class="mut">대시캠·폰 기록을 같은 시간축으로 — 눌러서 그 시각으로 이동</small></summary>
+      <div class="smxsel" id="sMxSel"></div>
+      <div id="sMx"></div>
+    </details>
     <div class="simgrid">
       <div id="sMap" class="map" role="region" aria-label="재생 위치 지도"></div>
       <div class="simside">
@@ -2267,6 +2275,114 @@ function simTeleAt(t) {
   for (const [k, arr] of Object.entries(SIM.d.tele)) { const i = bsearch(arr, t, (x) => x[0]); if (i >= 0) out[k] = { v:arr[i][1], since:arr[i][0] }; }
   return out;
 }
+// ======================= 센서 그래프(고도·경사·가감속·두 센서 속도·GPS·폰 배터리·데이터) =======================
+const MX_KEY = 'dp.mx';
+const MX_DEF = [
+  { id:'alt', name:'고도', unit:'m', color:'#8b5cf6', def:true },
+  { id:'grade', name:'경사', unit:'%', color:'#0ea5e9', def:true, zero:true },
+  { id:'acc', name:'가감속', unit:'km/h/s', color:'#f43f5e', def:true, zero:true, band:11 },
+  { id:'spd2', name:'속도: 대시캠 vs 폰', unit:'km/h', color:'#2563eb', color2:'#f59e0b', def:true },
+  { id:'sat', name:'대시캠 위성', unit:'개', color:'#22c55e', def:false, step:true },
+  { id:'gacc', name:'폰 GPS 오차', unit:'m', color:'#64748b', def:false },
+  { id:'bat', name:'폰 배터리', unit:'%', color:'#16a34a', def:true, step:true },
+  { id:'lte', name:'폰 LTE 사용', unit:'MB/분', color:'#ea580c', def:false },
+  { id:'queue', name:'폰 업로드 대기', unit:'개', color:'#a855f7', def:false, step:true },
+];
+let MX_ON; try { MX_ON = JSON.parse(localStorage.getItem(MX_KEY) || 'null'); } catch {}
+if (!MX_ON) MX_ON = Object.fromEntries(MX_DEF.map((m) => [m.id, m.def]));
+/** 시계열 만들기: [[ts, v]] (값 없는 점은 끊김) */
+function mxSeries(d) {
+  const tele = d.tele || {}, num = (v) => (v == null || v === '' || !Number.isFinite(+v) ? null : +v);
+  const tk = (suffix) => Object.keys(tele).find((k) => k === suffix || k.endsWith('.' + suffix));
+  const fromTele = (suffix, f = num) => { const k = tk(suffix); return k ? tele[k].map(([t, v]) => [Math.max(t, d.from), f(v)]) : []; };
+  const ph = d.phone || [];
+  // 고도: 폰 GPS 고도를 15초 이동 중앙값으로 다듬음(GPS 고도는 튐)
+  const alt0 = ph.filter((p) => p[1] != null).map((p) => [p[0], p[1]]);
+  const alt = alt0.map((p, i) => { const w = alt0.slice(Math.max(0, i - 7), i + 8).map((x) => x[1]).sort((a, b) => a - b); return [p[0], w[w.length >> 1]]; });
+  // 경사: 고도 차 / 지나간 거리(대시캠 위치) — 30m 이상 움직였을 때만
+  const g = d.gps.filter((p) => p[1] != null);
+  const dist = (a, b) => { const R = 6371000, r = Math.PI / 180, dl = (b[1] - a[1]) * r, dn = (b[2] - a[2]) * r; const h = Math.sin(dl / 2) ** 2 + Math.cos(a[1] * r) * Math.cos(b[1] * r) * Math.sin(dn / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); };
+  const altAt = (t) => { const i = bsearch(alt, t, (x) => x[0]); return i >= 0 && t - alt[i][0] < 10 ? alt[i][1] : null; };
+  const grade = []; let a0 = null;
+  for (const p of g) {
+    if (!a0) { a0 = p; continue; }
+    const m = dist(a0, p); if (m < 30) continue;
+    const h0 = altAt(a0[0]), h1 = altAt(p[0]);
+    grade.push([p[0], h0 != null && h1 != null && p[0] - a0[0] < 60 ? Math.max(-30, Math.min(30, ((h1 - h0) / m) * 100)) : null]);
+    a0 = p;
+  }
+  // 가감속: 대시캠(없으면 폰) 속도의 3초 기울기
+  const sp = g.filter((p) => p[3] != null); const acc = [];
+  for (let i = 0; i < sp.length; i++) { let j = i; while (j > 0 && sp[i][0] - sp[j][0] < 3) j--; const dt = sp[i][0] - sp[j][0]; acc.push([sp[i][0], dt > 0 && dt <= 6 ? (sp[i][3] - sp[j][3]) / dt : null]); }
+  // 폰 LTE: 오늘 누적 업로드(MB)의 분당 증가
+  const up = fromTele('upMb'), tun = fromTele('tunMb'), lte = [];
+  const cum = (arr, t) => { const i = bsearch(arr, t, (x) => x[0]); return i >= 0 ? arr[i][1] : null; };
+  const allT = [...new Set([...up, ...tun].map((x) => x[0]))].sort((a, b) => a - b);
+  let pt = null, pv = null;
+  for (const t of allT) { const v = (cum(up, t) || 0) + (cum(tun, t) || 0); if (pt != null && t > pt && v >= pv) lte.push([t, ((v - pv) / (t - pt)) * 60]); pt = t; pv = v; }
+  return {
+    alt, grade, acc,
+    spd2: [(d.camSpd || []), ph.filter((p) => p[3] != null).map((p) => [p[0], p[3]])],
+    sat: fromTele('signal.length'),
+    gacc: ph.filter((p) => p[2] != null).map((p) => [p[0], p[2]]),
+    bat: fromTele('battery'), lte, queue: fromTele('upQueue'),
+  };
+}
+function mxPath(ser, X, Y, step) {
+  let s = '', pen = false, prevY = null;
+  for (const [t, v] of ser) {
+    if (v == null) { pen = false; continue; }
+    const x = X(t).toFixed(1), y = Y(v).toFixed(1);
+    if (step && pen) s += `L${x} ${prevY}`;
+    s += `${pen ? 'L' : 'M'}${x} ${y}`; pen = true; prevY = y;
+  }
+  return s;
+}
+function simDrawMx() {
+  const d = SIM.d; if (!d) return;
+  SIM.mx = mxSeries(d);
+  $('sMxSel').innerHTML = MX_DEF.map((m) => `<label><input type="checkbox" data-mx="${m.id}"${MX_ON[m.id] ? ' checked' : ''}><i style="width:10px;height:3px;background:${m.color};display:inline-block"></i>${esc(m.name)}</label>`).join('');
+  $('sMxSel').querySelectorAll('[data-mx]').forEach((c) => c.onchange = () => { MX_ON[c.dataset.mx] = c.checked; try { localStorage.setItem(MX_KEY, JSON.stringify(MX_ON)); } catch {} simDrawMx(); });
+  const W = 1000, H = 58, span = Math.max(1, SIM.t1 - SIM.t0), X = (t) => ((t - SIM.t0) / span) * W;
+  const lanes = [];
+  for (const m of MX_DEF) {
+    if (!MX_ON[m.id]) continue;
+    const sers = m.id === 'spd2' ? SIM.mx.spd2 : [SIM.mx[m.id]];
+    const vals = sers.flat().map((p) => p[1]).filter((v) => v != null);
+    if (!vals.length) { lanes.push(`<div class="mxl" data-empty="${m.id}"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><rect width="${W}" height="${H}" fill="var(--s2)"/></svg><span class="mxh">${esc(m.name)}</span><span class="mxv mut">이 구간 기록 없음</span></div>`); continue; }
+    let lo = Math.min(...vals), hi = Math.max(...vals);
+    if (m.zero) { const a = Math.max(Math.abs(lo), Math.abs(hi), m.band || 1); lo = -a; hi = a; }
+    if (hi - lo < 1e-6) { hi += 1; lo -= 1; }
+    const pad = (hi - lo) * 0.1, Y = (v) => H - 4 - ((v - (lo - pad)) / (hi - lo + 2 * pad)) * (H - 16);
+    let extra = '';
+    if (m.zero) extra += `<line x1="0" x2="${W}" y1="${Y(0).toFixed(1)}" y2="${Y(0).toFixed(1)}" stroke="var(--line)"/>`;
+    if (m.band) for (const b of [m.band, -m.band]) if (b <= hi + pad && b >= lo - pad) extra += `<line x1="0" x2="${W}" y1="${Y(b).toFixed(1)}" y2="${Y(b).toFixed(1)}" stroke="${m.color}" stroke-dasharray="4 4" opacity=".5"/>`;
+    if (m.id === 'bat') { const ch = (d.tele && Object.entries(d.tele).find(([k]) => k.endsWith('charging'))?.[1]) || []; for (let i = 0; i < ch.length; i++) if (+ch[i][1] === 1) { const a = X(Math.max(ch[i][0], SIM.t0)), b = X(ch[i + 1]?.[0] ?? SIM.t1); extra += `<rect x="${a.toFixed(1)}" y="0" width="${Math.max(0, b - a).toFixed(1)}" height="${H}" fill="#16a34a" opacity=".08"><title>충전 중</title></rect>`; } }
+    const paths = sers.map((ser, i) => `<path d="${mxPath(ser, X, Y, m.step)}" fill="none" stroke="${i ? m.color2 : m.color}" stroke-width="1.6" vector-effect="non-scaling-stroke"/>`).join('');
+    lanes.push(`<div class="mxl" data-lane="${m.id}"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><rect width="${W}" height="${H}" fill="var(--s2)"/>${extra}${paths}<line class="mxc" x1="0" x2="0" y1="0" y2="${H}" stroke="var(--tx)" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg><span class="mxh">${esc(m.name)} <small>${Math.round(lo * 10) / 10}~${Math.round(hi * 10) / 10}${esc(m.unit)}</small>${m.id === 'spd2' ? ` <small><b style="color:${m.color}">대시캠</b> · <b style="color:${m.color2}">폰</b></small>` : ''}</span><span class="mxv" style="color:${m.color}"></span></div>`);
+  }
+  $('sMx').innerHTML = lanes.join('') || '<p class="mut" style="font-size:12px">위에서 볼 그래프를 고르세요.</p>';
+  $('sMx').querySelectorAll('.mxl svg').forEach((sv) => {
+    let drag = false; const at = (e) => { const r = sv.getBoundingClientRect(); return SIM.t0 + Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (SIM.t1 - SIM.t0); };
+    sv.addEventListener('pointerdown', (e) => { drag = true; sv.setPointerCapture(e.pointerId); simSeek(at(e)); });
+    sv.addEventListener('pointermove', (e) => { if (drag) simSeek(at(e)); });
+    sv.addEventListener('pointerup', () => { drag = false; });
+  });
+  simMxCursor(SIM.t);
+}
+/** 커서와 그 시각 값 */
+function simMxCursor(t) {
+  if (!SIM.mx) return;
+  const cx = ((t - SIM.t0) / Math.max(1, SIM.t1 - SIM.t0)) * 1000;
+  const val = (ser) => { const i = bsearch(ser, t, (x) => x[0]); return i >= 0 && t - ser[i][0] < 120 ? ser[i][1] : null; };
+  const f = (v, u) => (v == null ? '-' : `${Math.abs(v) >= 100 ? Math.round(v) : Math.round(v * 10) / 10}${u}`);
+  for (const el of $('sMx').querySelectorAll('.mxl[data-lane]')) {
+    const m = MX_DEF.find((x) => x.id === el.dataset.lane); const c = el.querySelector('.mxc'); if (c) { c.setAttribute('x1', cx); c.setAttribute('x2', cx); }
+    const v = el.querySelector('.mxv');
+    if (m.id === 'spd2') { const a = val(SIM.mx.spd2[0]), b = val(SIM.mx.spd2[1]); v.textContent = `${f(a, '')} / ${f(b, '')} km/h${a != null && b != null ? ` (차 ${f(b - a, '')})` : ''}`; }
+    else v.textContent = f(val(SIM.mx[m.id]), m.unit);
+  }
+}
 function simDrawTl() {
   const d = SIM.d, W = 1000, H = 96, span = Math.max(1, SIM.t1 - SIM.t0), X = (t) => ((t - SIM.t0) / span) * W;
   const vmax = Math.max(30, ...d.gps.map((p) => p[3] || 0));
@@ -2365,6 +2481,7 @@ function simUpdate(force) {
     if (SIM.follow) simCenter(g, force);
   }
   const cx = ((t - SIM.t0) / Math.max(1, SIM.t1 - SIM.t0)) * 1000; const cur = $('sCursor'); if (cur) { cur.setAttribute('x1', cx); cur.setAttribute('x2', cx); }
+  if (!SIM.mxAt || Math.abs(SIM.mxAt - t) >= 0.5) { SIM.mxAt = t; simMxCursor(t); }
   if (force || !SIM.lastState || Math.abs(t - SIM.lastState) >= 1) { SIM.lastState = t; simRenderState(t); simMarkEvents(t); }
   simSetVideo(t, force);
 }
@@ -2418,7 +2535,7 @@ async function openSim(q, title) {
   $('sEvents').querySelectorAll('[data-t]').forEach((el) => el.onclick = () => simSeek(+el.dataset.t - 5));
   $('sMsg').textContent = `${d.gps.length ? '' : '위치 기록 없음 · '}${(d.recs || []).length ? `서버 녹화 ${d.recs.length}조각 · ` : ''}${(d.frames || []).length ? `1초 사진 ${d.frames.length}장 · ` : ''}영상 전방 ${d.clips.filter((c) => c.front?.server).length} · 후방 ${d.clips.filter((c) => c.rear?.server).length}개 · 번호판 ${(d.plates || []).length} · 이벤트 ${SIM.ev.length}개`;
   simKeepUi(); applyFlip(); SIM.cfgTail = (d.tailgateRatio || 30) / 100;
-  simDrawTl(); simSeek(q.at ? +q.at : SIM.t0);
+  simDrawTl(); try { simDrawMx(); } catch (e) { console.warn(e); } simSeek(q.at ? +q.at : SIM.t0);
   cancelAnimationFrame(SIM.raf); SIM.last = 0; SIM.raf = requestAnimationFrame(simTick);
   simPlay(true);
 }

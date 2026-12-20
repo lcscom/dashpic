@@ -263,6 +263,10 @@ function onAgent(o, replay = false) {
     }
     case 'status': {   // 폰 상태: 배터리·충전·데이터 사용량
       state.phone = { ...o, at: now() };
+      try {   // 시뮬레이터 그래프용 이력(바뀐 값만 저장)
+        const n = (v) => (Number.isFinite(+v) ? +v : null);
+        telehist.record(num(o.ts) || now(), 'phone', { battery: n(o.battery), charging: o.charging ? 1 : 0, upMb: o.upBytesToday != null ? Math.round(+o.upBytesToday / 1e5) / 10 : null, tunMb: o.tunnelBytesToday != null ? Math.round(+o.tunnelBytesToday / 1e5) / 10 : null, upQueue: n(o.upQueue), buffered: n(o.buffered) });
+      } catch (e) { log('폰 상태 이력 오류', e.message); }
       extras.noteData(o.upBytesToday);
       if (num(o.monthBytes) !== null) {   // 5차 2 월 데이터 사용량(폰 집계) — 날짜별 누적 최대값
         const m = { month: kstDay(now()).slice(0, 7), bytes: +o.monthBytes, up: +o.monthUp || 0, tun: +o.monthTun || 0, os: +o.monthOs || 0,

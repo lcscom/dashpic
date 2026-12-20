@@ -362,6 +362,15 @@ const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch 
     send({ t: 'telemetry', data: { getdvrstate: { ResultCode: '0', Result: { rec: '1', backcam: '1' } }, getdeviceattr: { Result: { softversion: '1.0' } } } });
     assert(await until(async () => (await req(A, 'GET', '/api/selfcheck')).json.fw === '1.0', 5000), '텔레메트리 → 자체 점검 상태');
     console.log('OK 추가 기능 2 화면용 API');
+    // 센서 그래프: 폰 상태 이력 + 폰 GPS(고도·오차) / 대시캠 속도 따로
+    const t9 = Math.floor(Date.now() / 1000);
+    send({ t: 'status', ts: t9, battery: 77, charging: true, upBytesToday: 12_300_000, tunnelBytesToday: 1_000_000, upQueue: 3, buffered: 0 });
+    send({ t: 'gps', src: 'phone', ts: t9, fix: true, lat: 37.5, lon: 127.0, kmh: 41, alt: 52.3, acc: 4.5 });
+    await sleep(400);
+    r = await req(A, 'GET', `/api/replay?from=${t9 - 5}&to=${t9 + 5}`);
+    assert(r.json.tele['phone.battery']?.some((x) => +x[1] === 77), '폰 배터리 이력: ' + Object.keys(r.json.tele).filter((k) => k.startsWith('phone')).join());
+    assert(Array.isArray(r.json.camSpd) && r.json.phone.some((p) => p[1] === 52.3 && p[2] === 4.5 && p[3] === 41), '폰 고도·오차·속도: ' + JSON.stringify(r.json.phone));
+    console.log('OK 센서 그래프 데이터(폰 배터리·LTE 이력, 폰 고도·GPS 오차, 두 센서 속도)');
     // 설정으로 끄면 녹화 멈춤, 대시캠 끊겨도 멈춤
     send({ t: 'cam', online: false });
     assert(await until(async () => mtxLog.filter((x) => /cam$/.test(x.url)).pop().body.record === false, 15000), '대시캠 끊기면 녹화 멈춤');

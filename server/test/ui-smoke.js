@@ -76,6 +76,9 @@ const post = (p, body, type) => new Promise((ok, no) => { const r = http.request
     await page.evaluate((q) => openSim(q, '테스트'), { from: t0 - 5, to: t0 + 130 }); await sleep(1200);
     await page.evaluate(() => simPlay(false));
     await page.evaluate((t) => simSeek(t), t0 + 30); await sleep(200);
+    assert(await page.evaluate(() => $('sMx').querySelectorAll('.mxl').length >= 5 && !!$('sMx').querySelector('[data-lane="spd2"]')), '센서 그래프(고도·경사·가감속·속도 비교·배터리)');
+    await page.evaluate(() => { const c = document.querySelector('[data-mx="sat"]'); c.click(); });
+    assert(await page.evaluate(() => !!$('sMx').querySelector('[data-lane="sat"],[data-empty="sat"]')), '그래프 고르기');
     const a1 = await page.evaluate(() => ({ kmh: $('sKmh').textContent, st: $('sState').textContent, nov: $('svF').classList.contains('nov') && $('svR').classList.contains('nov'), tl: $('sTl').innerHTML.length }));
     await page.evaluate((t) => simSeek(t), t0 + 100); await sleep(200);
     const a2 = await page.evaluate(() => ({ kmh: $('sKmh').textContent, st: $('sState').textContent, ll: SIM.mk.getLatLng() }));

@@ -240,8 +240,15 @@ function create(ctx) {
       const snapsIn = snaps.between(from, to).filter((x) => x.persons || x.vehicles).slice(0, 500).map((x) => ({ ts: x.ts, file: x.file, note: x.note, persons: x.persons || 0, vehicles: x.vehicles || 0 }));
       const clips = clipGroups('ts >= ? AND ts < ?', [from - 60, to]).filter((c) => c.front?.server || c.rear?.server || c.front?.phone || c.rear?.phone).sort((a, b) => a.ts - b.ts);
       const harsh = require('../telehist').harsh(pts, { speeding: cfg().replaySpeedKmh || 0 });
+      // 그래프용: 폰 GPS(고도·정확도·속도)와 대시캠 속도를 따로 — 같은 시각 두 센서를 비교
+      let phone = rows.filter((r) => r.src === 'phone').map((r) => r.ts);
+      const prow = db.prepare("SELECT ts, alt, acc, kmh FROM gps WHERE src = 'phone' AND fix = 1 AND ts >= ? AND ts < ? ORDER BY ts").all(from, to);
+      const pstep = Math.max(1, Math.ceil(prow.length / 8000));
+      phone = prow.filter((_, i) => i % pstep === 0).map((r) => [r.ts, r.alt == null ? null : +r.alt.toFixed(1), r.acc == null ? null : +r.acc.toFixed(1), r.kmh == null ? null : +r.kmh.toFixed(1)]);
+      const crow = rows.filter((r) => r.src === 'cam' && r.kmh != null); const cstep = Math.max(1, Math.ceil(crow.length / 8000));
+      const camSpd = crow.filter((_, i) => i % cstep === 0).map((r) => [r.ts, +r.kmh.toFixed(1)]);
       const plates = vision.plateList({ from, to, limit: 1000 }).reverse();
-      return json(res, 200, { from, to, gps: pts, tele: telehist.range(from, to), events, snaps: snapsIn, clips, harsh, recs: vision.list(from, to), plates, objs: vision.objsRange(from, to), boxes: vision.boxRange(from, to), hazards: vision.hazards(from, to, pts), tailgateRatio: cfg().tailgateRatio, frames: ctx.frames.list(from, to), scenes: ctx.scene.events(from, to).reverse(), drive: ctx.scene.driveLog(from, to) });
+      return json(res, 200, { from, to, phone, camSpd, gps: pts, tele: telehist.range(from, to), events, snaps: snapsIn, clips, harsh, recs: vision.list(from, to), plates, objs: vision.objsRange(from, to), boxes: vision.boxRange(from, to), hazards: vision.hazards(from, to, pts), tailgateRatio: cfg().tailgateRatio, frames: ctx.frames.list(from, to), scenes: ctx.scene.events(from, to).reverse(), drive: ctx.scene.driveLog(from, to) });
     }
     if (p === '/api/camverify') return json(res, 200, db.kv.get('camVerify') || { ts: 0, items: [] });
     // ---------- 3차: 주차·주행 기록 ----------
