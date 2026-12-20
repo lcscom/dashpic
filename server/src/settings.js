@@ -39,7 +39,7 @@ const DEFAULTS = {
     phoneGps: true,
     telemetrySec: 10,
     // 차 안 내부망 공유: 같은 핫스팟·와이파이의 다른 앱이 폰에서 바로 RTSP 로 전방·후방을 가져감(서버 안 거침, 키는 extKey)
-    lanShare: false, lanPort: 8554,
+    lanShare: true, lanPort: 8554,
     // 블루투스로 대시캠 Wi-Fi 켜기: 폰이 블루투스로 대시캠에 붙으면(또는 Wi-Fi가 안 보이면 찾아서) 켜는 명령을 보냄
     bleWake: true,
     bleWakeSteps: '',        // 켜는 명령(관리 → 블루투스 Wi-Fi 켜기에서 btsnoop으로 학습). 비면 연결만 유지
@@ -80,7 +80,7 @@ const DEFAULTS = {
   },
   scoreSpeedKmh: 110,   // 6 운전 점수의 과속 기준
   // 외부 앱 연동(내부망 전용): 다른 앱·NVR·홈 어시스턴트가 전방·후방 라이브를 RTSP·HLS·MJPEG·JPEG 로 가져감 (src/ext.js)
-  extApi: false, extKey: '', extHost: '', extCidrs: '192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, fc00::/7', extRtsp: true, extMjpegFps: 5, extMaxWidth: 1280, extMaxClients: 8,
+  extApi: true, extKey: '', extHost: '',   // 기본으로 켜짐(키는 처음 실행 때 저절로) extCidrs: '192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, fc00::/7', extRtsp: true, extMjpegFps: 5, extMaxWidth: 1280, extMaxClients: 8,
   sosNtfyUrl: '', sosNtfyToken: '', sosWebhookUrl: '',
   // 서버 운영
   backupDir: '/backup',   // compose가 호스트 /opt/dashpic/backup을 붙인다(NAS를 거기에 마운트하면 다른 디스크로). 쓸 수 없으면 데이터 폴더
@@ -310,6 +310,10 @@ function create(db, env) {
   }
   cur = merge(DEFAULTS, cur);
   const listeners = [];
+  // 외부 앱 연동은 기본으로 켬: 예전 설치(꺼진 채 저장됨)도 한 번 켜 줌. 그 뒤 관리 UI에서 끄면 그대로 둠
+  if (!db.kv.get('migExtOn')) { cur = { ...cur, extApi: true, phone: { ...cur.phone, lanShare: true } }; db.kv.set('migExtOn', 1); db.kv.set('settings', cur); }
+  // 켜져 있는데 키가 없으면 만들어 둠 (관리 → 외부 앱 연동에서 보고 바꿈)
+  if ((cur.extApi || cur.phone?.lanShare) && !cur.extKey) { cur = { ...cur, extKey: crypto.randomBytes(24).toString('base64url') }; db.kv.set('settings', cur); }
 
   // 비밀값: 폰 토큰·세션 키. 처음 실행 때 생성(이전 .env 값이 있으면 이어받음)
   if (!db.kv.get('agentToken')) db.kv.set('agentToken', env.AGENT_TOKEN || crypto.randomBytes(24).toString('hex'));
