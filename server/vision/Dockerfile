@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # 대시픽 인식 작업자(번호판·차·사람). CPU(onnxruntime)만 쓴다.
 #  모델은 빌드 때 받아 이미지에 넣는다 → 실행 중에는 인터넷이 필요 없다.
 #  - 번호판 위치·사물: open-image-models(GitHub 릴리스, MIT)
@@ -7,18 +6,8 @@
 FROM python:3.13-slim AS sylmodel
 ARG SYL_URL=https://github.com/sauce-Git/korean-license-plate-detector/releases/download/v0.1.2/korean-license-plate-detector-linux.tar.gz
 ARG SYL_SHA=92d3484516a83b4b3712bc9943dfabf5cc419d2106d537a611e2bb358710103a
-RUN python - <<PY
-import hashlib, tarfile, urllib.request, shutil
-want = 'korean-license-plate-detector/_internal/models/syllable_detect_v1/weights/best.onnx'
-with urllib.request.urlopen('${SYL_URL}', timeout=600) as r, tarfile.open(fileobj=r, mode='r|gz') as t:
-    for m in t:
-        if m.name == want:
-            with t.extractfile(m) as f, open('/ko_plate_syl.onnx', 'wb') as o: shutil.copyfileobj(f, o, 1 << 20)
-            break
-h = hashlib.sha256(open('/ko_plate_syl.onnx', 'rb').read()).hexdigest()
-assert h == '${SYL_SHA}', h
-print('syl ok', h)
-PY
+COPY fetch_syl.py /
+RUN python /fetch_syl.py "$SYL_URL" "$SYL_SHA" /ko_plate_syl.onnx
 
 FROM python:3.13-slim
 ENV PIP_NO_CACHE_DIR=1 PYTHONUNBUFFERED=1 HOME=/opt/vision OMP_NUM_THREADS=2
