@@ -153,7 +153,7 @@ function validate(s) {
     liveRecOtherLite: s.liveRecOtherLite !== false,
     liveRecDays: int(s.liveRecDays ?? 14, 1, 3650, '서버 녹화 보존(일)'),
     extApi: !!s.extApi,
-    extKey: (() => { const v = String(s.extKey ?? '').trim(); if (v && !/^[A-Za-z0-9_-]{16,80}$/.test(v)) throw new Error('외부 앱 키: 영문·숫자·_- 16~80자'); if (s.extApi && !v) throw new Error('외부 앱 연동을 켜려면 키가 필요합니다 (키 만들기)'); return v; })(),
+    extKey: (() => { const v = String(s.extKey ?? '').trim(); if (v && !/^[A-Za-z0-9_-]{16,80}$/.test(v)) throw new Error('외부 앱 키: 영문·숫자·_- 16~80자'); return v; })(),
     extCidrs: (() => { const v = String(s.extCidrs ?? '').trim().slice(0, 2000); const net = require('net'); for (const raw of v.split(/[\s,]+/).filter(Boolean)) { const [ip, b] = raw.split('/'); const k = net.isIP(ip); if (!k || (b != null && !(Number.isInteger(+b) && +b >= 0 && +b <= (k === 4 ? 32 : 128)))) throw new Error('외부 앱 허용 대역 형식 오류: ' + raw); } return v; })(),
     extHost: (() => { const v = String(s.extHost ?? '').trim().replace(/^https?:\/\//, '').replace(/\/.*$/, ''); if (v && !/^[\w.:[\]-]{1,100}$/.test(v)) throw new Error('서버 내부망 주소 형식 오류'); return v; })(),
     extRtsp: s.extRtsp !== false,
@@ -240,7 +240,7 @@ function validate(s) {
       bleWakeSteps: require('./btsnoop').validateSteps(s.phone.bleWakeSteps ?? ''),
       bleName: (() => { const v = String(s.phone.bleName ?? '').trim().slice(0, 200); if (v) { try { new RegExp(v, 'i'); } catch { throw new Error('블루투스 이름 규칙(정규식) 오류'); } } return v; })(),
       telemetrySec: int(s.phone.telemetrySec, 3, 600, '대시캠 상태 주기(초)'),
-      lanShare: (() => { if (s.phone.lanShare && !String(s.extKey ?? '').trim()) throw new Error('폰 내부망 공유를 켜려면 외부 앱 키가 필요합니다 (키 만들기)'); return !!s.phone.lanShare; })(),
+      lanShare: !!s.phone.lanShare,   // 키가 비어 있으면 create·update 가 만들어 넣음
       lanPort: int(s.phone.lanPort ?? 8554, 1024, 65535, '폰 내부망 공유 포트'),
       features: (() => {
         const f = s.phone.features || {};
@@ -323,7 +323,8 @@ function create(db, env) {
     get: () => cur,
     /** 부분 갱신. 검증 실패 시 Error */
     update(patch) {
-      const next = validate(merge(cur, patch));
+      let next = validate(merge(cur, patch));
+      if ((next.extApi || next.phone?.lanShare) && !next.extKey) next = { ...next, extKey: crypto.randomBytes(24).toString('base64url') }; // 외부 앱 연동을 켰는데 키가 없으면 만듦
       const prev = cur; cur = next;
       db.kv.set('settings', cur);
       for (const f of listeners) { try { f(cur, prev); } catch {} }
