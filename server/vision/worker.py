@@ -2,11 +2,11 @@
  hub ─ GET /internal/vision/next → {id, file, ts, fps, ...}  (없으면 204)
       POST /internal/vision/done ← {id, plates:[...], objs:[[ts, {car:n,...}], ...]}  (실패면 {id, error})
 녹화 파일은 데이터 폴더(읽기 전용)에서 바로 읽는다."""
-import base64, json, os, sys, time, traceback, urllib.request, urllib.error
+import re, base64, json, os, sys, time, traceback, urllib.request, urllib.error
 import cv2
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from engine import Engine  # noqa: E402
+from engine import Engine, normalize  # noqa: E402
 
 HUB = os.environ.get('HUB_URL', 'http://hub:8080').rstrip('/')
 DATA = os.environ.get('DATA_DIR', '/data')
@@ -40,17 +40,54 @@ def jpg(img, max_w=None, q=82):
     return base64.b64encode(buf.tobytes()).decode() if ok else None
 
 
+REG = re.compile(r'^[가-힣]{2}(?=\d)')
+
+
+def body(p):
+    """지역명(서울 등) 뗀 번호"""
+    return REG.sub('', p or '')
+
+
 def similar(a, b):
-    """같은 차를 다르게 읽은 것: 길이가 같고 한 글자만 다르거나, 한쪽이 다른 쪽 끝부분(앞자리 빠짐)"""
+    """같은 차를 다르게 읽은 것:
+    - 길이가 같고 한 글자만 다름, 또는 뒤 4자리가 같고 두 글자까지 다름(앞자리 숫자를 번갈아 잘못 읽음)
+    - 한쪽이 다른 쪽 끝부분(앞자리 빠짐), 또는 한글+뒤 4자리가 같음(2자리↔3자리 앞번호)"""
     if a == b: return True
-    if len(a) == len(b): return sum(x != y for x, y in zip(a, b)) <= 1
+    a, b = body(a), body(b)
+    if a == b: return True
+    if len(a) == len(b):
+        d = sum(x != y for x, y in zip(a, b))
+        return d <= 1 or (d <= 2 and a[-4:] == b[-4:])
     s, l = (a, b) if len(a) < len(b) else (b, a)
-    return len(l) - len(s) == 1 and l.endswith(s)
+    return len(l) - len(s) == 1 and (l.endswith(s) or l[-5:] == s[-5:])
+
+
+def fuse(reads):
+    """트랙 안 읽기들을 글자 자리마다 투표해 합친다(정밀 읽기는 두 배). 앞자리 하나만 계속 틀리는 경우를 바로잡음
+    reads: [(번호판, 무게)] → (번호판, 그 번호판과 자리마다 일치한 무게 비율) 또는 (None, 0)"""
+    by_len = {}
+    for p, w in reads: by_len.setdefault(len(body(p)), []).append((p, w))
+    if not by_len: return None, 0.0
+    L, group = max(by_len.items(), key=lambda kv: sum(w for _, w in kv[1]))
+    total = sum(w for _, w in group)
+    chars = []
+    for k in range(L):
+        v = {}
+        for p, w in group: c = body(p)[k]; v[c] = v.get(c, 0) + w
+        chars.append(max(v.items(), key=lambda kv: kv[1]))
+    reg = {}
+    for p, w in group:
+        r = p[:len(p) - L]
+        if r: reg[r] = reg.get(r, 0) + w
+    region = max(reg.items(), key=lambda kv: kv[1])[0] if reg and max(reg.values()) >= total * 0.5 else ''
+    out = normalize(region + ''.join(c for c, _ in chars))
+    if not out: return None, 0.0
+    return out, min(w for _, w in chars) / total
 
 
 def merge_tracks(reads, gap=4.0):
-    """프레임마다 읽은 번호판을 차 한 대(트랙)로 묶고, 표로 가장 많이·확실히 읽힌 글자를 고른다.
-    reads: [(초, 번호판, 확신도, 원문, 상자, 조각, 프레임)]"""
+    """프레임마다 읽은 번호판을 차 한 대(트랙)로 묶고, 글자 자리마다 투표해 가장 그럴듯한 번호를 고른다.
+    reads: [(초, 번호판, 확신도, 원문, 상자, 조각, 프레임, 무게)]"""
     tracks = []
     for r in sorted(reads, key=lambda x: x[0]):
         t, plate = r[0], r[1]
@@ -59,18 +96,60 @@ def merge_tracks(reads, gap=4.0):
             if t - tr['last'] <= gap and any(similar(plate, p) for p in tr['votes']):
                 hit = tr; break
         if not hit:
-            hit = {'first': t, 'last': t, 'votes': {}, 'best': None, 'bw': 0.0}; tracks.append(hit)
+            hit = {'first': t, 'last': t, 'votes': {}, 'best': None, 'bw': 0.0, 'reads': []}; tracks.append(hit)
         hit['last'] = t
         w = r[2] * (r[7] if len(r) > 7 else 1.0)   # 정밀 읽기(글자 검출)는 표를 두 배로
         hit['votes'][plate] = hit['votes'].get(plate, 0) + w
+        hit['reads'].append(r)
         if not hit['best'] or w > hit['bw']: hit['best'], hit['bw'] = r, w
+    # 2차: 시간이 겹치거나 가까운 트랙끼리 대표 번호가 같은 차로 보이면 합친다(읽는 순서 탓에 갈라진 것)
+    merged = True
+    while merged:
+        merged = False
+        for x in tracks:
+            px = max(x['votes'].items(), key=lambda kv: kv[1])[0]
+            for y in tracks:
+                if y is x or y['first'] > x['last'] + gap or x['first'] > y['last'] + gap: continue
+                py = max(y['votes'].items(), key=lambda kv: kv[1])[0]
+                if not similar(px, py): continue
+                for k, v in y['votes'].items(): x['votes'][k] = x['votes'].get(k, 0) + v
+                x['reads'] += y['reads']; x['first'] = min(x['first'], y['first']); x['last'] = max(x['last'], y['last'])
+                if y['bw'] > x['bw']: x['best'], x['bw'] = y['best'], y['bw']
+                tracks.remove(y); merged = True; break
+            if merged: break
     out = []
     for tr in tracks:
         plate, score = max(tr['votes'].items(), key=lambda kv: kv[1])
-        n = sum(1 for r in reads if tr['first'] <= r[0] <= tr['last'] and similar(r[1], plate))
         total = sum(tr['votes'].values())
-        out.append({'plate': plate, 'score': score, 'agree': score / total if total else 0, 'n': n, 'best': tr['best'], 'first': tr['first']})
+        fused, fagree = fuse([(r[1], r[2] * (r[7] if len(r) > 7 else 1.0)) for r in tr['reads']])
+        if fused and fused != plate and fagree * total > score:   # 자리별 투표가 통째 투표보다 더 많은 지지를 받으면
+            plate, score = fused, fagree * total
+        n = sum(1 for r in tr['reads'] if similar(r[1], plate))
+        out.append({'plate': plate, 'score': score, 'agree': score / total if total else 0, 'n': n, 'best': tr['best'], 'first': tr['first'], 'reads': tr['reads']})
     return out
+
+
+def verify_tracks(eng, tracks):
+    """남은 정밀 읽기 한도로, 빠른 읽기만 된 트랙을 가장 큰 조각 2장으로 다시 읽어 표에 더한다"""
+    if not eng.syl: return
+    for tr in sorted(tracks, key=lambda t: -t['n']):
+        if eng.syl_left <= 0: break
+        if any(str(r[3]).startswith('syl') for r in tr['reads']): continue
+        crops = sorted(tr['reads'], key=lambda r: -(r[4][2] - r[4][0]) * (r[4][3] - r[4][1]))[:2]
+        extra = []
+        for r in crops:
+            if eng.syl_left <= 0: break
+            eng.syl_left -= 1
+            sp, sc, sraw = eng.syl_read(r[5])
+            if sp and sc >= 0.5: extra.append((r[0], sp, sc, 'syl:' + sraw, r[4], r[5], r[6], 2.0))
+        if not extra: continue
+        tr['reads'] += extra
+        fused, fagree = fuse([(r[1], r[2] * (r[7] if len(r) > 7 else 1.0)) for r in tr['reads']])
+        if fused:
+            tr['plate'] = fused; tr['agree'] = max(tr['agree'], fagree)
+            tr['n'] = sum(1 for r in tr['reads'] if similar(r[1], fused))
+            best = max(extra, key=lambda r: r[2])
+            if best[1] == fused: tr['best'] = best
 
 
 def process(eng, job):
@@ -129,7 +208,9 @@ def process(eng, job):
     cap.release()
     objs = [[job['ts'] + k, v] for k, v in sorted(sec_obj.items()) if v]
     plates = []
-    for tr in merge_tracks(reads):
+    tracks = merge_tracks(reads)
+    verify_tracks(eng, tracks)
+    for tr in tracks:
         # 한 번만 스친 낮은 확신 읽기는 버림(오인식 방지): 두 번 이상 읽혔거나 한 번이라도 확실하면 남김
         if tr['n'] < 2 and tr['best'][2] < max(0.6, min_conf): continue
         off, _, conf, raw, (x1, y1, x2, y2), crop, frame = tr['best'][:7]

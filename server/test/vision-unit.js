@@ -97,6 +97,23 @@ assert.deepStrictEqual([r.fixed, r.added], [1, 1]);
 const fx = v.plateList({ q: '155소' })[0]; assert.strictEqual(fx.plate, '155소3426'); assert.strictEqual(fx.src, 'orig'); assert(fx.raw.includes('155소3125'), fx.raw);
 assert(sent.some((x) => x.t === 'platesFixed' && x.fixed === 1));
 assert.strictEqual(v.stats().clips.done, 1);
+// 5-1 같은 차를 다르게 읽은 것 합치기: 새로 들어올 때(더 확실한 쪽 번호로) · 예전 기록 정리
+{
+  const { sameCar } = require('../src/vision');
+  assert(sameCar('175도4725', '215도4725') && sameCar('21도4725', '175도4725') && sameCar('서울12가3456', '12가3456'));
+  assert(!sameCar('12가3456', '34나7890') && !sameCar('175도4125', '321나4125'));
+  const m0 = T - 3000; const ms1 = seg(98, m0), ms2 = seg(99, m0 + 60);
+  v.done({ id: ms1, plates: [{ t: m0 + 50, plate: '215도4725', conf: 0.6, n: 2 }] });
+  v.done({ id: ms2, plates: [{ t: m0 + 70, plate: '175도4725', conf: 0.9, n: 3 }, { t: m0 + 75, plate: '88허1234', conf: 0.9, n: 2 }] });
+  const got = v.plateList({ q: '4725' });
+  assert.strictEqual(got.length, 1, JSON.stringify(got)); assert.strictEqual(got[0].plate, '175도4725'); assert.strictEqual(got[0].n, 5);
+  db.prepare("INSERT INTO plates (ts, plate, conf, n, raw, side, file, img) VALUES (?, '315도4725', 0.5, 1, '', 'front', 'x', 0), (?, '116도4125', 0.7, 1, '', 'front', 'x', 0), (?, '211도4125', 0.8, 1, '', 'front', 'x', 0)").run(m0 + 80, m0 + 400, m0 + 420);
+  assert.strictEqual(v.mergeSimilar(m0 - 10), 2);
+  assert.deepStrictEqual(v.plateList({ q: '4725' }).map((x) => x.plate), ['175도4725']);
+  assert.deepStrictEqual(v.plateList({ q: '4125' }).map((x) => x.plate), ['211도4125']);
+  for (const x of v.plateList({ q: '4' })) if (x.ts >= m0) v.removePlate(x.id);
+  v.removePlate(v.plateList({ q: '88허' })[0]?.id || 0);
+}
 // 6 보존: 번호판 날수 지나면 사진과 함께 지움
 const old = rows[0].id; T += 91 * 86400;
 v.retention(); assert(!fs.existsSync(v.imgPath(old) || '/nope'), '사진도 지움'); assert.strictEqual(v.plateList({}).length, 0);

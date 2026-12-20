@@ -70,6 +70,7 @@ auth.idleSec = () => (cfg().sessIdleMin || 0) * 60;
 const vision = require('./src/vision').create({ frameJobs: scene, db, env, cfg, log, alerts, broadcast,
   clipFile: (n) => { if (n.includes('~')) { const f = vision.cutPath(n); return f && fs.existsSync(f) ? f : null; } const c = db.prepare('SELECT on_server FROM clips WHERE name = ?').get(n); const f = c?.on_server ? media.fileOf(n) : null; return f && fs.existsSync(f) ? f : null; } });
 setTimeout(() => { try { vision.purgeOsd(cfg().plateOsdBand / 100); } catch (e) { log('OSD 번호판 정리 오류', e.message); } }, 5000);   // 화면 아래 글자로 잘못 읽은 기존 번호판
+setTimeout(() => { try { if (!db.kv.get('migPlateMerge1')) { vision.mergeSimilar(0); db.kv.set('migPlateMerge1', 1); } } catch (e) { log('번호판 합치기 오류', e.message); } }, 8000);   // 예전에 같은 차를 여러 번호로 저장한 기록을 한 번 정리
 const snaps = require('./src/snaps').create({ db, env, log });
 const evidence = require('./src/evidence').create({ db, cfg, alerts, log });
 media.setProtect(evidence.protectedRanges);

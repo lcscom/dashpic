@@ -315,6 +315,25 @@ class Engine:
         fv, ph = hazard(boxes, frame.shape[1], frame.shape[0])
         return cnt, fv, ph
 
+    def syl_read(self, crop):
+        """정밀 읽기: 테두리 여유를 주고, 작은 조각은 키워 선명하게(언샤프) 한 뒤 읽는다. 어두우면 CLAHE 판도 읽어 더 확실한 쪽"""
+        if not self.syl or crop is None or crop.size == 0: return None, 0.0, ''
+        h = crop.shape[0]
+        img = crop
+        if h < 48:
+            f = 48.0 / max(1, h)
+            img = cv2.resize(img, None, fx=f, fy=f, interpolation=cv2.INTER_CUBIC)
+            blur = cv2.GaussianBlur(img, (0, 0), 1.2)
+            img = cv2.addWeighted(img, 1.6, blur, -0.6, 0)
+        img = cv2.copyMakeBorder(img, img.shape[0] // 4, img.shape[0] // 4, img.shape[1] // 20, img.shape[1] // 20, cv2.BORDER_REPLICATE)
+        r = self.syl.read_plate(img)
+        g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+        if (not r[0] or r[1] < 0.75) and g.mean() < 90 and self.syl_left > 0:   # 밤·역광
+            self.syl_left -= 1
+            r2 = self.syl.read_plate(cv2.cvtColor(self.clahe.apply(g), cv2.COLOR_GRAY2BGR))
+            if r2[0] and r2[1] > r[1]: r = r2
+        return r
+
     def plates(self, frame, t=None):
         """[(번호판, 확신도, 원문, 상자, 조각 BGR, 무게)] — 형식에 맞는 것만. 무게: 정밀 읽기(글자 검출)면 2, 빠른 읽기면 1"""
         out = []
@@ -346,8 +365,7 @@ class Engine:
                     if plate is None: plate, conf, raw, weight = near[2], near[3] * 0.9, 'syl~', 1.5
                 else:
                     self.syl_left -= 1
-                    big = cv2.copyMakeBorder(crop, crop.shape[0] // 4, crop.shape[0] // 4, crop.shape[1] // 20, crop.shape[1] // 20, cv2.BORDER_REPLICATE)
-                    sp, sc, sraw = self.syl.read_plate(big)
+                    sp, sc, sraw = self.syl_read(crop)
                     if sp and sc >= 0.5:
                         plate, conf, raw, weight = sp, sc, 'syl:' + sraw, 2.0
                         if t is not None: self._syl_recent.append((t, c, sp, sc))

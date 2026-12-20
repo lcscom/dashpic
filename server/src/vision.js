@@ -196,7 +196,8 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
     const plates = Array.isArray(o.plates) ? o.plates.slice(0, 200) : [];
     const objs = Array.isArray(o.objs) ? o.objs.slice(0, 7200) : [];
     const insP = db.prepare('INSERT INTO plates (ts, plate, conf, n, raw, side, file, lat, lon, img) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-    const prevSeen = db.prepare('SELECT id, conf, n FROM plates WHERE plate = ? AND ts BETWEEN ? AND ? ORDER BY ts DESC LIMIT 1');
+    const prevSeen = db.prepare('SELECT id, plate, conf, n, src FROM plates WHERE plate = ? AND ts BETWEEN ? AND ? ORDER BY ts DESC LIMIT 1');
+    const nearSame = db.prepare('SELECT id, plate, conf, n, src FROM plates WHERE side = ? AND ts BETWEEN ? AND ? ORDER BY ABS(ts - ?)');
     const own = normPlate(cfg().logbookPlate);
     const fresh = [];
     const insO = db.prepare('INSERT OR REPLACE INTO objs (ts, side, person, car, truck, bus, moto, bike, fv, ph) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
@@ -222,11 +223,18 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
         if (own && (plate === own || plate.endsWith(own) || own.endsWith(plate))) continue;   // 내 차(운행기록부 번호) — 후방·반사로 보이는 것
         const ts = Math.round(+p.t || r.ts); const g = gpsAt.get(ts - 10, ts + 10, ts) || {};
         const hasImg = typeof p.img === 'string' && p.img.length < 400000;
-        // 1분 조각 경계에 걸친 같은 차: 90초 안에 이미 있으면 합친다(더 확실하면 사진도 바꿈)
-        const dup = prevSeen.get(plate, ts - 90, ts + 90);
+        // 1분 조각 경계에 걸친 같은 차, 또는 같은 차를 글자 하나둘 다르게 읽은 것: 90초 안 같은 쪽에 있으면 합친다
+        // (더 확실한 쪽의 번호·사진으로)
+        const dup = prevSeen.get(plate, ts - 90, ts + 90) || nearSame.all(r.side, ts - 90, ts + 90, ts).find((x) => sameCar(x.plate, plate));
         if (dup) {
-          db.prepare('UPDATE plates SET n = n + ?, conf = MAX(conf, ?) WHERE id = ?').run(Math.max(1, Math.floor(+p.n || 1)), Math.max(0, Math.min(1, +p.conf || 0)), dup.id);
-          if (hasImg && (+p.conf || 0) > dup.conf) writeImgs(dup.id, ts, p);
+          const pc = Math.max(0, Math.min(1, +p.conf || 0));
+          const better = pc > dup.conf && dup.src !== 'orig';
+          db.prepare('UPDATE plates SET n = n + ?, conf = MAX(conf, ?) WHERE id = ?').run(Math.max(1, Math.floor(+p.n || 1)), pc, dup.id);
+          if (better && dup.plate && dup.plate !== plate) {
+            db.prepare('UPDATE plates SET plate = ?, raw = ? WHERE id = ?').run(plate, `라이브 ${dup.plate} → ${plate}`.slice(0, 40), dup.id);
+            db.prepare('UPDATE pbox SET plate = ? WHERE plate = ? AND side = ? AND ts BETWEEN ? AND ?').run(plate, dup.plate, r.side, ts - 120, ts + 120);
+          }
+          if (hasImg && better) writeImgs(dup.id, ts, p);
           continue;
         }
         const id = insP.run(ts, plate, Math.max(0, Math.min(1, +p.conf || 0)), Math.max(1, Math.floor(+p.n || 1)), String(p.raw || '').slice(0, 40), r.side, r.file, g.lat ?? null, g.lon ?? null, hasImg ? 1 : 0).lastInsertRowid;
@@ -370,6 +378,28 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
     if (ids.length || nb) log('화면 아래 글자를 번호판으로 잘못 읽은 기록 정리', ids.length + '건');
     return ids.length;
   }
+  /** 이미 저장된 기록 정리: 같은 쪽 90초 안의 같은 차(글자 하나둘 다르게 읽음)를 하나로 — 더 확실한(또는 원본으로 고친) 쪽을 남기고 횟수를 더한다 */
+  function mergeSimilar(sinceTs = 0) {
+    const rows = db.prepare('SELECT id, ts, plate, conf, n, side, src FROM plates WHERE ts >= ? ORDER BY side, ts').all(sinceTs);
+    const rank = (x) => (x.src === 'orig' ? 2 : 0) + x.conf;
+    let merged = 0, open = [];
+    db.exec('BEGIN');
+    try {
+      for (const x of rows) {
+        open = open.filter((k) => k.side === x.side && x.ts - k.ts <= 90);
+        const k = open.find((o) => sameCar(o.plate, x.plate));
+        if (!k) { open.push({ ...x }); continue; }
+        const [keep, drop] = rank(x) > rank(k) ? [x, k] : [k, x];
+        db.prepare('UPDATE plates SET n = n + ?, conf = MAX(conf, ?) WHERE id = ?').run(drop.n || 1, drop.conf, keep.id);
+        db.prepare('UPDATE pbox SET plate = ? WHERE plate = ? AND side = ? AND ts BETWEEN ? AND ?').run(keep.plate, drop.plate, x.side, drop.ts - 120, drop.ts + 120);
+        removePlate(drop.id); merged++;
+        Object.assign(k, keep === x ? x : k, { n: (k.n || 1) + (drop.n || 1), ts: Math.max(k.ts, x.ts) });
+      }
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+    if (merged) log('같은 차를 다르게 읽은 번호판 기록 합침', merged + '건');
+    return merged;
+  }
   function removePlate(id) {
     for (const f of [imgPath(id, false), imgPath(id, true)]) if (f) try { fs.unlinkSync(f); } catch {}
     return db.prepare('DELETE FROM plates WHERE id = ?').run(id).changes;
@@ -401,7 +431,7 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
     return { clips: cj, recs: r, plates: p, worker: status.worker, workerAlive: !!status.worker && now() - status.worker < 120, lastDone: status.lastDone, lastError: status.lastError };
   }
 
-  return { purgeOsd, queueCut, cutPath, dropOldestRec, queueClip, applyOsd, boxRange, hazards, setKeep, day, filesFor, lastWriteAge, scan, next, done, list, plateList, objsRange, removePlate, retention, stats, checkToken, imgPath, recPath, setSideHint: (f) => { sideHint = f; }, token: () => token };
+  return { mergeSimilar, purgeOsd, queueCut, cutPath, dropOldestRec, queueClip, applyOsd, boxRange, hazards, setKeep, day, filesFor, lastWriteAge, scan, next, done, list, plateList, objsRange, removePlate, retention, stats, checkToken, imgPath, recPath, setSideHint: (f) => { sideHint = f; }, token: () => token };
 }
 
 function normPlate(v) { const t = String(v || '').replace(/[\s-]/g, ''); return /^[가-힣]{0,2}\d{2,3}[가-힣]\d{4}$/.test(t) ? t : ''; }
@@ -415,6 +445,18 @@ function nearMatch(plate, q) {
   }
   return false;
 }
+/** 같은 차를 다르게 읽은 것(지역명 무시): 한 글자 다름 · 뒤 4자리 같고 두 글자까지 다름 · 앞자리 빠짐 · 한글+뒤 4자리 같음(2↔3자리 앞번호) */
+function sameCar(a, b) {
+  a = String(a || '').replace(/^[가-힣]{2}(?=\d)/, ''); b = String(b || '').replace(/^[가-힣]{2}(?=\d)/, '');
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (a.length === b.length) {
+    let d = 0; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) d++;
+    return d <= 1 || (d <= 2 && a.slice(-4) === b.slice(-4));
+  }
+  const [sh, lo] = a.length < b.length ? [a, b] : [b, a];
+  return lo.length - sh.length === 1 && (lo.endsWith(sh) || lo.slice(-5) === sh.slice(-5));
+}
 function distM(a, b) { const R = 6371e3, r = Math.PI / 180; const x = (b.lon - a.lon) * r * Math.cos(((a.lat + b.lat) / 2) * r), y = (b.lat - a.lat) * r; return Math.hypot(x, y) * R; }
 
-module.exports = { create, OBJ_KEYS, normPlate, nearMatch };
+module.exports = { create, OBJ_KEYS, normPlate, nearMatch, sameCar };

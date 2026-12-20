@@ -16,7 +16,7 @@ COPY requirements.txt ./
 RUN pip install -r requirements.txt
 RUN python -c "from open_image_models.detection.factory import create_detector as c; c('rf-detr-nano-384-coco'); c('yolo-v9-t-384-license-plate-end2end')" \
  && chmod -R a+rX /opt/vision
-COPY engine.py worker.py ./
+COPY engine.py worker.py test_fuse.py ./
 COPY models ./models
 COPY --from=sylmodel /ko_plate_syl.onnx ./models/ko_plate_syl.onnx
 RUN python -c "import sys; sys.path.insert(0, '.'); from engine import PlateReader, normalize; r = PlateReader(); from engine import SyllableReader; SyllableReader(); assert normalize('12가 3456') == '12가3456'; print('ok')"
