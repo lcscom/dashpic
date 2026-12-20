@@ -240,6 +240,7 @@ def cars_compose(cars, secret):
             "    environment:   # WebRTC 후보 포트가 호스트 포트와 같아야 하므로 컨테이너 안 포트도 바꾼다",
             f"      MTX_WEBRTCLOCALUDPADDRESS: ':{port}'",
             f"      MTX_WEBRTCLOCALTCPADDRESS: ':{port}'",
+            f"      MTX_AUTHHTTPADDRESS: http://hub-{cid}:8080/internal/mtx-auth   # RTSP 인증은 그 차의 허브가 판단",
             "    ports:",
             f'      - "{port}:{port}/udp"',
             f'      - "{port}:{port}/tcp"',
