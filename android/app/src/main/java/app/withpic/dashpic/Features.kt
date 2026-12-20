@@ -25,6 +25,9 @@ import java.time.format.DateTimeFormatter
  *  11 사람 감지(대시캠 보행자 경고 + 폰에서 영상·사진 분석)
  * 대시캠 설정을 바꾸는 명령은 모두 정차 중이거나 사람이 직접 누를 때만 보낸다(주행 중 경고음 등을 끄지 않게).
  */
+/** 원본(4K) 사진을 서버에 올리는 직접 촬영: 앱 '지금 찍기'·웹 원격·미디어 버튼 */
+private val ORIG_SOURCES = setOf("폰", "원격", "버튼")
+
 class Features(
     private val ctx: Context,
     private val prefs: Prefs,
@@ -577,7 +580,8 @@ class Features(
      * personAlertOnly: 주기 감시 — 사람이 없으면 서버로 보내지 않는다.
      */
     /** 대시캠 사진(photo.cgi) → getfilecount에서 늘어난 종류의 새 JPG(전·후방). 사진 기능이 없으면 빈 목록 */
-    private suspend fun photoImages(): List<Pair<ByteArray, String>> {
+    /** (사진, 설명, 후방이면 true) — 대시캠이 찍은 그대로의 원본 JPG(전방 4K) */
+    private suspend fun photoImages(): List<Triple<ByteArray, String, Boolean?>> {
         val before = FeatLogic.counts(api.call("getfilecount.cgi"))
         val pr = api.call("photo.cgi")
         if (!ok(pr)) { Bus.log("photo.cgi 응답: ${pr?.take(120) ?: "없음"}"); return emptyList() }
@@ -596,7 +600,8 @@ class Features(
         }
         set { it.copy(snapping = "사진 받는 중") }
         return photos.distinctBy { it.url }.take(2).mapNotNull { p ->
-            api.range(p.url, 0, null)?.takeIf { it.size > 1000 }?.let { it to (if (p.rear || p.name.contains("R.")) "후방" else "전방") + " 사진" }
+            val rear = p.rear || p.name.contains("R.")
+            api.range(p.url, 0, null)?.takeIf { it.size > 1000 }?.let { Triple(it, (if (rear) "후방" else "전방") + " 사진", rear) }
         }
     }
 
@@ -620,14 +625,24 @@ class Features(
             set { it.copy(snapping = "촬영 요청") }
             val images = ArrayList(photoImages())
             // 대체: 사진이 안 되면 가장 최근 녹화 썸네일(주기 감시는 사진만 — 같은 썸네일을 반복 분석하지 않게)
-            if (images.isEmpty() && !personAlertOnly) images += thumbImages(false) + thumbImages(true)
+            if (images.isEmpty() && !personAlertOnly) images += (thumbImages(false) + thumbImages(true)).map { Triple(it.first, it.second, null) }
             if (images.isEmpty()) return JSONObject().put("ok", false).put("error", "대시캠 사진·썸네일을 얻지 못함")
             val out = JSONArray()
-            for ((bytes, note) in images) {
-                val info = analyzeAndSend(bytes, source, note, personAlertOnly) ?: continue
+            // 직접 찍은 사진(앱 '지금 찍기'·웹 원격·버튼)은 대시캠 원본(4K) 그대로 서버에도 올린다. 미리보기·감지는 1280으로
+            val keepOrig = source in ORIG_SOURCES
+            val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS"))
+            var origs = 0
+            for ((bytes, note, rear) in images) {
+                val origName = if (keepOrig && rear != null) "ORIG_${stamp}_${if (rear) "R" else "F"}.jpg" else null
+                val info = analyzeAndSend(bytes, source, note, personAlertOnly, origName) ?: continue
+                if (origName != null) {
+                    val f = File(File(ctx.filesDir, "orig").apply { mkdirs() }, origName)
+                    if (runCatching { f.writeBytes(bytes) }.isSuccess) { clips().uploadSide(f, origName, "photo") { f.delete() }; origs++ }
+                }
                 out.put(JSONObject().put("file", info.file).put("persons", info.persons).put("note", info.note))
             }
-            return JSONObject().put("ok", true).put("images", out)
+            if (origs > 0) Bus.log("원본 사진 ${origs}장(${images.filter { it.third != null }.sumOf { it.first.size } / 1_000_000}MB) 서버로 올리는 중")
+            return JSONObject().put("ok", true).put("images", out).put("originals", origs)
         } finally {
             set { it.copy(snapping = null) }
             snapLock.unlock()
@@ -675,7 +690,7 @@ class Features(
         if (!snapLock.tryLock()) return
         try {
             // 화면 얻기: 2분 안 녹화 썸네일이 있으면 그것(SD에 새 파일을 만들지 않음), 없으면 대시캠 사진
-            val img = (thumbImages(false, 150).ifEmpty { photoImages().filter { it.second.startsWith("전방") } }).firstOrNull()
+            val img = (thumbImages(false, 150).ifEmpty { photoImages().filter { it.second.startsWith("전방") }.map { it.first to it.second } }).firstOrNull()
             if (img == null) { set { it.copy(motion = "화면을 얻지 못함(사진·썸네일 없음)") }; return }
             val (bytes, note) = img
             val cur = luma(bytes) ?: return
@@ -723,13 +738,13 @@ class Features(
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = s })
     }
 
-    private fun analyzeAndSend(bytes: ByteArray, source: String, note: String, personOnly: Boolean): SnapInfo? {
+    private fun analyzeAndSend(bytes: ByteArray, source: String, note: String, personOnly: Boolean, orig: String? = null): SnapInfo? {
         val bmp = decode(bytes) ?: return null
-        return sendImage(bmp, source, note, personOnly).also { bmp.recycle() }
+        return sendImage(bmp, source, note, personOnly, orig = orig).also { bmp.recycle() }
     }
 
     /** 감지(사람 + 주차 감시면 가까운 차량) → 있으면 상자 그림 → 폰에 저장 → 서버로 */
-    private fun sendImage(bmp: Bitmap, source: String, note: String, personOnly: Boolean, clip: String? = null): SnapInfo? {
+    private fun sendImage(bmp: Bitmap, source: String, note: String, personOnly: Boolean, clip: String? = null, orig: String? = null): SnapInfo? {
         val parkWatch = source == "주차 감시"
         val base = prefs.fPersonScore / 100f
         val min = if (parkWatch) FeatLogic.nightScore(base, LocalDateTime.now().hour) else base
@@ -739,11 +754,11 @@ class Features(
         }
         set { it.copy(detector = detector.status) }
         if (personOnly && hits.isEmpty()) return null
-        return sendHits(bmp, hits, source, note, clip)
+        return sendHits(bmp, hits, source, note, clip, orig = orig)
     }
 
     private fun sendHits(bmp: Bitmap, hits: List<PersonDetector.Hit>, source: String, note: String, clip: String? = null,
-                         motion: Int = 0, loiterSec: Int = 0): SnapInfo? {
+                         motion: Int = 0, loiterSec: Int = 0, orig: String? = null): SnapInfo? {
         val people = hits.filter { it.isPerson }
         val vehicles = hits.size - people.size
         // 5 반복 접근: 같은 자리(화면 비율)에 10분 안 3번째
@@ -775,7 +790,7 @@ class Features(
             persons = if (hits.isNotEmpty()) (listOf(info) + f.persons).take(30) else f.persons) }
         send(JSONObject().put("t", "snap").put("ts", ts / 1000).put("source", source).put("note", note)
             .put("persons", people.size).put("vehicles", vehicles).put("repeat", repeat).put("motion", motion).put("loiter", loiterSec).put("score", (best * 100).toInt()).put("clip", clip ?: JSONObject.NULL)
-            .put("jpg", Base64.encodeToString(jpg, Base64.NO_WRAP)))
+            .put("orig", orig ?: JSONObject.NULL).put("jpg", Base64.encodeToString(jpg, Base64.NO_WRAP)))
         if (hits.isNotEmpty()) Bus.log("감지: 사람 ${people.size} · 차량 $vehicles${if (repeat) " · 반복 접근" else ""}(최고 ${(best * 100).toInt()}%) — $source $note")
         return info
     }

@@ -551,9 +551,12 @@ class ClipSync(
         if (dst.exists()) dst.delete()
     }
     /** 다른 파일(타임랩스 등) 올리기 */
-    fun uploadSide(file: File, name: String, kind: String) { side.trySend(Side(file, name, kind)) }
+    fun uploadSide(file: File, name: String, kind: String, then: (() -> Unit)? = null) { side.trySend(Side(file, name, kind, then)) }
 
     suspend fun sideLoop() {
+        // 지난번에 못 올린 원본 사진(지금 찍기)부터 다시
+        File(ctx.filesDir, "orig").listFiles()?.filter { it.name.startsWith("ORIG_") && it.name.endsWith(".jpg") }?.sortedBy { it.name }
+            ?.forEach { f -> uploadSide(f, f.name, "photo") { f.delete() } }
         while (true) {
             val it = side.receive()
             var file = it.file; var kind = it.kind
@@ -573,14 +576,17 @@ class ClipSync(
                 file = dst; kind = "lite"
             }
             var tries = 0
+            var r: Up
             while (true) {
                 val http = links.cellHttp
                 if (http == null || prefs.agentToken.isEmpty()) { delay(5000); continue }
-                val r = try { upload(http, file, it.name, kind) } catch (e: CancellationException) { throw e } catch (e: Exception) { Bus.log("업로드 오류($kind) ${it.name}: ${e.message}"); Up.FAIL }
+                r = try { upload(http, file, it.name, kind) } catch (e: CancellationException) { throw e } catch (e: Exception) { Bus.log("업로드 오류($kind) ${it.name}: ${e.message}"); Up.FAIL }
                 if (r == Up.FAIL && ++tries < 6) { delay(ServiceLogic.backoffMs(tries)); continue }
                 break
             }
             if (kind == "lite") { file.delete(); Bus.set { s -> s.copy(feat = s.feat.copy(lite = "경량본 올림 ${it.name}")) } }
+            // 원본 사진은 못 올렸으면 폰에 두고(다음 실행 때 다시) 지우지 않는다
+            if (kind == "photo" && r != Up.DONE && r != Up.DROP) { Bus.log("원본 사진을 아직 못 올림 — 폰에 두고 나중에 다시 ${it.name}"); continue }
             it.then?.invoke()
         }
     }

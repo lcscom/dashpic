@@ -1622,6 +1622,7 @@ function connect() {
       case 'phonelogs': if (!Array.isArray(o.lines)) break; pdData.logs.push(...o.lines); if (pdData.logs.length > 1000) pdData.logs.splice(0, pdData.logs.length - 1000); diagLater(); break;
       case 'featstate': st.feat = o.feat; renderFeat(); break;
       case 'snap': snapCache.unshift(o.snap); renderSnaps(); break;
+      case 'snapOrig': for (const x of snapCache) if (x.orig === o.orig) x.origSize = o.size; renderSnaps(); break;
       case 'package': loadPkgs(); break;
       case 'parkspot': st.parkSpot = o.spot; renderPark(); break;
       case 'parktimer': st.parkTimer = o.timer; renderPark(); break;
@@ -1794,9 +1795,10 @@ async function loadSnaps() { snapCache = await api('/api/snaps?limit=60'); if (!
 function renderSnaps() {
   const list = snapCache.filter((x) => !snapPersonsOnly || x.persons > 0).slice(0, 12);
   $('snapGrid').innerHTML = list.map((x) => `<a class="snap ${x.persons ? 'p' : ''}" href="/snaps/${encodeURIComponent(x.file)}" target="_blank" rel="noopener" title="${esc(x.source + ' · ' + x.note)}">
-    <img src="/snaps/${encodeURIComponent(x.file)}" alt="${esc(x.note)}" loading="lazy"><span>${x.persons ? `사람 ${x.persons} · ` : ''}${esc(KST(x.ts))}</span></a>`).join('')
+    <img src="/snaps/${encodeURIComponent(x.file)}" alt="${esc(x.note)}" loading="lazy"><span>${x.persons ? `사람 ${x.persons} · ` : ''}${esc(KST(x.ts))}${x.orig ? (x.origSize ? ` · <b data-orig="${esc(x.orig)}" title="대시캠 원본 사진 내려받기">원본 ${(x.origSize / 1e6).toFixed(1)}MB</b>` : ' · 원본 올리는 중') : ''}</span></a>`).join('')
     || '<div class="mut" style="font-size:13px">스냅샷이 아직 없습니다. 버튼을 누르거나 충격·주차 클립이 들어오면 사람 감지 결과가 여기에 쌓입니다.</div>';
 }
+$('snapGrid').addEventListener('click', (e) => { const o = e.target.closest('[data-orig]'); if (!o) return; e.preventDefault(); location.href = '/snaps/orig/' + encodeURIComponent(o.dataset.orig); });
 $('edogBox').onclick = (e) => { const b = e.target.closest('[data-edog]'); if (!b) return; runFeat('edog', { key:b.dataset.edog, on:b.getAttribute('aria-pressed') !== 'true' }); };
 FEAT_OP.preserve = '지금 보존'; FEAT_OP.record = '녹화 다시 시작'; FEAT_OP.cfgbackup = '설정 백업'; FEAT_OP.edog = '단속 안내'; FEAT_OP.restore = '설정 복원';
 // 증거 패키지

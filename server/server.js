@@ -545,8 +545,8 @@ const statOr = (f) => { try { return fs.statSync(f); } catch { return null; } };
 async function handleUpload(req, res, u, p) {
   if (!auth.agent(req)) { req.resume(); return json(res, 401, { error: 'unauthorized' }); }
   const name = u.searchParams.get('name') || '';
-  const kind = u.searchParams.get('kind') || '';   // '' 원본 | lite 720p 경량본 | tl 타임랩스
-  const file = kind === 'lite' ? media.liteOf(name) : kind === 'tl' ? extras.tlFile(name) : kind === 'cut' ? vision.cutPath(name) : kind === '' ? media.fileOf(name) : null;
+  const kind = u.searchParams.get('kind') || '';   // '' 원본 | lite 720p 경량본 | tl 타임랩스 | cut | photo 대시캠 원본 사진(지금 찍기)
+  const file = kind === 'lite' ? media.liteOf(name) : kind === 'tl' ? extras.tlFile(name) : kind === 'cut' ? vision.cutPath(name) : kind === 'photo' ? snaps.origOf(name) : kind === '' ? media.fileOf(name) : null;
   if (!file) { req.resume(); return json(res, 400, { error: 'bad name' }); }
   if (kind === '' && db.prepare('SELECT tier FROM clips WHERE name = ?').get(name)?.tier) { req.resume(); return json(res, 200, { size: 0, done: true, tiered: true }); }   // 이미 옮겨 둔 원본
   if (kind === 'lite' && statOr(media.fileOf(name))) { req.resume(); return json(res, 200, { size: 0, done: true, original: true }); }   // 원본이 이미 있으면 경량본 불필요
@@ -611,6 +611,7 @@ async function handleUpload(req, res, u, p) {
   if (total && size >= total) {
     fs.renameSync(part, file);
     if (kind === 'tl') { extras.addTimelapse(name, size); return json(res, 200, { size, done: true }); }
+    if (kind === 'photo') { log('대시캠 원본 사진 받음', name, Math.round(size / 1e5) / 10 + 'MB'); broadcast({ t: 'snapOrig', orig: name, size }); return json(res, 200, { size, done: true }); }
     if (kind === 'cut') { vision.queueCut(name); log('번호판 다시 읽기용 원본 조각', name, size); return json(res, 200, { size, done: true }); }   // 4K 원본 ±1.5초
     if (kind === 'lite') {
       media.registerLite(name, size); media.makePoster(name);

@@ -76,6 +76,21 @@ const JPG = Buffer.from('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP/////////////////////
     r = await req('GET', '/api/alerts'); assert(r.json.some((a) => a.type === 'person' && a.level === 'critical' && a.title === '사람 2명 감지'));
     console.log('OK 스냅샷 저장(JPEG만)·사람만 보기·사람 감지 알림, 경로 조작 차단');
 
+    // 지금 찍기: 미리보기(1280)와 따로 대시캠 원본(4K) 사진을 업로드(kind=photo) → 목록에 원본 크기 · 내려받기
+    const orig = 'ORIG_20261221-072400-123_F.jpg', big = Buffer.concat([JPG, Buffer.alloc(5000, 7)]);
+    ws.send(JSON.stringify({ t: 'snap', ts: ts + 1, source: '폰', note: '전방 사진', persons: 0, score: 0, orig, jpg: JPG.toString('base64') }));
+    await sleep(200);
+    r = await req('GET', '/api/snaps'); let so = r.json.find((x) => x.orig === orig); assert(so && so.origSize === 0, '원본 올리기 전');
+    r = await req('GET', '/snaps/orig/' + orig); assert.strictEqual(r.code, 404);
+    const AH = { authorization: 'Bearer ' + token };
+    r = await req('POST', `/api/upload?name=${orig}&kind=photo&offset=0&total=${big.length}`, { headers: AH, body: big }); assert(r.json.done, JSON.stringify(r.json));
+    r = await req('POST', `/api/upload?name=../x.jpg&kind=photo&offset=0&total=3`, { headers: AH, body: Buffer.alloc(3) }); assert.strictEqual(r.code, 400, '원본 이름 검사');
+    r = await req('GET', '/api/snaps'); so = r.json.find((x) => x.orig === orig); assert.strictEqual(so.origSize, big.length);
+    r = await req('GET', '/snaps/orig/' + orig); assert.strictEqual(r.code, 200); assert(r.raw.equals(big)); assert(/attachment/.test(r.h['content-disposition']));
+    r = await req('DELETE', '/api/snaps?file=' + so.file); assert(r.json.ok);
+    assert(!fs.existsSync(path.join(DATA, 'snaps', 'orig', orig)), '스냅샷 지우면 원본도');
+    console.log('OK 지금 찍기 원본(4K) 사진 업로드·내려받기·함께 삭제');
+
     ws.send(JSON.stringify({ t: 'feature', kind: 'tpms', title: '타이어 이상', detail: '1 공기압 낮음 150kPa', level: 'warn', silent: false }));
     ws.send(JSON.stringify({ t: 'featstate', parked: true, adas: '시내', quiet: false, clock: '맞음(차이 0초)', tpms: [], sd: '50%', detector: '사용 가능' }));
     await sleep(200);

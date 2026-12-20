@@ -360,6 +360,11 @@ function create(ctx) {
       if (req.method === 'DELETE') return json(res, 200, { ok: snaps.remove(String(u.searchParams.get('file') || '')) });
       return json(res, 200, snaps.query({ persons: u.searchParams.get('persons') === '1', limit: num(u.searchParams.get('limit')) || 60 }));
     }
+    if (p.startsWith('/snaps/orig/')) {   // 대시캠 원본 사진(4K) — 내려받기
+      const n = decode(path.basename(p)), f = snaps.origOf(n);
+      if (f && require('fs').existsSync(f)) res.setHeader('Content-Disposition', `attachment; filename="${n}"`);
+      return f && require('fs').existsSync(f) ? serveFile(req, res, f, 'private, max-age=86400') : json(res, 404, { error: '원본이 아직 서버에 없습니다(폰이 올리는 중)' });
+    }
     if (p.startsWith('/snaps/')) {
       const f = snaps.fileOf(decode(path.basename(p)));
       return f ? serveFile(req, res, f, 'private, max-age=86400') : json(res, 404, {});

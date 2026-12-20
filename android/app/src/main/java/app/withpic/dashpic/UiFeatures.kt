@@ -148,7 +148,7 @@ internal fun FeaturesScreen(st: UiState, prefs: Prefs, pad: PaddingValues) {
             Panel("① 스냅샷 · 사람 감지", trailing = { Tag(if (f.detector.startsWith("사용 가능")) "감지 모델 준비" else "감지 모델 확인", if (f.detector.startsWith("사용 가능")) c.ok else c.warn) }) {
                 Buttons {
                     Act(if (f.snapping != null) "${f.snapping}…" else "지금 찍기", enabled = ready && f.snapping == null, primary = true) {
-                        exec("스냅샷") { fe -> fe.snapshot("폰").let { r -> if (r.optBoolean("ok")) "사진 ${r.optJSONArray("images")?.length() ?: 0}장" else r.optString("error") } }
+                        exec("스냅샷") { fe -> fe.snapshot("폰").let { r -> if (r.optBoolean("ok")) "사진 ${r.optJSONArray("images")?.length() ?: 0}장" + (if (r.optInt("originals") > 0) " · 원본(4K) ${r.optInt("originals")}장 서버로 올리는 중" else " · 대시캠 사진 기능이 없어 원본 없음(썸네일)") else r.optString("error") } }
                     }
                 }
                 f.snap?.let { s ->
