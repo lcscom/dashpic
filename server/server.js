@@ -83,11 +83,16 @@ const hostOf = (u) => { try { return new URL(u).host; } catch { return ''; } };
 const syncHost = (s) => control.writeConfig({ autoUpdate: s.autoUpdate, branch: s.updateBranch, hostname: hostOf(s.publicUrl) });
 syncHost(cfg());
 mediamtx.apply(cfg());
-const webrtcHosts = (s) => String(s.webrtcHosts || '').split(',').map((x) => x.trim()).filter(Boolean);
-mediamtx.setWebrtcHosts(webrtcHosts(cfg()));
+const lan = require('./src/lan').create({ cfg, control, log });   // 집 내부망 우선 연결
+// WebRTC 후보: 관리에서 정한 주소 + 에이전트가 알려준 VM 내부망 IP(같은 집 기기는 Cloudflare를 거치지 않고 바로 영상)
+const webrtcHosts = (s) => [...new Set([...String(s.webrtcHosts || '').split(',').map((x) => x.trim()).filter(Boolean), ...lan.hostLan()])];
+let lastHosts = '';
+const applyHosts = () => { const h = webrtcHosts(cfg()); if (h.join() !== lastHosts) { lastHosts = h.join(); mediamtx.setWebrtcHosts(h); } };
+applyHosts();
+lan.refreshEgress().catch(() => {});
 settings.onChange((s, prev) => {
   syncHost(s);
-  if (s.webrtcHosts !== prev.webrtcHosts) mediamtx.setWebrtcHosts(webrtcHosts(s));
+  if (s.webrtcHosts !== prev.webrtcHosts) applyHosts();
   if (s.livePath !== prev.livePath || s.livePath2 !== prev.livePath2) mediamtx.apply(s);
   if (s.plateOsdBand !== prev.plateOsdBand) try { vision.purgeOsd(s.plateOsdBand / 100); } catch {}
   if (s.liveRec !== prev.liveRec || s.liveRecSide !== prev.liveRecSide || s.frameGrab !== prev.frameGrab) { state.recSideSent = null; syncRec(); }
@@ -833,7 +838,10 @@ const server = http.createServer(async (req, res) => {
     // 이하 뷰어 인증(관리자 + 가족 계정 + API 토큰)
     const tok = ent.tokenSession(req, auth.ip(req));
     if (tok?.error) { ent.audit({ user: 'token', ip: auth.ip(req), method: req.method, path: p, status: 401, detail: tok.error }); return json(res, 401, { error: tok.error }); }
-    const sess = gwSess || tok || auth.session(req);
+    const sess0 = gwSess || tok || auth.session(req);
+    // 집 내부망: /cam(라이브 전용 화면)과 그 영상은 로그인 없이 — 이미 집 안에 있는 기기라 토큰이 필요 없음(보기 전용 역할)
+    const lanAnon = !sess0 && cfg().lanTrust && lan.isLanReq(req) && (p === '/cam' || p === '/api/camstat' || p.startsWith('/webrtc/') || p.startsWith('/hls/'));
+    const sess = sess0 || (lanAnon ? { user: '내부망', role: 'video', lan: true } : null);
     if (sess?.token) { const why = ent.tokenDeny(sess.scope, req.method, p); if (why) return json(res, 403, { error: why }); }
     if (sess && sess.role === 'admin' && ent.adminIpDenied(auth.ip(req))) {   // 관리자 IP 허용 목록
       ent.audit({ user: sess.user, role: sess.role, ip: auth.ip(req), method: req.method, path: p, status: 403, detail: '허용되지 않은 IP' });
@@ -841,11 +849,15 @@ const server = http.createServer(async (req, res) => {
     }
     if (sess && ent.shouldAudit(req.method, p)) { const ip0 = auth.ip(req); res.on('finish', () => ent.audit({ user: sess.user, role: sess.role, ip: ip0, method: req.method, path: p + (u.search && /export|csv|report/.test(p) ? u.search : ''), status: res.statusCode, detail: req.auditDetail || '' })); }
     if (p === '/metrics' && sess) { if (sess.role !== 'admin') return json(res, 403, {}); res.writeHead(200, { 'content-type': 'text/plain; version=0.0.4; charset=utf-8', 'cache-control': 'no-store' }); return res.end(await ent.metrics(state)); }
+    if (lanAnon) { if (p === '/cam') return serveFile(req, res, path.join(__dirname, 'public', 'cam.html')); if (p === '/api/camstat') return json(res, 200, { agent: !!state.agent, camOnline: !!state.camOnline }); }
     if (!sess) {
-      if (p === '/' || p === '/index.html' || p === '/car') { res.writeHead(303, { location: '/login' }); return res.end(); }
+      if (p === '/' || p === '/index.html' || p === '/car' || p === '/cam') { res.writeHead(303, { location: '/login' + (p === '/cam' ? '?next=/cam' : '') }); return res.end(); }
       return json(res, 401, { error: 'login required' });
     }
-    if (p === '/api/me') return json(res, 200, { ...sess, car: env.CAR_ID || 'main', banner: ent.banner() });
+    if (p === '/api/me') return json(res, 200, { ...sess, car: env.CAR_ID || 'main', banner: ent.banner(), lan: lan.info(req) });
+    if (p === '/cam') return serveFile(req, res, path.join(__dirname, 'public', 'cam.html'));
+    if (p === '/api/camstat') return json(res, 200, { agent: !!state.agent, camOnline: !!state.camOnline });
+    if (p === '/api/lan' && sess.role === 'admin') return json(res, 200, { ...lan.info(req), hostLan: lan.hostLan(), egress: lan.egress(), webrtcHosts: webrtcHosts(cfg()) });
     // 5차 8 차 목록·다른 차로 중계(역할 제한은 그 차 허브가 같은 규칙으로)
     if (p === '/garage/cars') return json(res, 200, { cars: garage ? garage.list() : [], current: env.CAR_ID || 'main' });
     if (gm) return garage.proxy(req, res, gm[0], gm[1], u.search, sess);
@@ -853,7 +865,7 @@ const server = http.createServer(async (req, res) => {
       const deny = familyDeny(sess.role, req.method, p);
       if (deny === 'family') return serveFile(req, res, path.join(__dirname, 'public', 'family.html'));
       if (deny) return json(res, 403, { error: '권한이 없습니다' });
-      if (/^\/(clips|snaps|hls|highlights|timelapse)\//.test(p)) accessLog(sess.user, p);
+      if (!sess.lan && /^\/(clips|snaps|hls|highlights|timelapse)\//.test(p)) accessLog(sess.user, p);
     }
     if (p === '/car') return serveFile(req, res, path.join(__dirname, 'public', 'car.html'));
     if (STATIC[p]) return serveFile(req, res, path.join(__dirname, 'public', STATIC[p]));
@@ -1092,6 +1104,7 @@ const timers = [
   setInterval(safe('AI 주행 일지', () => { scene.driveTick().catch((e) => log('주행 일지 오류', e.message)); }), 60e3),
   setInterval(safe('서버 녹화 상태', () => syncRec()), 30e3),
   setInterval(safe('가용성 기록', () => { ent.availTick().catch(() => {}); }), 60e3),
+  setInterval(safe('내부망 정보', () => { applyHosts(); lan.refreshEgress().catch(() => {}); }), 300e3),
   setInterval(safe('감사 로그 정리', () => ent.auditPrune()), 6 * 3600e3),
   setTimeout(safe('정리', () => { media.retention(); db.maintain(); }), 10000),
   resetTimer,

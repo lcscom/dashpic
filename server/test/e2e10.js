@@ -408,6 +408,14 @@ const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch 
     r = await req(A, 'PUT', '/api/admin/settings', jsonb({ quietFrom: '23:00', quietTo: '07:00' })); assert.strictEqual(r.code, 200);
     r = await req(A, 'PUT', '/api/admin/settings', jsonb({ quietFrom: '', quietTo: '' }));
     console.log('OK 체감 기능 API(이전·다음 주행·알림 끄기·방해 금지)');
+    // 집 내부망: /cam 은 로그인 없이(테스트 요청은 127.0.0.1에서 직접 = 내부망), 터널(cf-ray)로 오면 로그인 필요
+    r = await req(A, 'GET', '/cam', { ck: '' }); assert(r.code === 200 && r.raw.toString().includes('대시픽 라이브'), '내부망 /cam 로그인 없이');
+    r = await req(A, 'GET', '/api/camstat', { ck: '' }); assert.strictEqual(typeof r.json.agent, 'boolean');
+    r = await req(A, 'GET', '/cam', { ck: '', headers: { 'cf-ray': 'x', 'cf-connecting-ip': '203.0.113.5' } }); assert.strictEqual(r.code, 303, '바깥에서는 로그인으로');
+    r = await req(A, 'GET', '/api/state', { ck: '' }); assert.strictEqual(r.code, 401, '내부망이어도 다른 API는 로그인 필요');
+    r = await req(A, 'GET', '/api/me'); assert('lan' in r.json && r.json.lan.lan === true);
+    r = await req(A, 'PUT', '/api/admin/settings', jsonb({ lanTrust: false })); r = await req(A, 'GET', '/cam', { ck: '' }); assert.strictEqual(r.code, 303, '끄면 내부망도 로그인'); await req(A, 'PUT', '/api/admin/settings', jsonb({ lanTrust: true }));
+    console.log('OK 내부망 /cam(로그인 없이·바깥은 로그인·끄기)');
     // 설정으로 끄면 녹화 멈춤, 대시캠 끊겨도 멈춤
     send({ t: 'cam', online: false });
     assert(await until(async () => mtxLog.filter((x) => /cam$/.test(x.url)).pop().body.record === false, 15000), '대시캠 끊기면 녹화 멈춤');

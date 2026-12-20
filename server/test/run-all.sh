@@ -32,6 +32,7 @@ mkdir -p "$T/mu" && run more-unit node --no-warnings test/more-unit.js "$T/mu"  
 run btsnoop-unit node --no-warnings test/btsnoop-unit.js   # 블루투스 켜는 명령 학습기
 mkdir -p "$T/m2u" && run more2-unit node --no-warnings test/more2-unit.js "$T/m2u"   # 추가 기능 10종(2)
 mkdir -p "$T/entu" && run ent-unit node --no-warnings test/ent-unit.js "$T/entu"   # 엔터프라이즈 운영
+run lan-unit node --no-warnings test/lan-unit.js   # 내부망 우선 연결
 [ $FAIL = 0 ] || { echo "---- 실패한 묶음의 서버 로그(끝부분) ----"; tail -n 40 "$T"/*.log; }
 rm -rf "$T"
 exit $FAIL

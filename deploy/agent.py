@@ -667,11 +667,33 @@ def manual_rollback():
 
 
 # ---------------- 자가 복구 ----------------
+def lan_ips():
+    """VM의 내부망 IPv4(도커·가상 인터페이스 제외) — 허브가 내부망 우선 연결·WebRTC 후보로 씀"""
+    try:
+        out = subprocess.run(["ip", "-4", "-o", "addr", "show", "scope", "global"], capture_output=True, text=True, timeout=5).stdout
+    except Exception:
+        try:   # ip 명령이 없으면 hostname -I
+            out = "\n".join(f"0: eth {a}/24" for a in subprocess.run(["hostname", "-I"], capture_output=True, text=True, timeout=5).stdout.split())
+        except Exception:
+            return []
+    ips = []
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) < 4:
+            continue
+        dev, addr = parts[1], parts[3].split("/")[0]
+        if re.match(r"^(docker|br-|veth|cni|flannel|virbr|tun|wg|tailscale|zt|lo)", dev):
+            continue
+        if re.match(r"^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)", addr) and addr not in ips:
+            ips.append(addr)
+    return ips[:4]
+
+
 def heartbeat(heal=True):
     st = Status.get()
     tun = st.get("tunnel") or {}
     svc = tunnel_active() if shutil.which("cloudflared") else False
-    patch = {"lastRun": now(), "cloudflared": svc}
+    patch = {"lastRun": now(), "cloudflared": svc, "lan": lan_ips()}
     if tun.get("state") in ("connected", "running") and not svc:
         patch["tunnel"] = {"state": "error", "error": "cloudflared 서비스가 멈춤"}
     healthy = health_once()
