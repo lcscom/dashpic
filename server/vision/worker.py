@@ -297,6 +297,20 @@ def process_frames(eng, job):
     return {'id': job['id'], 'motion': motion, 'dets': dets, 'health': health}
 
 
+def process_crops(eng, job):
+    """저장된 번호판 사진(가장 잘 보인 한 장)을 정밀 모델로 다시 읽기"""
+    out, t0 = [], time.time()
+    eng.syl_left = 10 ** 6
+    for it in job.get('items', [])[:50]:
+        im = cv2.imread(os.path.join(DATA, it['file']))
+        if im is None: out.append({'id': it['id']}); continue
+        p, c, raw = eng.syl_read(im) if eng.syl else (None, 0.0, '')
+        out.append({'id': it['id'], 'plate': p, 'conf': round(float(c), 3), 'raw': raw})
+    changed = sum(1 for o, it in zip(out, job.get('items', [])) if o.get('plate') and o['plate'] != it.get('plate'))
+    log(f"번호판 사진 다시 읽기 {len(out)}장 · 다르게 읽음 {changed} · {round(time.time() - t0, 1)}초")
+    return {'id': job['id'], 'items': out}
+
+
 def main():
     log('인식 작업자 시작', HUB)
     eng = None
@@ -310,7 +324,7 @@ def main():
             if eng is None:
                 eng = Engine(); log('모델 준비 완료')
             try:
-                res = process_frames(eng, job) if job.get('kind') == 'frames' else process(eng, job)
+                k = job.get('kind'); res = process_frames(eng, job) if k == 'frames' else process_crops(eng, job) if k == 'crops' else process(eng, job)
             except Exception as e:  # 조각 하나의 실패는 hub에 알리고 다음으로
                 traceback.print_exc()
                 res = {'id': job['id'], 'error': str(e)[:300]}

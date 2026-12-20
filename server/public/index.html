@@ -874,6 +874,7 @@ body.saving main { padding-bottom:120px; }
       <button class="btn" id="plFuzzy" aria-pressed="false" title="한 글자 잘못 읽힌 번호판까지 찾기(4글자 이상)">비슷한 번호도</button>
       <button class="btn" id="plFreq" aria-pressed="false" title="최근 30일, 서로 다른 날 2일 이상 본 차">자주 본 차</button>
       <button class="btn" id="plWeak" aria-pressed="false" title="확신 50% 미만(라이브 화면이 작아 잘못 읽었을 수 있음 — 자동으로 4K 원본을 받아 다시 읽는 중)도 보기">애매한 것도</button>
+      <button class="btn" id="plReread" title="지금까지 판독한 번호판을 새 글자 모델로 전부 다시 읽음(녹화가 남은 조각은 통째로, 없으면 저장된 번호판 사진으로). 새 녹화가 늘 먼저">전체 다시 읽기</button>
       <span class="sp"></span>
       <span class="mut" id="plStat"></span>
     </div>
@@ -1598,7 +1599,7 @@ function connect() {
         if (o.t === 'sceneAi' && o.scene && (o.scene.contact || o.scene.risk === '위험')) toast({ level:'critical', title:'주차 중 차 주변: ' + (o.scene.risk || ''), detail:o.scene.caption });
         if (tab === 'plates') loadScenes().catch(() => {});
         break;
-      case 'platesFixed': toast({ level:'info', title:'4K 원본으로 번호판 다시 읽음', detail:`고침 ${o.fixed} · 새로 찾음 ${o.added}` }); if (tab === 'plates') loadPlates(); break;
+      case 'platesFixed': if (!o.reread) toast({ level:'info', title:'4K 원본으로 번호판 다시 읽음', detail:`고침 ${o.fixed} · 새로 찾음 ${o.added}` }); if (tab === 'plates') loadPlates(); break;
       case 'alert':
         toast(o);
         if (!isRead(o)) { unread++; badge(); }
@@ -2204,7 +2205,7 @@ async function loadPlates() {
   const [rows0, st] = await Promise.all([api(plFreq ? '/api/plates/frequent?days=30' : '/api/plates?' + qs), api('/api/vision/status').catch(() => null)]);
   const rows = plFreq && Array.isArray(rows0) ? rows0.filter((r) => !q || r.plate.includes(q.replace(/\s/g, ''))) : rows0;
   const wasGroup = plGroup; if (plFreq) plGroup = true;
-  if (st && st.recs) $('plStat').textContent = `${st.why?.length ? '⚠ ' + st.why[0] + ' · ' : st.recording ? '● 서버 녹화 중 · ' : ''}번호판 ${st.plates.n}건(${st.plates.uniq}대)${st.recs.queued ? ` · 분석 대기 ${st.recs.queued}개` : ''}${st.workerAlive ? '' : ' · 인식 작업자 응답 없음'}`;
+  if (st && st.recs) $('plStat').textContent = `${st.why?.length ? '⚠ ' + st.why[0] + ' · ' : st.recording ? '● 서버 녹화 중 · ' : ''}번호판 ${st.plates.n}건(${st.plates.uniq}대)${st.recs.queued ? ` · 분석 대기 ${st.recs.queued}개` : ''}${st.workerAlive ? '' : ' · 인식 작업자 응답 없음'}${st.reread?.running ? ` · 새 모델로 다시 읽는 중(조각 ${st.reread.recsLeft} · 사진 ${st.reread.cropsLeft} 남음, 고침 ${st.reread.cropsFixed})` : ''}`;
   if (!Array.isArray(rows)) { $('plList').innerHTML = `<div class="mut">${esc(rows?.error || '불러오지 못했습니다')}</div>`; return; }
   if (!rows.length) { $('plList').innerHTML = `<div class="empty mut">${q ? '찾는 번호판이 없습니다' : '아직 인식한 번호판이 없습니다. 서버 녹화가 켜져 있고 폰이 대시캠에 붙어 있으면 1~2분 뒤부터 쌓입니다.'}</div>`; return; }
   const place = (r) => r.lat != null ? `<a href="https://www.openstreetmap.org/?mlat=${r.lat}&mlon=${r.lon}#map=17/${r.lat}/${r.lon}" target="_blank" rel="noopener">지도</a>` : '';
@@ -2236,6 +2237,11 @@ function plZoom(id) {
 }
 $('plQ').oninput = () => { clearTimeout(plTimer); plTimer = setTimeout(loadPlates, 300); };
 $('plRange').onchange = loadPlates;
+$('plReread').onclick = async () => {
+  if (!confirm('지금까지 판독한 번호판을 새 글자 모델로 전부 다시 읽을까요?\n녹화가 남은 조각은 통째로 다시 읽어 결과를 바꾸고(4K 원본으로 고친 기록은 그대로), 녹화가 없는 것은 번호판 사진으로 다시 읽습니다. 한가할 때 최신 것부터 진행합니다.')) return;
+  const r = await api('/api/plates/reread', { method:'POST' });
+  toast({ level:'info', title:'번호판 다시 읽기 시작', detail:`녹화 조각 ${r.recs ?? 0}개 · 번호판 사진 ${r.crops ?? 0}장` }); loadPlates();
+};
 $('plWeak').onclick = () => { plWeak = !plWeak; $('plWeak').setAttribute('aria-pressed', String(plWeak)); loadPlates(); };
 $('plFreq').onclick = () => { plFreq = !plFreq; $('plFreq').setAttribute('aria-pressed', String(plFreq)); loadPlates(); };
 $('plFuzzy').onclick = () => { plFuzzy = !plFuzzy; $('plFuzzy').setAttribute('aria-pressed', String(plFuzzy)); loadPlates(); };

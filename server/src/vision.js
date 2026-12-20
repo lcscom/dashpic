@@ -31,6 +31,9 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
   for (const q of ['ALTER TABLE objs ADD COLUMN fv REAL', 'ALTER TABLE objs ADD COLUMN ph REAL']) { try { db.exec(q); } catch {} }
   try { db.exec("ALTER TABLE plates ADD COLUMN src TEXT NOT NULL DEFAULT 'live'"); } catch {}
   try { db.exec('ALTER TABLE recs ADD COLUMN shift INTEGER'); } catch {}
+  try { db.exec('ALTER TABLE recs ADD COLUMN redo INTEGER NOT NULL DEFAULT 0'); } catch {}
+  // 전체 다시 읽기: 녹화가 남은 조각은 통째로 다시, 녹화가 지워진 번호판은 저장된 번호판 사진으로 다시
+  db.exec('CREATE TABLE IF NOT EXISTS pjobs (id INTEGER PRIMARY KEY, state INTEGER NOT NULL DEFAULT 0, at INTEGER)');
   // 원본으로 다시 읽기: 폰이 대시캠 원본(4K)을 올리면 그걸로 번호판을 다시 읽어 저화질 라이브 판독을 고친다
   db.exec(`CREATE TABLE IF NOT EXISTS cjobs (name TEXT PRIMARY KEY, ts INTEGER NOT NULL, side TEXT NOT NULL, state INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0, at INTEGER, why TEXT, plates INTEGER, err TEXT);`);
   db.exec(`CREATE TABLE IF NOT EXISTS pbox (ts REAL NOT NULL, side TEXT NOT NULL, plate TEXT NOT NULL, x1 REAL, y1 REAL, x2 REAL, y2 REAL);
@@ -114,10 +117,25 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
     }
     // 1초 사진 장면 분석(1분 묶음) — 녹화 조각보다 먼저(주차 감시는 늦으면 의미가 줄어듦)
     if (frameJobs) { const fj = frameJobs.next(sideHint()); if (fj) { status.worker = t; return fj; } }
-    // 밀리면(30개 넘게 대기) 최신 것부터: 지금 막 지나간 차를 먼저 찾고, 오래된 것은 한가할 때
-    const queued = db.prepare('SELECT COUNT(*) AS n FROM recs WHERE state = 0 AND dur > 0').get().n;
-    const r = db.prepare(`SELECT * FROM recs WHERE dur > 0 AND ((state = 0) OR (state = 1 AND at < ? AND tries < 3)) ORDER BY ts ${queued > 30 ? 'DESC' : ''} LIMIT 1`).get(t - 600);
+    // 밀리면(30개 넘게 대기) 최신 것부터: 지금 막 지나간 차를 먼저 찾고, 오래된 것은 한가할 때. 다시 읽기(redo)는 새 조각 다음
+    const queued = db.prepare('SELECT COUNT(*) AS n FROM recs WHERE state = 0 AND dur > 0 AND redo = 0').get().n;
+    let r = db.prepare(`SELECT * FROM recs WHERE dur > 0 AND redo = 0 AND ((state = 0) OR (state = 1 AND at < ? AND tries < 3)) ORDER BY ts ${queued > 30 ? 'DESC' : ''} LIMIT 1`).get(t - 600);
     status.worker = t;
+    if (!r) {
+      // 번호판 사진 다시 읽기(20장씩) — 녹화가 이미 지워진 기록
+      db.prepare('UPDATE pjobs SET state = 0 WHERE state = 1 AND at < ?').run(t - 900);
+      const pj = db.prepare('SELECT j.id, p.plate FROM pjobs j JOIN plates p ON p.id = j.id WHERE j.state = 0 ORDER BY j.id DESC LIMIT 20').all();
+      db.prepare('DELETE FROM pjobs WHERE state = 0 AND id NOT IN (SELECT id FROM plates)').run();
+      if (pj.length) {
+        const items = pj.map((x) => ({ id: x.id, plate: x.plate, file: (() => { const f = imgPath(x.id, false); return f && fs.existsSync(f) ? path.relative(env.DATA_DIR, f) : null; })() })).filter((x) => x.file);
+        const ids = pj.map((x) => x.id);
+        db.prepare(`UPDATE pjobs SET state = 1, at = ? WHERE id IN (${ids.map(() => '?').join(',')})`).run(t, ...ids);
+        const noImg = ids.filter((id) => !items.some((x) => x.id === id));
+        if (noImg.length) db.prepare(`DELETE FROM pjobs WHERE id IN (${noImg.map(() => '?').join(',')})`).run(...noImg);
+        if (items.length) return { kind: 'crops', id: 'crops:' + t + ':' + ids[0], items };
+      }
+      r = db.prepare('SELECT * FROM recs WHERE dur > 0 AND redo = 1 AND ((state = 0) OR (state = 1 AND at < ? AND tries < 3)) ORDER BY ts DESC LIMIT 1').get(t - 600);
+    }
     if (!r) return null;
     db.prepare('UPDATE recs SET state = 1, at = ?, tries = tries + 1 WHERE file = ?').run(t, r.file);
     return { file: 'rec/' + r.file, id: r.file, side: r.side, ts: r.ts, dur: r.dur, fps: c.visionFps, objects: c.visionObjects, plates: c.visionPlates, minConf: c.plateMinConf / 100, rotate: r.side === 'rear' && c.rearRotate180 ? 180 : 0, osdBand: c.plateOsdBand / 100 };
@@ -182,6 +200,7 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
   function done(o) {
     if (String(o.id || '').startsWith('clip:')) return doneClip(o);
     if (String(o.id || '').startsWith('fr:') && frameJobs) return frameJobs.done(o);
+    if (String(o.id || '').startsWith('crops:')) return doneCrops(o);
     const r = db.prepare('SELECT * FROM recs WHERE file = ?').get(String(o.id || ''));
     if (!r) return { ok: false, error: '조각 없음' };
     const t = now();
@@ -206,6 +225,12 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
     const unit = (x) => Math.max(0, Math.min(1, +x || 0));
     db.exec('BEGIN');
     try {
+      if (r.redo) {   // 다시 읽기: 이 조각의 예전 라이브 판독을 지우고 새로 넣는다(4K 원본으로 고친 기록은 둠)
+        for (const x of db.prepare("SELECT id FROM plates WHERE file = ? AND src = 'live'").all(r.file)) removePlate(x.id);
+        db.prepare('DELETE FROM pbox WHERE side = ? AND ts BETWEEN ? AND ?').run(r.side, r.ts - 2, r.ts + r.dur + 2);
+        db.prepare('UPDATE recs SET redo = 0 WHERE file = ?').run(r.file);
+        reread.recsDone++;
+      }
       for (const x of objs) {
         if (!Array.isArray(x) || !Number.isFinite(+x[0])) continue;
         const c = x[1] || {}; const v = OBJ_KEYS.map((k) => Math.max(0, Math.min(99, Math.floor(+c[k] || 0))));
@@ -228,7 +253,7 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
         const dup = prevSeen.get(plate, ts - 90, ts + 90) || nearSame.all(r.side, ts - 90, ts + 90, ts).find((x) => sameCar(x.plate, plate));
         if (dup) {
           const pc = Math.max(0, Math.min(1, +p.conf || 0));
-          const better = pc > dup.conf && dup.src !== 'orig';
+          const better = (pc > dup.conf || !!r.redo) && dup.src !== 'orig';   // 다시 읽기 결과는 예전 판독보다 우선
           db.prepare('UPDATE plates SET n = n + ?, conf = MAX(conf, ?) WHERE id = ?').run(Math.max(1, Math.floor(+p.n || 1)), pc, dup.id);
           if (better && dup.plate && dup.plate !== plate) {
             db.prepare('UPDATE plates SET plate = ?, raw = ? WHERE id = ?').run(plate, `라이브 ${dup.plate} → ${plate}`.slice(0, 40), dup.id);
@@ -246,7 +271,8 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
       db.prepare('UPDATE recs SET state = 2, at = ?, err = NULL, plates = ?, objs = ? WHERE file = ?').run(t, n, JSON.stringify(sum), r.file);
       db.exec('COMMIT');
       status.lastDone = { at: t, file: r.file, plates: n };
-      if (fresh.length) { try { afterPlates(fresh); } catch (e) { log('번호판 후처리 오류', e.message); } }
+      if (reread.startedAt && !db.prepare('SELECT COUNT(*) AS n FROM recs WHERE redo = 1').get().n && !db.prepare('SELECT COUNT(*) AS n FROM pjobs').get().n) finishReread();
+      if (fresh.length && !r.redo) { try { afterPlates(fresh); } catch (e) { log('번호판 후처리 오류', e.message); } }
       return { ok: true, plates: n };
     } catch (e) { db.exec('ROLLBACK'); throw e; }
   }
@@ -378,6 +404,51 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
     if (ids.length || nb) log('화면 아래 글자를 번호판으로 잘못 읽은 기록 정리', ids.length + '건');
     return ids.length;
   }
+  const reread = { recsDone: 0, cropsDone: 0, cropsFixed: 0, startedAt: null };
+  /** 전체 다시 읽기 시작: 녹화가 남아 있는 끝난 조각은 통째로 다시(트랙·자리 투표), 녹화가 없는 번호판은 저장된 번호판 사진으로 다시.
+   *  새로 녹화되는 조각이 늘 먼저이고, 다시 읽기는 한가할 때 최신 것부터 */
+  function startReread(days = 0) {
+    const t = now(), from = days > 0 ? t - days * 86400 : 0;
+    let recs = 0;
+    for (const r of db.prepare('SELECT file FROM recs WHERE state IN (2, 3) AND dur > 0 AND ts >= ?').all(from)) {
+      const f = recPath(r.file); if (!f || !fs.existsSync(f)) continue;
+      db.prepare('UPDATE recs SET state = 0, redo = 1, tries = 0 WHERE file = ?').run(r.file); recs++;
+    }
+    // 녹화가 다시 읽힐 조각의 번호판은 조각이 처리하고, 나머지는 사진으로
+    const crops = db.prepare(`INSERT OR IGNORE INTO pjobs (id) SELECT p.id FROM plates p WHERE p.ts >= ? AND p.img = 1 AND p.src = 'live'
+      AND NOT EXISTS (SELECT 1 FROM recs r WHERE r.file = p.file AND r.redo = 1)`).run(from).changes;
+    Object.assign(reread, { recsDone: 0, cropsDone: 0, cropsFixed: 0, startedAt: t });
+    log('번호판 전체 다시 읽기 시작', `녹화 조각 ${recs}개 · 번호판 사진 ${crops}장`);
+    return { recs, crops };
+  }
+  function rereadStatus() {
+    const recsLeft = db.prepare('SELECT COUNT(*) AS n FROM recs WHERE redo = 1').get().n;
+    const cropsLeft = db.prepare('SELECT COUNT(*) AS n FROM pjobs').get().n;
+    return { ...reread, recsLeft, cropsLeft, running: recsLeft + cropsLeft > 0 };
+  }
+  /** 번호판 사진 다시 읽기 결과: 정밀 모델이 형식에 맞게 확실히(0.6 이상) 읽었고 예전과 다르면 고친다 */
+  function doneCrops(o) {
+    let fixed = 0;
+    for (const x of Array.isArray(o.items) ? o.items.slice(0, 50) : []) {
+      const id = Math.floor(+x.id); if (!id) continue;
+      db.prepare('DELETE FROM pjobs WHERE id = ?').run(id); reread.cropsDone++;
+      const plate = String(x.plate || ''); if (!/^[가-힣]{0,2}\d{2,3}[가-힣]\d{4}$/.test(plate)) continue;
+      const conf = Math.max(0, Math.min(1, +x.conf || 0)); if (conf < 0.6) continue;
+      const old = db.prepare('SELECT plate, conf, side, ts FROM plates WHERE id = ?').get(id); if (!old || old.plate === plate) continue;
+      db.prepare('UPDATE plates SET plate = ?, conf = ?, raw = ? WHERE id = ?').run(plate, conf, `라이브 ${old.plate} → 다시 읽음`.slice(0, 40), id);
+      db.prepare('UPDATE pbox SET plate = ? WHERE plate = ? AND side = ? AND ts BETWEEN ? AND ?').run(plate, old.plate, old.side, old.ts - 120, old.ts + 120);
+      fixed++; reread.cropsFixed++;
+    }
+    if (!db.prepare('SELECT COUNT(*) AS n FROM pjobs').get().n && !db.prepare('SELECT COUNT(*) AS n FROM recs WHERE redo = 1').get().n) finishReread();
+    if (fixed) broadcast({ t: 'platesFixed', fixed, added: 0, reread: true });
+    return { ok: true, fixed };
+  }
+  function finishReread() {
+    if (!reread.startedAt) return;
+    const m = mergeSimilar(0);
+    log('번호판 전체 다시 읽기 끝', `조각 ${reread.recsDone} · 사진 ${reread.cropsDone}(고침 ${reread.cropsFixed}) · 합침 ${m}`);
+    reread.startedAt = null;
+  }
   /** 이미 저장된 기록 정리: 같은 쪽 90초 안의 같은 차(글자 하나둘 다르게 읽음)를 하나로 — 더 확실한(또는 원본으로 고친) 쪽을 남기고 횟수를 더한다 */
   function mergeSimilar(sinceTs = 0) {
     const rows = db.prepare('SELECT id, ts, plate, conf, n, side, src FROM plates WHERE ts >= ? ORDER BY side, ts').all(sinceTs);
@@ -428,10 +499,10 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
     const r = db.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes, MIN(ts) AS first, MAX(ts + dur) AS last, SUM(state = 0) AS queued, SUM(state = 3) AS failed FROM recs').get();
     const p = db.prepare('SELECT COUNT(*) AS n, COUNT(DISTINCT plate) AS uniq FROM plates').get();
     const cj = db.prepare('SELECT SUM(state IN (0, 2)) AS waiting, SUM(state = 3) AS done FROM cjobs').get();
-    return { clips: cj, recs: r, plates: p, worker: status.worker, workerAlive: !!status.worker && now() - status.worker < 120, lastDone: status.lastDone, lastError: status.lastError };
+    return { reread: rereadStatus(), clips: cj, recs: r, plates: p, worker: status.worker, workerAlive: !!status.worker && now() - status.worker < 120, lastDone: status.lastDone, lastError: status.lastError };
   }
 
-  return { mergeSimilar, purgeOsd, queueCut, cutPath, dropOldestRec, queueClip, applyOsd, boxRange, hazards, setKeep, day, filesFor, lastWriteAge, scan, next, done, list, plateList, objsRange, removePlate, retention, stats, checkToken, imgPath, recPath, setSideHint: (f) => { sideHint = f; }, token: () => token };
+  return { startReread, rereadStatus, mergeSimilar, purgeOsd, queueCut, cutPath, dropOldestRec, queueClip, applyOsd, boxRange, hazards, setKeep, day, filesFor, lastWriteAge, scan, next, done, list, plateList, objsRange, removePlate, retention, stats, checkToken, imgPath, recPath, setSideHint: (f) => { sideHint = f; }, token: () => token };
 }
 
 function normPlate(v) { const t = String(v || '').replace(/[\s-]/g, ''); return /^[가-힣]{0,2}\d{2,3}[가-힣]\d{4}$/.test(t) ? t : ''; }

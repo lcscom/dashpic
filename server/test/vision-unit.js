@@ -114,6 +114,31 @@ assert.strictEqual(v.stats().clips.done, 1);
   for (const x of v.plateList({ q: '4' })) if (x.ts >= m0) v.removePlate(x.id);
   v.removePlate(v.plateList({ q: '88허' })[0]?.id || 0);
 }
+// 5-2 전체 다시 읽기: 녹화 남은 조각은 통째로(예전 판독 지우고 새로), 녹화 없는 번호판은 사진으로
+{
+  db.prepare('UPDATE recs SET state = 2, redo = 0').run();
+  const r0 = T - 2500, rf = seg(91, r0);
+  fs.mkdirSync(path.join(dir, 'rec', 'cam'), { recursive: true }); fs.writeFileSync(path.join(dir, 'rec', rf), 'x');
+  v.done({ id: rf, plates: [{ t: r0 + 10, plate: '328로6985', conf: 0.7, n: 2, img: Buffer.from('a').toString('base64') }] });
+  // 녹화가 없는 번호판(사진만)
+  const lone = Number(db.prepare("INSERT INTO plates (ts, plate, conf, n, raw, side, file, img) VALUES (?, '23아8985', 0.6, 1, '', 'front', 'cam/gone.mp4', 1)").run(r0 + 500).lastInsertRowid);
+  const lp = v.imgPath(lone); fs.mkdirSync(path.dirname(lp), { recursive: true }); fs.writeFileSync(lp, 'jpg');
+  db.prepare('UPDATE recs SET state = 2').run(); db.prepare('DELETE FROM cjobs').run();
+  const st = v.startReread(0);
+  assert.strictEqual(st.recs >= 1, true); assert.strictEqual(st.crops, 1, JSON.stringify(st));
+  assert.strictEqual(v.rereadStatus().running, true);
+  // 새 조각이 먼저: 다시 읽을 것만 있으면 사진 묶음 → 조각
+  const j1 = v.next(); assert.strictEqual(j1.kind, 'crops'); assert.deepStrictEqual(j1.items.map((x) => x.id), [lone]);
+  v.done({ id: j1.id, items: [{ id: lone, plate: '323우6985', conf: 0.88 }] });
+  assert.strictEqual(v.plateList({ q: '6985' }).find((x) => x.id === lone).plate, '323우6985');
+  let j2; while ((j2 = v.next()) && j2.id !== rf) v.done({ id: j2.id, plates: [] });
+  assert(j2, '다시 읽을 조각');
+  v.done({ id: rf, plates: [{ t: r0 + 10, plate: '323우6985', conf: 0.85, n: 4 }] });
+  const got = v.plateList({ q: '6985' });
+  assert(!got.some((x) => x.plate === '328로6985'), '예전 판독은 지움: ' + JSON.stringify(got));
+  assert.strictEqual(v.rereadStatus().running, false);
+  for (const x of got) v.removePlate(x.id);
+}
 // 6 보존: 번호판 날수 지나면 사진과 함께 지움
 const old = rows[0].id; T += 91 * 86400;
 v.retention(); assert(!fs.existsSync(v.imgPath(old) || '/nope'), '사진도 지움'); assert.strictEqual(v.plateList({}).length, 0);

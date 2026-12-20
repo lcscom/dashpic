@@ -71,6 +71,7 @@ const vision = require('./src/vision').create({ frameJobs: scene, db, env, cfg, 
   clipFile: (n) => { if (n.includes('~')) { const f = vision.cutPath(n); return f && fs.existsSync(f) ? f : null; } const c = db.prepare('SELECT on_server FROM clips WHERE name = ?').get(n); const f = c?.on_server ? media.fileOf(n) : null; return f && fs.existsSync(f) ? f : null; } });
 setTimeout(() => { try { vision.purgeOsd(cfg().plateOsdBand / 100); } catch (e) { log('OSD 번호판 정리 오류', e.message); } }, 5000);   // 화면 아래 글자로 잘못 읽은 기존 번호판
 setTimeout(() => { try { if (!db.kv.get('migPlateMerge1')) { vision.mergeSimilar(0); db.kv.set('migPlateMerge1', 1); } } catch (e) { log('번호판 합치기 오류', e.message); } }, 8000);   // 예전에 같은 차를 여러 번호로 저장한 기록을 한 번 정리
+setTimeout(() => { try { if (!db.kv.get('migReread1')) { vision.startReread(0); db.kv.set('migReread1', 1); } } catch (e) { log('번호판 다시 읽기 시작 오류', e.message); } }, 12000);   // 새 글자 모델로 지금까지의 판독 전체를 한 번 다시 읽음(한가할 때, 최신 것부터)
 const snaps = require('./src/snaps').create({ db, env, log });
 const evidence = require('./src/evidence').create({ db, cfg, alerts, log });
 media.setProtect(evidence.protectedRanges);

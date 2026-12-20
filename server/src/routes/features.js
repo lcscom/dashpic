@@ -72,6 +72,8 @@ function create(ctx) {
     if (p === '/api/datausage' && req.method === 'GET') return json(res, 200, ctx.more.usage(Math.max(1, Math.min(90, Math.floor(num(u.searchParams.get('days')) || 31)))));
     if (p === '/api/score' && req.method === 'GET') return json(res, 200, ctx.more.scores(Math.max(1, Math.min(90, Math.floor(num(u.searchParams.get('days')) || 30)))));
     if (p === '/api/camhealth' && req.method === 'GET') return json(res, 200, ctx.more.camStatus() || {});
+    if (p === '/api/plates/reread' && req.method === 'GET') return json(res, 200, vision.rereadStatus());
+    if (p === '/api/plates/reread' && req.method === 'POST') { const days = Math.max(0, Math.min(400, Math.floor(num(u.searchParams.get('days')) || 0))); return json(res, 200, { ok: true, ...vision.startReread(days) }); }
     if (p === '/api/plates/frequent' && req.method === 'GET') return json(res, 200, ctx.more.frequent(Math.max(1, Math.min(365, Math.floor(num(u.searchParams.get('days')) || 30)))));
     if (p === '/api/plates/note' && req.method === 'PUT') {
       const o = await readJson(req, 1024);
