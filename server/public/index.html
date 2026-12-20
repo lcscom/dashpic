@@ -962,8 +962,6 @@ body.saving main { padding-bottom:120px; }
         <section class="card as ent" id="secEnt" data-ic="lock" data-nav="보안·운영">
           <button class="as-h" aria-expanded="false"><span class="as-ic"><i data-ic="lock"></i></span><span class="as-t">보안·운영<small>감사 로그 · API 토큰 · 가용성 · 채팅 알림 · IP 허용 · 공지 · 설정 백업</small></span><span class="as-chev"><i data-ic="chevDown"></i></span></button>
           <div class="as-b">
-            <h3>내부망 연결</h3>
-            <div class="rep" id="lanRep"><span class="mut">확인 중…</span></div>
             <h3>공지 배너</h3>
             <div class="row"><input id="bnText" placeholder="예: 오늘 22시~23시 서버 점검" maxlength="200" style="flex:1;min-width:200px"><select id="bnLv"><option value="info">안내</option><option value="warn">주의</option><option value="critical">긴급</option></select><select id="bnH"><option value="0">내릴 때까지</option><option value="2">2시간</option><option value="24">하루</option><option value="168">일주일</option></select><button class="btn pri sm" id="bnSet">올리기</button><button class="btn sm" id="bnOff">내리기</button></div>
             <h3>가용성 <small class="mut">최근 30일, 1분 표본</small></h3>
@@ -2242,10 +2240,7 @@ document.addEventListener('click', async (e) => {
 });
 // ======================= 보안·운영 =======================
 async function loadEnt() {
-  const [b, av, tk, ln] = await Promise.all([api('/api/admin/banner'), api('/api/admin/avail?days=30'), api('/api/admin/tokens'), api('/api/lan').catch(() => null)]);
-  if (ln) $('lanRep').innerHTML = kvl('내부 주소', ln.url ? `<a href="${esc(ln.url)}/cam" target="_blank" rel="noopener">${esc(ln.url)}/cam</a> <small class="mut">(집 Wi-Fi에서 로그인 없이 라이브)</small>` : '아직 모름(VM 에이전트가 3분 안에 알려줌 · 또는 아래에 직접)')
-    + kvl('지금 이 브라우저', ln.lan ? '내부망으로 연결됨' : ln.same ? '집 Wi-Fi인데 바깥 주소로 들어옴 → 내부망으로 옮김' : '바깥(Cloudflare)으로 연결')
-    + kvl('WebRTC 후보', esc((ln.webrtcHosts || []).join(', ') || '없음(바깥에서는 HLS)')) + kvl('집 공인 IP', esc([ln.egress?.v4, ln.egress?.v6].filter(Boolean).join(' · ') || '-'));
+  const [b, av, tk] = await Promise.all([api('/api/admin/banner'), api('/api/admin/avail?days=30'), api('/api/admin/tokens')]);
   if (b.banner) { $('bnText').value = b.banner.text; $('bnLv').value = b.banner.level; }
   const NM = { hub:'허브', phone:'폰', cam:'대시캠', live:'라이브', rec:'서버 녹화', frames:'1초 사진', worker:'분석기', backlog:'분석 대기', disk:'디스크', mtxfix:'라이브 설정' };
   const days = []; for (let i = 29; i >= 0; i--) days.push(new Date(Date.now() + 9 * 3600e3 - i * 86400e3).toISOString().slice(0, 10));
@@ -2806,15 +2801,7 @@ async function findNear(lat, lon) {
 // ---------- 4차 ----------
 FEAT_OP.homebackup = '집 백업'; FEAT_OP.sostest = '안전 확인 시험';
 let ROLE = 'admin';
-api('/api/me').then((m) => { ROLE = m.role || 'admin'; if (ROLE !== 'admin') document.body.classList.add('role-video'); showBanner(m.banner); lanFirst(m.lan); });
-/** 집 Wi-Fi에서 공개 주소로 들어왔으면 내부 주소로(Cloudflare를 거치지 않아 영상이 빠름). ?nolan=1 이면 이 브라우저는 안 옮김 */
-function lanFirst(l) {
-  if (new URLSearchParams(location.search).get('nolan') === '1') { store.set('dp.noLan', '1'); return; }
-  if (new URLSearchParams(location.search).get('nolan') === '0') store.set('dp.noLan', '0');
-  if (!l || !l.same || !l.prefer || !l.url || store.get('dp.noLan') === '1' || location.origin === l.url) return;
-  toast({ level:'info', title:'집 Wi-Fi입니다 — 내부망으로 연결합니다', detail:'처음 한 번은 다시 로그인해야 합니다 · 계속 바깥 주소를 쓰려면 주소 뒤에 ?nolan=1' });
-  setTimeout(() => location.replace(l.url + location.pathname + location.hash), 1200);
-}
+api('/api/me').then((m) => { ROLE = m.role || 'admin'; if (ROLE !== 'admin') document.body.classList.add('role-video'); showBanner(m.banner); });
 function showBanner(b) {
   let el = $('opBanner'); if (!b) { if (el) el.remove(); return; }
   if (!el) { el = document.createElement('div'); el.id = 'opBanner'; el.setAttribute('role', 'status'); document.body.prepend(el); }
@@ -3194,9 +3181,6 @@ const SECTIONS = {
     ['phone.telemetrySec', '대시캠 상태 읽기 주기 (초)', 'number', null, null, { min:3, max:600 }],
   ],
   secEnt: [
-    ['lanPrefer', '집 Wi-Fi면 내부망으로 먼저 연결', 'bool', null, '같은 집(같은 공인 IP)에서 공개 주소로 들어오면 내부 주소(아래)로 옮겨 Cloudflare를 거치지 않습니다. 처음 한 번은 내부 주소에서 다시 로그인. 이 브라우저만 끄려면 주소 뒤에 ?nolan=1'],
-    ['lanTrust', '내부망 /cam 로그인 없이 보기', 'bool', null, '집 내부망에서 http://(내부 IP):8080/cam 을 열면 로그인·토큰 없이 라이브만 봅니다(다른 기능은 로그인 필요). 공유기에서 8080 포트를 바깥에 열어 두었다면 끄세요.'],
-    ['lanUrl', '내부 주소(비우면 자동)', 'text', null, '예: http://192.168.0.10:8080 — 비우면 VM이 알려준 내부망 IP를 씁니다.'],
     ['chatHookUrl', '채팅 알림 주소(Webhook URL)', 'text', null, 'Slack·Teams(워크플로)·Discord의 수신 웹훅 주소. https://만.'],
     ['chatHookKind', '채팅 종류', 'select', [['slack', 'Slack'], ['teams', 'Microsoft Teams'], ['discord', 'Discord'], ['json', '일반 JSON(서명)']]],
     ['chatHookLevel', '보낼 알림 등급', 'select', [['info', '모두'], ['warn', '주의 이상'], ['critical', '긴급만']]],

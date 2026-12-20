@@ -57,7 +57,7 @@ const agent = () => new Promise((ok, no) => {
     for (const p of ['/api/state', '/api/stream', '/api/days', '/api/trips', '/api/track', '/api/clips', '/api/clipgps/NO20241218-072400-000100F.MP4', '/clips/NO20241218-072400-000100F.MP4',
       '/posters/NO20241218-072400-000100F.jpg', '/api/alerts', '/api/car', '/api/setup-qr', '/api/geofences', '/api/stats', '/api/admin/settings', '/api/admin/system',
       '/api/admin/phone', '/hls/cam/index.m3u8']) {
-      r = await req('GET', p, { headers: { 'cf-ray': 'x', 'cf-connecting-ip': '203.0.113.5' } }); assert.strictEqual(r.code, 401, p);   // 바깥(터널)에서
+      r = await req('GET', p); assert.strictEqual(r.code, 401, p);
     }
     for (const [m, p] of [['POST', '/api/admin/token'], ['POST', '/api/admin/password'], ['POST', '/api/admin/control'], ['PUT', '/api/admin/settings'], ['POST', '/api/cmd'], ['POST', '/api/clips/fetch'], ['DELETE', '/api/geofences?id=1'], ['DELETE', '/api/admin/phone/crashes']]) {
       r = await req(m, p, m === "DELETE" ? {} : { body: "{}" }); assert.strictEqual(r.code, 401, `${m} ${p}`);

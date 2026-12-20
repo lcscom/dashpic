@@ -6,7 +6,7 @@ const crypto = require('crypto');
 const DEFAULTS = {
   publicUrl: 'https://dashpic.withpic.app',
   // 알림
-  ntfyUrl: '', ntfyToken: '', webhookUrl: '', quietFrom: '', quietTo: '', lanTrust: true, lanPrefer: true, lanUrl: '',
+  ntfyUrl: '', ntfyToken: '', webhookUrl: '', quietFrom: '', quietTo: '',
   watchNtfyUrl: '', watchNtfyToken: '', watchAfterMin: 10,   // 5차 3 서버 장애 감시(폰이 직접 알림, 비우면 위 ntfy 사용)
   alertCamPower: false, phoneOfflineAlertS: 180, batteryAlertPct: 15,
   // 보존
@@ -134,9 +134,6 @@ function validate(s) {
     watchAfterMin: int(s.watchAfterMin ?? 10, 3, 240, '서버 불통 알림(분)'),
     quietFrom: (() => { const v = String(s.quietFrom ?? '').trim(); if (v && !/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) throw new Error('방해 금지 시작은 HH:MM'); return v; })(),
     quietTo: (() => { const v = String(s.quietTo ?? '').trim(); if (v && !/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) throw new Error('방해 금지 끝은 HH:MM'); return v; })(),
-    lanTrust: s.lanTrust !== false,
-    lanPrefer: s.lanPrefer !== false,
-    lanUrl: (() => { const v = String(s.lanUrl ?? '').trim().replace(/\/$/, ''); if (v && !/^https?:\/\/[\w.-]{1,100}(:\d{1,5})?$/.test(v)) throw new Error('내부 주소는 http://192.168.0.10:8080 처럼'); return v; })(),
     ntfyUrl: url(s.ntfyUrl, 'ntfy 주소'), webhookUrl: url(s.webhookUrl, '웹훅 주소'), ntfyToken: String(s.ntfyToken || '').trim(),
     alertCamPower: !!s.alertCamPower,
     phoneOfflineAlertS: int(s.phoneOfflineAlertS, 30, 86400, '폰 끊김 알림(초)'),

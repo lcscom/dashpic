@@ -159,7 +159,7 @@ function agent(token) {
     assert.strictEqual(r.code, 502, 'mediamtx 없음 → 502');
     r = await req('POST', '/webrtc/cam3/whep', { body: 'v=0' }); assert.strictEqual(r.code, 404);
     r = await req('GET', '/webrtc/cam/whep'); assert.strictEqual(r.code, 404);
-    r = await req('POST', '/webrtc/cam/whep', { body: 'v=0', ck: '', headers: { 'cf-ray': 'x', 'cf-connecting-ip': '203.0.113.5' } }); assert.strictEqual(r.code, 401, '바깥(터널)에서는 로그인 필요');
+    r = await req('POST', '/webrtc/cam/whep', { body: 'v=0', ck: '' }); assert.strictEqual(r.code, 401, '로그인 필요');
     console.log('OK 라이브 방식 설정·WebRTC 신호 중계 경로');
 
     // ---- 분리된 라우트가 모두 살아 있는지(관리자 → 기능 → 라이브 → 404)
