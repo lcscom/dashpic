@@ -186,6 +186,9 @@ data class UiState(
     val paired: Boolean = false,
     val camGps: GpsFix? = null,
     val phoneGps: GpsFix? = null,
+    /** 폰 GPS 상태와 안 될 때의 이유 */
+    val gpsState: GpsLogic.State? = null,
+    val gpsNote: String? = null,
     val recordingClip: String? = null,
     val downloaded: Int = 0,
     val uploaded: Int = 0,
@@ -263,7 +266,8 @@ data class DlProgress(val name: String, val done: Long, val total: Long, val byt
     val etaSec: Long get() = if (bytesPerSec > 1) ((total - done) / bytesPerSec).toLong() else -1
 }
 
-data class AppUpdate(val versionName: String, val versionCode: Int, val url: String, val size: Long)
+/** [reinstall]: 서명 키가 지금 앱과 달라 덮어 설치할 수 없음(한 번 지우고 다시 설치) */
+data class AppUpdate(val versionName: String, val versionCode: Int, val url: String, val size: Long, val reinstall: Boolean = false)
 
 object BuildInfo { val VERSION: String = BuildConfig.VERSION_NAME; val CODE: Int = BuildConfig.VERSION_CODE }
 

@@ -1,7 +1,7 @@
 name: android-apk
 on:
   push:
-    paths: ["android/**", ".github/workflows/android.yml"]
+    paths: ["android/**", "deploy/apksign.py", ".github/workflows/android.yml"]
   workflow_dispatch:
 permissions:
   contents: write
@@ -38,6 +38,15 @@ jobs:
           VERSION_CODE: ${{ github.run_number }}0   # 빌드 번호×10: 이전 수동 번호(최대 5)보다 항상 크게
           DASHPIC_KEYSTORE_PASS: ${{ secrets.DASHPIC_KEYSTORE_PASS }}
         run: gradle --no-daemon testDebugUnitTest assembleDebug   # 단위 테스트 실패 시 빌드·배포 중단
+      - name: Re-sign check
+        # 서버가 하는 고정 키 재서명을 진짜 apksigner로 확인(두 번 서명해도 같은 인증서)
+        run: |
+          APK=android/app/build/outputs/apk/debug/app-debug.apk
+          S=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          A=$(python3 deploy/apksign.py $APK "$RUNNER_TEMP/a.apk" "$RUNNER_TEMP/k"); B=$(python3 deploy/apksign.py "$RUNNER_TEMP/a.apk" "$RUNNER_TEMP/b.apk" "$RUNNER_TEMP/k")
+          test "$A" = "$B"
+          "$S" verify --verbose --print-certs --min-sdk-version 29 "$RUNNER_TEMP/b.apk" | tee /tmp/sig.txt
+          grep -q "$A" /tmp/sig.txt
       - name: Name APK
         run: |
           VER=$(grep -oP 'versionName = "\K[^"]+' android/app/build.gradle.kts)
@@ -59,7 +68,7 @@ jobs:
         with:
           tag_name: v${{ env.VER }}-b${{ github.run_number }}
           name: 대시픽 ${{ env.VER }} (빌드 ${{ github.run_number }})
-          body: "디버그 APK. 폰에서 dashpic-debug.apk를 받아 설치하세요(출처를 알 수 없는 앱 설치 허용 필요)."
+          body: "디버그 APK. 내 서버의 /app 화면에서 받으세요. 여기 파일은 빌드마다 서명이 달라 덮어 설치가 안 될 수 있습니다."
           make_latest: "true"
           files: |
             out/*.apk

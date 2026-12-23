@@ -197,10 +197,20 @@ private fun TodoCard(st: UiState, prefs: Prefs) {
     val check = { requiredPerms().filter { ctx.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED } }
     var missing by remember { mutableStateOf(check()) }
     var ignoring by remember { mutableStateOf(pm?.isIgnoringBatteryOptimizations(ctx.packageName) ?: true) }
+    val hasBg = { ctx.checkSelfPermission(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED }
+    var bgLoc by remember { mutableStateOf(hasBg()) }
+    val bgLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        bgLoc = hasBg()
+        // 시스템이 창을 더 띄우지 않으면(이미 거부) 앱 설정으로
+        if (!ok && (ctx as? Activity)?.shouldShowRequestPermissionRationale(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION) == false) runCatching {
+            ctx.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
+        }
+    }
     LaunchedEffect(Unit) {
         while (true) {
             delay(3000)
             missing = check()
+            bgLoc = hasBg()
             ignoring = pm?.isIgnoringBatteryOptimizations(ctx.packageName) ?: true
         }
     }
@@ -213,7 +223,9 @@ private fun TodoCard(st: UiState, prefs: Prefs) {
 
     val todos = buildList {
         st.update?.let { u ->
-            add(Todo("update", Icons.Filled.Notifications, c.accent, "새 버전 v${u.versionName}",
+            if (u.reinstall) add(Todo("update", Icons.Filled.Warning, c.warn, "새 버전 v${u.versionName} — 한 번만 다시 설치",
+                "앱 서명 키가 바뀌어 덮어 설치가 안 됩니다. 안내 화면에서 받은 뒤 이 앱을 지우고 설치하세요.", "안내 열기", true) { Updater.openReinstall(ctx, prefs) })
+            else add(Todo("update", Icons.Filled.Notifications, c.accent, "새 버전 v${u.versionName}",
                 st.updating ?: "현재 v${BuildInfo.VERSION} · %.1f MB".format(u.size / 1e6), "업데이트", st.updating == null) {
                 scope.launch { Updater.install(ctx, u) }
             })
@@ -239,6 +251,11 @@ private fun TodoCard(st: UiState, prefs: Prefs) {
                 }
             })
         }
+        // 재부팅·업데이트 뒤 앱을 안 열어도 GPS가 켜지려면 '항상 허용'이 필요하다(정확한 위치가 이미 있을 때만 요청할 수 있음)
+        if (!bgLoc && prefs.phoneGps && android.Manifest.permission.ACCESS_FINE_LOCATION !in missing) add(Todo("bgloc", Icons.Filled.Warning, c.warn, "위치를 '항상 허용'으로 바꿔 주세요",
+            "재부팅하거나 앱이 업데이트된 뒤 앱을 열지 않아도 폰 GPS가 켜집니다.", "설정", true) {
+            runCatching { bgLauncher.launch(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION) }
+        })
         if (!ignoring) add(Todo("battery", Icons.Filled.Warning, c.warn, "배터리 최적화 예외가 필요해요",
             "화면이 꺼져도 중계가 멈추지 않게 대시픽을 '제한 없음'으로 둡니다.", "해제", true) { openBatterySettings(ctx) })
     }.filter { it.key !in dismissed }
@@ -335,7 +352,8 @@ private fun DriveCard(st: UiState) {
     val c = dc
     val now = System.currentTimeMillis() / 1000
     val cam = st.camGps?.takeIf { it.fix && now - it.ts < 15 }
-    val g = cam ?: st.phoneGps
+    val g = cam ?: st.phoneGps?.takeIf { now - it.ts < 60 }     // 1분 넘은 위치는 지금 속도처럼 보이지 않게
+    val ctx = LocalContext.current
     Panel(null) {
         Row(verticalAlignment = Alignment.Bottom) {
             Text(g?.speedKmh?.let { "%.0f".format(it) } ?: "--", color = c.txt, style = NumBig)
@@ -347,6 +365,17 @@ private fun DriveCard(st: UiState) {
             }
         }
         Kv("위치", g?.let { "%.5f, %.5f".format(it.lat, it.lon) } ?: "-")
+        // 안 나오면 이유와 고치는 버튼
+        if (g == null && st.running && st.gpsNote != null) {
+            Text(st.gpsNote, color = c.warn, fontSize = 13.sp)
+            val fix = when (st.gpsState) {
+                GpsLogic.State.LOCATION_OFF -> "위치 켜기" to Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+                GpsLogic.State.NO_PERMISSION, GpsLogic.State.COARSE_ONLY, GpsLogic.State.BACKGROUND_BLOCKED ->
+                    "위치 권한 설정" to Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))
+                else -> null
+            }
+            if (fix != null) OutlinedButton(onClick = { runCatching { ctx.startActivity(fix.second) } }, Modifier.fillMaxWidth()) { Text(fix.first) }
+        }
         Kv("녹화 중 클립", st.recordingClip ?: if (st.paired) "-" else "페어링 후 표시")
     }
 }
@@ -636,7 +665,7 @@ private fun DashInfoCard(st: UiState) {
         val gpsOk = on("gps") || obj("getgpsstatus")?.optString("gpsattach") == "1"
         Kv("대시캠 GPS", if (!gpsOk) "수신 안 됨" else "수신 중 · 위성 ${used}개(강한 신호 ${strong}개)" + (if (sig.isNotEmpty()) " · 평균 ${sig.filter { it > 0 }.average().let { if (it.isNaN()) 0.0 else it }.toInt()}dB" else ""))
         val pg = st.phoneGps
-        Kv("폰 GPS", pg?.let { "%.5f, %.5f".format(it.lat, it.lon) + (it.speedKmh?.let { s -> " · %.0f km/h".format(s) } ?: "") } ?: "수신 없음 — 위치 권한·배터리 최적화 확인")
+        Kv("폰 GPS", pg?.let { "%.5f, %.5f".format(it.lat, it.lon) + (it.speedKmh?.let { s -> " · %.0f km/h".format(s) } ?: "") } ?: (st.gpsNote ?: "수신 없음"))
         obj("getsdstate")?.let { sd ->
             val tot = sd.optString("sdtotal").removeSuffix("MB").toLongOrNull()
             val usedMb = sd.optString("sdused").removeSuffix("MB").toLongOrNull()

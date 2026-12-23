@@ -40,6 +40,11 @@
   <h1 style="justify-content:center">대시픽 안드로이드 앱</h1>
   <div class="ver" id="ver">버전 확인 중…</div>
   <a class="btn off" id="dl" href="/app/dashpic.apk" download>APK 받기</a>
+  <p id="sig" style="display:none"></p>
+  <div id="re" style="display:none; text-align:left; border:1px solid var(--warn); border-radius:12px; padding:12px 14px; font-size:13.5px">
+    <b>덮어 설치가 안 될 때(한 번만)</b><br>예전 앱은 서명 키가 매번 바뀌어 업데이트가 막혔습니다. 이제 서버가 늘 같은 키로 서명하니 이번 한 번만 이렇게 하세요.
+    <ol style="margin-top:8px"><li>위 버튼으로 APK를 먼저 받습니다.</li><li>폰에서 기존 대시픽 앱을 삭제합니다. 폰에 받아 둔 클립은 함께 지워지니, 필요한 것은 먼저 서버에 올리거나 갤러리로 옮기세요(대시캠 SD 카드의 원본은 그대로).</li><li>받은 파일을 열어 설치합니다.</li><li>관리 탭 QR을 찍어 서버에 다시 연결하고 대시캠을 페어링합니다.</li></ol>
+  </div>
   <ol>
     <li>받은 파일을 열고 "출처를 알 수 없는 앱" 설치를 허용합니다(처음 한 번).</li>
     <li>설치 후 웹 → 관리 탭의 QR을 폰 카메라로 찍으면 서버 연결이 끝납니다.</li>
@@ -50,6 +55,10 @@
   fetch('/api/app/latest').then((r) => r.ok ? r.json() : Promise.reject()).then((v) => {
     document.getElementById('ver').textContent = `v${v.versionName} (빌드 ${v.versionCode}) · ${(v.size / 1e6).toFixed(1)} MB`;
     document.getElementById('dl').classList.remove('off');
+    const s = document.getElementById('sig'); s.style.display = '';
+    s.textContent = v.signer ? `고정 서명 적용됨 · ${v.signer.slice(0, 8)}` : '아직 고정 서명 전입니다. 10분쯤 뒤 새로고침해서 "고정 서명 적용됨"이 보이면 받으세요.';
+    if (!v.signer) s.style.color = 'var(--warn)';
+    document.getElementById('re').style.display = '';
   }).catch(() => { document.getElementById('ver').textContent = '아직 서버에 APK가 없습니다. 잠시 후 다시 확인하세요.'; });
 </script>
 </body>

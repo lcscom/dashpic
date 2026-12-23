@@ -114,6 +114,18 @@ assert.strictEqual(v.stats().clips.done, 1);
   for (const x of v.plateList({ q: '4' })) if (x.ts >= m0) v.removePlate(x.id);
   v.removePlate(v.plateList({ q: '88허' })[0]?.id || 0);
 }
+// 5-3 지금 찍기 원본 사진 → 사진 작업 → 번호판 저장, 사진은 남김
+{
+  const n = 'ORIG_20261224-080900-123_F.jpg', od = path.join(dir, 'snaps', 'orig');
+  assert.strictEqual(v.queuePhoto('../x.jpg'), false);
+  fs.mkdirSync(od, { recursive: true }); fs.writeFileSync(path.join(od, n), 'jpg');
+  assert(v.queuePhoto(n));
+  const j = v.next(); assert.strictEqual(j.kind, 'photo'); assert.strictEqual(j.file, path.join('snaps', 'orig', n)); assert.strictEqual(j.ts, Date.parse('2026-12-24T08:09:00+09:00') / 1000);
+  const r = v.done({ id: j.id, plates: [{ t: j.ts, plate: '78나1122', conf: 0.95, n: 2 }] }); assert.strictEqual(r.added, 1);
+  const x = v.plateList({ q: '1122' })[0]; assert.strictEqual(x.plate, '78나1122'); assert(fs.existsSync(path.join(od, n)));
+  v.removePlate(x.id);
+  v.queuePhoto(n); fs.unlinkSync(path.join(od, n)); const k = v.next(); assert(!k || k.kind !== 'photo', '지워진 사진은 건너뜀');
+}
 // 5-2 전체 다시 읽기: 녹화 남은 조각은 통째로(예전 판독 지우고 새로), 녹화 없는 번호판은 사진으로
 {
   db.prepare('UPDATE recs SET state = 2, redo = 0').run();

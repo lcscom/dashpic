@@ -98,6 +98,16 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
     db.prepare("INSERT INTO cjobs (name, ts, side, why) VALUES (?, ?, ?, ?) ON CONFLICT(name) DO UPDATE SET state = 0, why = excluded.why").run(name, ts, m[4] === 'R' ? 'rear' : 'front', why);
     return true;
   }
+  // 지금 찍기 원본 사진(4K): 파일은 스냅샷 폴더에 그대로 두고 번호판만 읽는다
+  const PHOTO_RE = /^ORIG_(\d{8})-(\d{6})-\d{3}_([FR])\.jpg$/;
+  const photoPath = (name) => (PHOTO_RE.test(String(name || '')) ? path.join(env.DATA_DIR, 'snaps', 'orig', name) : null);
+  function queuePhoto(name) {
+    const m = PHOTO_RE.exec(String(name || '')); if (!m) return false;
+    const ts = Date.parse(`${m[1].slice(0, 4)}-${m[1].slice(4, 6)}-${m[1].slice(6, 8)}T${m[2].slice(0, 2)}:${m[2].slice(2, 4)}:${m[2].slice(4, 6)}+09:00`) / 1000;
+    if (!Number.isFinite(ts)) return false;
+    db.prepare("INSERT INTO cjobs (name, ts, side, why) VALUES (?, ?, ?, '지금 찍기 원본 사진') ON CONFLICT(name) DO UPDATE SET state = 0").run(name, ts, m[3] === 'R' ? 'rear' : 'front');
+    return true;
+  }
   function queueClip(name, why) {
     const m = /^(EV|PA|NO)(\d{8})-(\d{6})-\d+([FR])\.MP4$/.exec(String(name || '')); if (!m) return false;
     const ts = Date.parse(`${m[2].slice(0, 4)}-${m[2].slice(4, 6)}-${m[2].slice(6, 8)}T${m[3].slice(0, 2)}:${m[3].slice(2, 4)}:${m[3].slice(4, 6)}+09:00`) / 1000;
@@ -110,6 +120,13 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
     if (!c.vision) return null;
     const t = now();
     for (const j of db.prepare('SELECT * FROM cjobs WHERE (state = 0) OR (state = 2 AND at < ? AND tries < 3) ORDER BY ts DESC LIMIT 20').all(t - 900)) {
+      if (PHOTO_RE.test(j.name)) {
+        const pf = photoPath(j.name);
+        if (!fs.existsSync(pf)) { db.prepare('UPDATE cjobs SET state = 4, err = ? WHERE name = ?').run('사진이 지워짐', j.name); continue; }
+        db.prepare('UPDATE cjobs SET state = 2, at = ?, tries = tries + 1 WHERE name = ?').run(t, j.name);
+        status.worker = t;
+        return { kind: 'photo', file: path.relative(env.DATA_DIR, pf), id: 'clip:' + j.name, side: j.side, ts: j.ts, minConf: c.plateMinConf / 100, rotate: j.side === 'rear' && c.rearRotate180 ? 180 : 0, osdBand: c.plateOsdBand / 100 };
+      }
       const f = clipFile(j.name);
       if (!f) { if (t - (j.at || t) > 3 * 86400) db.prepare('UPDATE cjobs SET state = 4, err = ? WHERE name = ?').run('원본이 3일 안에 올라오지 않음', j.name); else if (!j.at) db.prepare('UPDATE cjobs SET at = ? WHERE name = ?').run(t, j.name); continue; }
       db.prepare('UPDATE cjobs SET state = 2, at = ?, tries = tries + 1 WHERE name = ?').run(t, j.name);
@@ -173,7 +190,7 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
     }
     db.prepare('UPDATE cjobs SET state = 3, at = ?, plates = ?, err = NULL WHERE name = ?').run(now(), fixed + added, name);
     if (name.includes('~')) try { fs.unlinkSync(cutPath(name)); } catch {}   // 원본 조각은 읽고 나면 지움(번호판 사진은 따로 저장됨)
-    if (fixed || added) broadcast({ t: 'platesFixed', clip: name, fixed, added });
+    if (fixed || added) broadcast({ t: 'platesFixed', clip: name, fixed, added, photo: PHOTO_RE.test(name) });
     return { ok: true, fixed, added };
   }
 
@@ -502,7 +519,7 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
     return { reread: rereadStatus(), clips: cj, recs: r, plates: p, worker: status.worker, workerAlive: !!status.worker && now() - status.worker < 120, lastDone: status.lastDone, lastError: status.lastError };
   }
 
-  return { startReread, rereadStatus, mergeSimilar, purgeOsd, queueCut, cutPath, dropOldestRec, queueClip, applyOsd, boxRange, hazards, setKeep, day, filesFor, lastWriteAge, scan, next, done, list, plateList, objsRange, removePlate, retention, stats, checkToken, imgPath, recPath, setSideHint: (f) => { sideHint = f; }, token: () => token };
+  return { startReread, rereadStatus, mergeSimilar, purgeOsd, queuePhoto, queueCut, cutPath, dropOldestRec, queueClip, applyOsd, boxRange, hazards, setKeep, day, filesFor, lastWriteAge, scan, next, done, list, plateList, objsRange, removePlate, retention, stats, checkToken, imgPath, recPath, setSideHint: (f) => { sideHint = f; }, token: () => token };
 }
 
 function normPlate(v) { const t = String(v || '').replace(/[\s-]/g, ''); return /^[가-힣]{0,2}\d{2,3}[가-힣]\d{4}$/.test(t) ? t : ''; }

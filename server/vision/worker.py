@@ -297,6 +297,44 @@ def process_frames(eng, job):
     return {'id': job['id'], 'motion': motion, 'dets': dets, 'health': health}
 
 
+def process_photo(eng, job):
+    """지금 찍기 원본 사진(4K 한 장): 전체를 한 번, 멀리 있는 작은 번호판은 겹치는 6칸으로 나눠 다시 찾는다"""
+    im = cv2.imread(os.path.join(DATA, job['file']))
+    if im is None: raise RuntimeError('사진을 열 수 없음: ' + job['file'])
+    t0 = time.time()
+    band = min(0.4, max(0.0, float(job.get('osdBand', 0.15))))
+    if band > 0: im[int(im.shape[0] * (1 - band)):, :] = 0
+    if int(job.get('rotate') or 0) == 180: im = cv2.rotate(im, cv2.ROTATE_180)
+    min_conf = float(job.get('minConf', 0.3))
+    eng.syl_left, eng._syl_recent = 40, []
+    H, W = im.shape[:2]
+    areas = [(0, 0, W, H)]
+    if W >= 1920:
+        tw, th = int(W * 0.4), int(H * 0.6)
+        areas += [(x, y, x + tw, y + th) for y in (0, H - th) for x in (0, (W - tw) // 2, W - tw)]
+    found = []   # 같은 자리(칸이 겹쳐 두 번 찾은 것)는 하나로 묶어 투표. 자리가 다르면 번호가 비슷해도 다른 차
+    for ax, ay, bx, by in areas:
+        for plate, conf, raw, box, crop, wt in eng.plates(im[ay:by, ax:bx]):
+            if conf < min_conf: continue
+            b = (box[0] + ax, box[1] + ay, box[2] + ax, box[3] + ay)
+            cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+            hit = next((g for g in found if g['b'][0] <= cx <= g['b'][2] and g['b'][1] <= cy <= g['b'][3]), None)
+            if not hit: hit = {'b': b, 'r': []}; found.append(hit)
+            hit['r'].append((plate, conf, raw, b, crop, wt))
+    plates = []
+    for g in found:
+        plate, agree = fuse([(r[0], r[1] * r[5]) for r in g['r']])
+        if not plate: continue
+        best = max(g['r'], key=lambda r: r[1] * r[5])
+        conf = min(1.0, best[1] * (0.5 + 0.5 * agree))
+        if len(g['r']) < 2 and conf < max(0.6, min_conf): continue
+        ctx = im.copy(); x1, y1, x2, y2 = best[3]
+        cv2.rectangle(ctx, (x1, y1), (x2, y2), (0, 200, 255), 4)
+        plates.append({'t': job['ts'], 'plate': plate, 'conf': round(conf, 3), 'n': len(g['r']), 'raw': best[2], 'img': jpg(best[4], 320, 90), 'frame': jpg(ctx, 960, 75)})
+    log(f"{job['file']}: 사진 {W}x{H} 번호판 {len(plates)}개 · {round(time.time() - t0, 1)}초")
+    return {'id': job['id'], 'plates': plates}
+
+
 def process_crops(eng, job):
     """저장된 번호판 사진(가장 잘 보인 한 장)을 정밀 모델로 다시 읽기"""
     out, t0 = [], time.time()
@@ -324,7 +362,7 @@ def main():
             if eng is None:
                 eng = Engine(); log('모델 준비 완료')
             try:
-                k = job.get('kind'); res = process_frames(eng, job) if k == 'frames' else process_crops(eng, job) if k == 'crops' else process(eng, job)
+                k = job.get('kind'); res = process_frames(eng, job) if k == 'frames' else process_crops(eng, job) if k == 'crops' else process_photo(eng, job) if k == 'photo' else process(eng, job)
             except Exception as e:  # 조각 하나의 실패는 hub에 알리고 다음으로
                 traceback.print_exc()
                 res = {'id': job['id'], 'error': str(e)[:300]}

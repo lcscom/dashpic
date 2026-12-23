@@ -47,6 +47,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           working-directory: android
           script: |
+            python3 ../deploy/apksign.py app/build/outputs/apk/debug/app-debug.apk /tmp/s1.apk /tmp/apkkeys && python3 ../deploy/apksign.py /tmp/s1.apk /tmp/s2.apk /tmp/apkkeys && adb install -g /tmp/s1.apk && adb install -r -g /tmp/s2.apk && adb uninstall app.withpic.dashpic
             adb install -r -g app/build/outputs/apk/debug/app-debug.apk
             adb install -r -g app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             adb shell am instrument -w -e server http://10.0.2.2:8099 -e token agenttok -e cam 10.0.2.2:18081 app.withpic.dashpic.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/e2e/instrument.txt

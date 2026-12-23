@@ -24,7 +24,7 @@ import java.util.concurrent.TimeUnit
 object Updater {
     private val http = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(120, TimeUnit.SECONDS).build()
 
-    suspend fun check(prefs: Prefs): AppUpdate? = withContext(Dispatchers.IO) {
+    suspend fun check(ctx: Context, prefs: Prefs): AppUpdate? = withContext(Dispatchers.IO) {
         val base = prefs.serverUrl.trimEnd('/')
         if (!base.startsWith("https://") && !base.startsWith("http://")) return@withContext null
         val o = runCatching {
@@ -35,13 +35,33 @@ object Updater {
         val code = o.optInt("versionCode", 0)
         val path = o.optString("url", "/app/dashpic.apk").ifBlank { "/app/dashpic.apk" }
         val url = if (path.startsWith("https://") || path.startsWith("http://")) path else base + (if (path.startsWith("/")) path else "/$path")
-        val u = if (code > BuildInfo.CODE) AppUpdate(o.optString("versionName"), code, url, o.optLong("size")) else null
+        // 서버가 알려 준 새 APK의 서명(인증서 sha256)이 지금 앱과 다르면 받기 전에 안다
+        val signer = o.optString("signer").lowercase()
+        val mine = mySigners(ctx)
+        val re = signer.length == 64 && mine.isNotEmpty() && signer !in mine
+        val u = if (code > BuildInfo.CODE) AppUpdate(o.optString("versionName"), code, url, o.optLong("size"), re) else null
         Bus.set { it.copy(update = u) }
         u
     }
 
     /** 받기·설치가 겹치지 않게(버튼 연타·알림에서 다시 누름) */
     private val busy = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** 설치된 앱의 서명 인증서 sha256(서버 version.json의 signer와 같은 계산) */
+    @Suppress("DEPRECATION")
+    private fun mySigners(ctx: Context): Set<String> = runCatching {
+        val si = ctx.packageManager.getPackageInfo(ctx.packageName, PackageManager.GET_SIGNING_CERTIFICATES).signingInfo
+        (si?.apkContentsSigners ?: emptyArray()).map { s ->
+            java.security.MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
+        }.toSet()
+    }.getOrDefault(emptySet())
+
+    /** 서명이 바뀐 경우: 서버의 설치 안내 화면을 브라우저로 연다(앱을 지운 뒤에도 브라우저에 남아 있어 바로 받을 수 있음) */
+    fun openReinstall(ctx: Context, prefs: Prefs) {
+        runCatching {
+            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(prefs.serverUrl.trimEnd('/') + "/app?re=1")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure { Bus.set { s -> s.copy(toast = "브라우저를 열 수 없습니다: ${it.message}") } }
+    }
 
     suspend fun install(ctx: Context, u: AppUpdate) {
         if (Build.VERSION.SDK_INT >= 26 && !ctx.packageManager.canRequestPackageInstalls()) {
@@ -122,7 +142,7 @@ object Updater {
             val theirs = signers(info.signingInfo)
             // 보관 파일 서명 정보를 못 읽는 기기도 있다 → 둘 다 읽혔을 때만 판단
             if (mine.isNotEmpty() && theirs.isNotEmpty() && mine.intersect(theirs).isEmpty())
-                return "새 버전의 서명 키가 지금 설치된 앱과 달라 덮어 설치할 수 없습니다. 기존 앱을 삭제한 뒤 ${u.url} 에서 새로 설치하세요(폰 설정은 다시 해야 함)"
+                return "새 버전의 서명 키가 지금 설치된 앱과 달라 덮어 설치할 수 없습니다. 기존 앱을 삭제한 뒤 ${u.url.removeSuffix("/dashpic.apk")} 에서 새로 설치하세요(폰 설정은 다시 해야 함)"
         }
         return null
     }

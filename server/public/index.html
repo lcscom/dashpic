@@ -1481,7 +1481,8 @@ function renderLive() {
   pill('pPhone', st.online ? 'ok' : 'bad', st.online ? '폰 연결' : '폰 오프라인', '폰');
   const cs = st.online ? st.camOnline : null;
   pill('pCam', cs ? 'ok' : cs === false ? 'warn' : '', cs ? '대시캠 연결' : cs === false ? '대시캠 꺼짐' : '대시캠 -', '캠');
-  pill('pGps', camFix ? 'ok' : st.phone ? 'warn' : '', camFix ? '카메라 GPS' : st.phone ? '폰 GPS' : 'GPS 없음', 'GPS');
+  const phFix = !!(st.phone && now - st.phone.ts < 60), gpsWhy = !camFix && !phFix && st.online ? (st.phoneStatus?.gpsNote || '') : '';
+  pill('pGps', camFix || phFix ? 'ok' : st.online ? 'warn' : '', camFix ? '카메라 GPS' : phFix ? '폰 GPS' : 'GPS 없음', 'GPS'); $('pGps').title = gpsWhy;
   const moving = fresh && (g.kmh || 0) > 3;
   pill('driveState', moving ? 'ok' : '', moving ? '주행 중' : st.car?.parkedAt ? '주차' : '정차');
   $('heroSrc').textContent = g ? (g.src === 'cam' ? '대시캠 GPS 기준' : '폰 GPS 기준') : '';
@@ -1494,8 +1495,8 @@ function renderLive() {
   $('speed').classList.toggle('stale', !fresh);
   $('plL2').className = 'pl' + (st.online && st.sse === 'ok' ? ' ok' : '');
   const gi = $('gpsInfo');
-  gi.className = 'mt-v ' + (camFix ? 'ok' : st.phone ? 'warn' : '');
-  gi.textContent = (camFix ? '대시캠 고정' : st.phone && now - st.phone.ts < 60 ? '폰 GPS' : '신호 없음') + (sats != null ? ` · 위성 ${sats}` : '');
+  gi.className = 'mt-v ' + (camFix || phFix ? 'ok' : 'warn');
+  gi.textContent = (camFix ? '대시캠 고정' : phFix ? '폰 GPS' : gpsWhy || '신호 없음') + (sats != null ? ` · 위성 ${sats}` : '');
   // 오프라인 안내
   const lastTs = st.car?.ts || g?.ts;
   const offTxt = st.online ? '' : `폰 오프라인 — 마지막 위치 ${lastTs ? hhmm(lastTs) : '기록 없음'}${lastTs ? ` (${ago(lastTs)})` : ''}`;
@@ -1599,7 +1600,7 @@ function connect() {
         if (o.t === 'sceneAi' && o.scene && (o.scene.contact || o.scene.risk === '위험')) toast({ level:'critical', title:'주차 중 차 주변: ' + (o.scene.risk || ''), detail:o.scene.caption });
         if (tab === 'plates') loadScenes().catch(() => {});
         break;
-      case 'platesFixed': if (!o.reread) toast({ level:'info', title:'4K 원본으로 번호판 다시 읽음', detail:`고침 ${o.fixed} · 새로 찾음 ${o.added}` }); if (tab === 'plates') loadPlates(); break;
+      case 'platesFixed': if (!o.reread) toast({ level:'info', title: o.photo ? '찍은 사진에서 번호판 읽음' : '4K 원본으로 번호판 다시 읽음', detail:`고침 ${o.fixed} · 새로 찾음 ${o.added}` }); if (tab === 'plates') loadPlates(); break;
       case 'alert':
         toast(o);
         if (!isRead(o)) { unread++; badge(); }

@@ -611,7 +611,7 @@ async function handleUpload(req, res, u, p) {
   if (total && size >= total) {
     fs.renameSync(part, file);
     if (kind === 'tl') { extras.addTimelapse(name, size); return json(res, 200, { size, done: true }); }
-    if (kind === 'photo') { log('대시캠 원본 사진 받음', name, Math.round(size / 1e5) / 10 + 'MB'); broadcast({ t: 'snapOrig', orig: name, size }); return json(res, 200, { size, done: true }); }
+    if (kind === 'photo') { log('대시캠 원본 사진 받음', name, Math.round(size / 1e5) / 10 + 'MB'); broadcast({ t: 'snapOrig', orig: name, size }); vision.queuePhoto(name); return json(res, 200, { size, done: true }); }
     if (kind === 'cut') { vision.queueCut(name); log('번호판 다시 읽기용 원본 조각', name, size); return json(res, 200, { size, done: true }); }   // 4K 원본 ±1.5초
     if (kind === 'lite') {
       media.registerLite(name, size); media.makePoster(name);

@@ -89,10 +89,19 @@ class MainActivity : ComponentActivity() {
             perms.launch(withCoarse(need))
         } else if (prefs.autoStart && !Bus.state.value.running) RelayService.start(this)
 
-        lifecycleScope.launch { Updater.check(prefs) }
+        lifecycleScope.launch { Updater.check(this@MainActivity, prefs) }
         setContent {
             DashTheme { App(prefs) }
         }
+    }
+
+    /**
+     * 앱이 화면에 올 때마다 서비스를 다시 부른다. 재부팅·업데이트 뒤 백그라운드에서 켜진 서비스는 위치가 막힌 채 돌고 있어서,
+     * 화면에 있을 때 다시 불러야 폰 GPS가 켜진다(예전엔 이미 실행 중이면 부르지 않아 'GPS 없음'으로 남았음).
+     */
+    override fun onResume() {
+        super.onResume()
+        if (Bus.state.value.running) RelayService.start(this)
     }
 
     override fun onNewIntent(intent: Intent) {

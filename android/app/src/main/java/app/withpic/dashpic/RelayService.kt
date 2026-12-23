@@ -1,7 +1,6 @@
 package app.withpic.dashpic
 
 import android.Manifest
-import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -13,14 +12,8 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
-import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
-import com.google.android.gms.location.LocationCallback
-import com.google.android.gms.location.LocationRequest
-import com.google.android.gms.location.LocationResult
-import com.google.android.gms.location.LocationServices
-import com.google.android.gms.location.Priority
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -67,7 +60,6 @@ class RelayService : Service() {
     private lateinit var meter: DataMeter
     @Volatile private var lastCam: Boolean? = null
     private var wake: PowerManager.WakeLock? = null
-    @Volatile private var locCb: LocationCallback? = null
     /** 위치 유형으로 포그라운드가 허용됐는지(재부팅 직후 백그라운드 시작이면 false) */
     @Volatile private var locAllowed = false
     /** onStartCommand는 여러 번 불릴 수 있다(앱 열기·QR·재부팅) → 루프는 한 번만 띄운다. 메인 스레드에서만 접근 */
@@ -135,8 +127,8 @@ class RelayService : Service() {
             return START_STICKY
         }
         if (started) {
-            if (loc && prefs.phoneGps && locCb == null) startPhoneGps()
-            else if (!loc && locCb != null) stopPhoneGps()      // 위치 유형을 잃었으면 폰 GPS 중지
+            if (loc && prefs.phoneGps) { if (phoneGps.running) phoneGps.kick() else startPhoneGps() }
+            else if (!loc && phoneGps.running) stopPhoneGps()      // 위치 유형을 잃었으면 폰 GPS 중지
             return START_STICKY
         }
         started = true
@@ -151,6 +143,7 @@ class RelayService : Service() {
         keep("업로드") { clips.uploadLoop() }
         keep("연결 유지") { keepAliveLoop() }
         keep("GPS") { gpsLoop() }
+        keep("폰 GPS 감시") { phoneGpsLoop() }
         keep("상태값") { telemetryLoop() }
         keep("상태 보고") { statusLoop() }
         keep("서버 장애 감시") { watchLoop() }
@@ -348,14 +341,14 @@ class RelayService : Service() {
         delay(20_000)
         var notified = 0
         while (scope.isActive) {
-            val u = runCatching { Updater.check(prefs) }.getOrNull()
+            val u = runCatching { Updater.check(this, prefs) }.getOrNull()
             if (u != null && u.versionCode != notified) {
                 notified = u.versionCode
                 val nm = getSystemService(NotificationManager::class.java)
                 nm.createNotificationChannel(NotificationChannel("update", "앱 업데이트", NotificationManager.IMPORTANCE_DEFAULT))
                 nm.notify(2, Notification.Builder(this, "update")
                     .setContentTitle("대시픽 새 버전 v${u.versionName}")
-                    .setContentText("눌러서 업데이트하세요")
+                    .setContentText(if (u.reinstall) "서명이 바뀌어 한 번 지우고 다시 설치해야 합니다" else "눌러서 업데이트하세요")
                     .setSmallIcon(android.R.drawable.stat_sys_download_done)
                     .setContentIntent(PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
                     .setAutoCancel(true).build())
@@ -450,9 +443,6 @@ class RelayService : Service() {
             meter.persist()
             holdWake()   // 웨이크락 제한 시간 갱신
             syncMediaKeys()
-            // 서버 설정(phoneGps)이 바뀌면 다시 시작하지 않아도 반영
-            if (prefs.phoneGps && locAllowed && locCb == null) startPhoneGps()
-            else if (!prefs.phoneGps && locCb != null) stopPhoneGps()
             // 5차 2 월 데이터 예산
             meter.refreshOs()
             val month = meter.monthTotal
@@ -477,37 +467,33 @@ class RelayService : Service() {
                 .put("upBytesToday", meter.uploadToday).put("tunnelBytesToday", meter.tunnelToday)
                 .put("capMb", prefs.dailyCapMb).put("capReached", clips.capReached)
                 .put("downloaded", s.downloaded).put("uploaded", s.uploaded).put("queue", s.queue).put("upQueue", clips.uploadPending)
-                .put("buffered", tunnel.buffered).put("camLinked", s.camLinked).put("app", BuildInfo.VERSION))
+                .put("buffered", tunnel.buffered).put("camLinked", s.camLinked).put("app", BuildInfo.VERSION)
+                .put("gpsState", s.gpsState?.name ?: JSONObject.NULL).put("gpsNote", s.gpsNote ?: JSONObject.NULL))
             delay(30_000)
         }
     }
 
-    @SuppressLint("MissingPermission")
-    private fun startPhoneGps() {
-        if (locCb != null) return
-        val req = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1000).setMinUpdateIntervalMillis(1000).build()
-        val cb = object : LocationCallback() {
-            override fun onLocationResult(res: LocationResult) {
-                val l = res.lastLocation ?: return
-                runCatching {
-                    val fix = GpsFix("phone", l.time / 1000, true, l.latitude, l.longitude,
-                        if (l.hasSpeed()) l.speed * 3.6 else null)
-                    Bus.set { it.copy(phoneGps = fix) }
-                    tunnel.send(gpsJson(fix).put("acc", l.accuracy.toDouble()).put("bearing", if (l.hasBearing()) l.bearing.toDouble() else JSONObject.NULL)
-                        .put("alt", if (l.hasAltitude()) l.altitude else JSONObject.NULL))
-                }
-            }
+    private val phoneGps by lazy {
+        PhoneGps(this) { l ->
+            val fix = GpsFix("phone", l.time / 1000, true, l.latitude, l.longitude, if (l.hasSpeed()) l.speed * 3.6 else null)
+            Bus.set { it.copy(phoneGps = fix) }
+            tunnel.send(gpsJson(fix).put("acc", l.accuracy.toDouble()).put("bearing", if (l.hasBearing()) l.bearing.toDouble() else JSONObject.NULL)
+                .put("alt", if (l.hasAltitude()) l.altitude else JSONObject.NULL))
         }
-        // 권한이 도중에 회수되면 SecurityException → 앱이 죽지 않게
-        runCatching { LocationServices.getFusedLocationProviderClient(this).requestLocationUpdates(req, cb, Looper.getMainLooper()) }
-            .onSuccess { locCb = cb }
-            .onFailure { Bus.log("폰 GPS 시작 실패: ${it.message}") }
     }
 
-    private fun stopPhoneGps() {
-        val cb = locCb ?: return
-        locCb = null
-        runCatching { LocationServices.getFusedLocationProviderClient(this).removeLocationUpdates(cb) }
+    private fun startPhoneGps() = phoneGps.start()
+    private fun stopPhoneGps() = phoneGps.stop()
+
+    /** 폰 GPS 감시: 5초마다 상태를 화면에 알리고, 멈췄으면 다시 건다. 서버 설정(phoneGps)이 바뀌어도 여기서 반영 */
+    private suspend fun phoneGpsLoop() {
+        while (scope.isActive) {
+            if (prefs.phoneGps && locAllowed && !phoneGps.running) startPhoneGps()
+            else if (!prefs.phoneGps && phoneGps.running) stopPhoneGps()
+            val (st, text) = phoneGps.tick(prefs.phoneGps, locAllowed)
+            Bus.set { it.copy(gpsState = st, gpsNote = text) }
+            delay(5000)
+        }
     }
 
     private fun gpsJson(f: GpsFix) = JSONObject().put("t", "gps").put("src", f.src).put("ts", f.ts).put("fix", f.fix)

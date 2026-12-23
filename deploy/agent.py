@@ -44,6 +44,7 @@ REQ = f"{CTL}/requests"
 APP = f"{DATA}/app"
 BIN = f"{ROOT}/bin"                 # 검증된 에이전트 사본(systemd가 실행)
 LOGDIR = f"{ROOT}/log"
+APK_KEYS = f"{ROOT}/keys"            # 앱 서명 키(처음 한 번 만들고 바꾸지 않음, 웹·컨테이너에서 보이지 않음)
 INFLIGHT = f"{CTL}/.update-inflight.json"
 REPO_URL = os.environ.get("DASHPIC_REPO", "https://github.com/lcscom/dashpic.git")
 REPO_API = os.environ.get("DASHPIC_REPO_API", "https://api.github.com/repos/lcscom/dashpic")
@@ -732,7 +733,7 @@ def refresh_apk(force=False):
         return
     tag = rel.get("tag_name")
     cur = read_json(f"{APP}/version.json", {}) or {}
-    if tag and cur.get("tag") == tag and os.path.exists(f"{APP}/dashpic.apk"):
+    if tag and cur.get("tag") == tag and cur.get("signer") and os.path.exists(f"{APP}/dashpic.apk"):
         Status.update(apk={"checked": now(), "tag": tag, "error": None})
         return
     assets = {a.get("name"): a for a in rel.get("assets", []) if isinstance(a, dict)}
@@ -744,10 +745,12 @@ def refresh_apk(force=False):
     digest = str(a.get("digest") or "")
     want_sha = digest.split(":", 1)[1].lower() if digest.startswith("sha256:") else None
     ensure_dir(APP)
-    tmp, tmpj = f"{APP}/.dl.apk", f"{APP}/.dl.json"
+    tmp, tmpj, tmps = f"{APP}/.dl.apk", f"{APP}/.dl.json", f"{APP}/.signed.apk"
     try:
-        if want_sha and cur.get("sha256") == want_sha and os.path.exists(f"{APP}/dashpic.apk"):
-            size, h = os.path.getsize(f"{APP}/dashpic.apk"), want_sha   # 같은 파일(태그만 바뀜)
+        signer = cur.get("signer")
+        if want_sha and signer and cur.get("srcSha256") == want_sha and os.path.exists(f"{APP}/dashpic.apk"):
+            size, h = os.path.getsize(f"{APP}/dashpic.apk"), cur.get("sha256")   # 같은 파일(태그만 바뀜)
+            src_sha = want_sha
         else:
             size, h = download(a["browser_download_url"], tmp)
             if want_size and size != int(want_size):
@@ -757,6 +760,19 @@ def refresh_apk(force=False):
             with open(tmp, "rb") as f:
                 if f.read(4) != b"PK\x03\x04":
                     raise ValueError("APK 형식 아님")
+            # GitHub 빌드는 서명 키가 매번 다를 수 있다 → 이 서버의 고정 키로 다시 서명해야 폰에서 덮어 설치된다
+            src_sha = h
+            r = sh([sys.executable, f"{SRC}/deploy/apksign.py", tmp, tmps, APK_KEYS], timeout=300)
+            signer = (r.stdout.strip().splitlines() or [""])[-1]
+            if not r.ok or not re.fullmatch(r"[0-9a-f]{64}", signer):
+                raise ValueError(f"앱 서명 실패: {r.tail(150)}")
+            os.replace(tmps, tmp)
+            size = os.path.getsize(tmp)
+            hh = hashlib.sha256()
+            with open(tmp, "rb") as f:
+                for b in iter(lambda: f.read(1 << 20), b""):
+                    hh.update(b)
+            h = hh.hexdigest()
         ver = {}
         va = assets.get("version.json")
         if va and va.get("browser_download_url"):
@@ -774,7 +790,7 @@ def refresh_apk(force=False):
             "tag": tag,
             "versionName": str(ver.get("versionName") or (m.group(1) if m else tag)),
             "versionCode": code,
-            "size": size, "sha256": h, "publishedAt": rel.get("published_at"),
+            "size": size, "sha256": h, "srcSha256": src_sha, "signer": signer, "publishedAt": rel.get("published_at"),
         }
         if os.path.exists(tmp):
             os.chmod(tmp, 0o644)
@@ -785,7 +801,7 @@ def refresh_apk(force=False):
         Status.log(f"앱 받기 실패({tag}): {str(e)[:120]} — 기존 APK 유지")
         return
     finally:
-        for p in (tmp, tmpj):
+        for p in (tmp, tmpj, tmps):
             try:
                 os.remove(p)
             except OSError:
