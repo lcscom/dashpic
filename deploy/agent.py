@@ -33,6 +33,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 
 ROOT = os.environ.get("DASHPIC_ROOT", "/opt/dashpic")   # 테스트용 재정의
@@ -838,12 +839,18 @@ def tunnel_active():
 def check_public(hostname, tries=None):
     for _ in range(tries or int(os.environ.get("DASHPIC_PUBLIC_TRIES", "12"))):
         try:
-            with urllib.request.urlopen(f"https://{hostname}/healthz", timeout=10) as r:
+            # 파이썬 기본 이름은 Cloudflare가 403으로 막는 일이 많다 → 일반 이름으로. 4xx라도 응답이 왔으면 주소는 살아 있는 것
+            q = urllib.request.Request(f"https://{hostname}/healthz", headers={"User-Agent": "Mozilla/5.0 (dashpic-agent)"})
+            with urllib.request.urlopen(q, timeout=10) as r:
                 if r.status == 200:
                     return True
+        except urllib.error.HTTPError as e:
+            if e.code < 500 and e.code != 404:
+                return True
         except Exception:
             pass
-        time.sleep(5)
+        if tries != 1:
+            time.sleep(5)
     return False
 
 

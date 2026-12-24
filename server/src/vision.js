@@ -450,8 +450,8 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
       db.prepare('UPDATE recs SET state = 0, redo = 1, tries = 0 WHERE file = ?').run(r.file); recs++;
     }
     // 녹화가 다시 읽힐 조각의 번호판은 조각이 처리하고, 나머지는 사진으로
-    const crops = db.prepare(`INSERT OR IGNORE INTO pjobs (id) SELECT p.id FROM plates p WHERE p.ts >= ? AND p.img = 1 AND p.src = 'live'
-      AND NOT EXISTS (SELECT 1 FROM recs r WHERE r.file = p.file AND r.redo = 1)`).run(from).changes;
+    const crops = db.prepare(`INSERT OR IGNORE INTO pjobs (id) SELECT p.id FROM plates p WHERE p.ts >= ? AND p.img = 1 AND (p.src = 'orig' OR p.src = 'live'
+      AND NOT EXISTS (SELECT 1 FROM recs r WHERE r.file = p.file AND r.redo = 1))`).run(from).changes;
     Object.assign(reread, { recsDone: 0, cropsDone: 0, cropsFixed: 0, startedAt: t });
     log('번호판 전체 다시 읽기 시작', `녹화 조각 ${recs}개 · 번호판 사진 ${crops}장`);
     return { recs, crops };
@@ -467,8 +467,12 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
     for (const x of Array.isArray(o.items) ? o.items.slice(0, 50) : []) {
       const id = Math.floor(+x.id); if (!id) continue;
       db.prepare('DELETE FROM pjobs WHERE id = ?').run(id); reread.cropsDone++;
-      const plate = String(x.plate || ''); if (!/^[가-힣]{0,2}\d{2,3}[가-힣]\d{4}$/.test(plate)) continue;
-      const conf = Math.max(0, Math.min(1, +x.conf || 0)); if (conf < 0.6) continue;
+      const plate = String(x.plate || ''), conf = Math.max(0, Math.min(1, +x.conf || 0));
+      if (!/^[가-힣]{0,2}\d{2,3}[가-힣]\d{4}$/.test(plate) || conf < 0.6) {
+        // 예전 인식기가 원본에서 읽은 번호인데 지금 방식으로 확인되지 않으면 번호로 보여 주지 않는다(직접 지우지는 않음)
+        db.prepare("UPDATE plates SET ok = 0 WHERE id = ? AND src = 'orig' AND raw NOT LIKE 'syl:%'").run(id);
+        continue;
+      }
       const old = db.prepare('SELECT plate, conf, side, ts, ok FROM plates WHERE id = ?').get(id); if (!old || (old.ok && old.plate === plate)) continue;
       db.prepare('UPDATE plates SET plate = ?, conf = ?, raw = ?, ok = 1 WHERE id = ?').run(plate, conf, old.ok ? `라이브 ${old.plate} → 다시 읽음`.slice(0, 40) : 'syl:' + plate, id);
       db.prepare('UPDATE pbox SET plate = ? WHERE plate = ? AND side = ? AND ts BETWEEN ? AND ?').run(plate, old.plate, old.side, old.ts - 120, old.ts + 120);

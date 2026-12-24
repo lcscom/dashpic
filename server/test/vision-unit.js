@@ -125,6 +125,15 @@ assert.strictEqual(v.stats().clips.done, 1);
   const got = v.plateList({ unread: true, from: u0, to: u0 + 60 }); assert.deepStrictEqual(got.map((x) => [x.plate, x.ok, x.src]), [['64저9569', 1, 'orig']]);
   v.removePlate(got[0].id);
 }
+// 5-5 예전 인식기의 '원본 확인' 기록도 다시 확인: 확인되면 고치고, 안 되면 번호에서 뺀다
+{
+  const add = (ts, pl) => Number(db.prepare("INSERT INTO plates (ts, plate, conf, n, raw, side, file, img, src) VALUES (?, ?, 0.9, 1, '052 6985', 'front', 'clip:x', 1, 'orig')").run(ts, pl).lastInsertRowid);
+  const p1 = add(T - 9000, '052우6985'), p2 = add(T - 9500, '597고3673');
+  v.done({ id: 'crops:9:1', items: [{ id: p1, plate: '323우6985', conf: 0.95 }, { id: p2, plate: null, conf: 0 }] });
+  const get = (id) => ({ ...db.prepare('SELECT plate, ok FROM plates WHERE id = ?').get(id) });
+  assert.deepStrictEqual(get(p1), { plate: '323우6985', ok: 1 }); assert.strictEqual(get(p2).ok, 0);
+  v.removePlate(p1); v.removePlate(p2);
+}
 // 5-3 지금 찍기 원본 사진 → 사진 작업 → 번호판 저장, 사진은 남김
 {
   const n = 'ORIG_20261224-080900-123_F.jpg', od = path.join(dir, 'snaps', 'orig');
