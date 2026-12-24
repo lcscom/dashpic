@@ -469,8 +469,8 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
       db.prepare('DELETE FROM pjobs WHERE id = ?').run(id); reread.cropsDone++;
       const plate = String(x.plate || ''), conf = Math.max(0, Math.min(1, +x.conf || 0));
       if (!/^[가-힣]{0,2}\d{2,3}[가-힣]\d{4}$/.test(plate) || conf < 0.6) {
-        // 예전 인식기가 원본에서 읽은 번호인데 지금 방식으로 확인되지 않으면 번호로 보여 주지 않는다(직접 지우지는 않음)
-        db.prepare("UPDATE plates SET ok = 0 WHERE id = ? AND src = 'orig' AND raw NOT LIKE 'syl:%'").run(id);
+        // 예전에 읽은 번호인데 지금 방식으로 확인되지 않으면 번호로 보여 주지 않는다(직접 지우지는 않음)
+        db.prepare("UPDATE plates SET ok = 0 WHERE id = ?").run(id);
         continue;
       }
       const old = db.prepare('SELECT plate, conf, side, ts, ok FROM plates WHERE id = ?').get(id); if (!old || (old.ok && old.plate === plate)) continue;

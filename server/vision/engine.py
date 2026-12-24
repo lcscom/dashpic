@@ -342,7 +342,21 @@ class Engine:
             lo, hi = np.percentile(crop, 2), np.percentile(crop, 98)
             r2 = one(np.clip((crop.astype(np.float32) - lo) * 255 / max(20.0, hi - lo), 0, 255).astype(np.uint8))
             if r2[0] and r2[1] > r[1]: r = r2
+        # 가운데 한글은 글자 모델이 확신하면서도 틀릴 때가 있다(다·하 → 마). 다른 모델이 뚜렷이 반대하면 확인된 번호로 치지 않는다
+        if r[0] and r[1] >= 0.6 and self.mid_gap(crop, r[0]) < -2.9: r = (r[0], 0.55, r[2] + '?')
         return r
+
+    def mid_gap(self, crop, plate):
+        """숫자는 그대로 두고 가운데 글자만 바꿔 가며 화면 글자 모델로 점수를 매겨, 고른 글자가 1등보다 얼마나 낮은지(0이면 1등)"""
+        rd = self.osd.r
+        if not hasattr(self, '_ci'): self._ci = {c: i + 1 for i, c in enumerate(rd.chars)}
+        num = re.sub(r'^[가-힣]{2}', '', plate); mid = num[-5]
+        if mid not in self._ci or mid == '나': return 0.0       # 화면 글자 모델은 '나'를 늘 낮게 본다(실제 표본에서 맞는 230나도 반대) → 대조하지 않음
+        lp = rd._run(crop)[0]
+        if len(num) > lp.shape[0]: return 0.0
+        fix = lambda t: [np.array([self._ci[c]]) for c in t]                      # noqa: E731
+        sc = {h: rd._viterbi(lp, fix(num[:-5]) + fix(h) + fix(num[-4:]))[0] for h in MID_OK if h in self._ci}
+        return float(sc[mid] - max(sc.values()))
 
     def find_plates(self, frame):
         """번호판 자리만 찾기 → [(상자, 점수, 조각, 품질)]. 품질 = 높이 × 선명도(클수록 읽기 좋음)"""
