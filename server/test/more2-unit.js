@@ -29,8 +29,8 @@ const rec = db.prepare("INSERT INTO recs (file, side, ts, dur, size, state) VALU
   C.gapFillDaily = 2; assert.strictEqual((await m2.gapFill()).capped, true); C.gapFillDaily = 30;
   // ---- 3 애매한 번호판 자동 재인식 ----
   const pid = (pl, conf, ts, src = 'live') => Number(db.prepare('INSERT INTO plates (ts, plate, conf, n, side, src) VALUES (?, ?, ?, 2, ?, ?)').run(ts, pl, conf, 'front', src).lastInsertRowid);
-  const low = pid('12가3456', 0.4, T - 1200), hi = pid('34나5678', 0.9, T - 1200), orig = pid('56다7890', 0.3, T - 1100, 'orig'), same = pid('78라1234', 0.35, T - 1190);
-  cmds.length = 0; r = await m2.autoReread(); assert.strictEqual(r.asked, 1, '같은 분 두 개는 한 번만');
+  const low = pid('12가3456', 0.4, T - 1200), hi = pid('34나5678', 0.9, T - 1200), orig = pid('56다7890', 0.3, T - 1100, 'orig'), same = pid('78라1234', 0.35, T - 1194);
+  cmds.length = 0; r = await m2.autoReread(); assert.strictEqual(r.asked, 1, '같은 장면(8초 안) 두 개는 한 번만');
   assert.strictEqual(cmds[0].op, 'cutAt', '번호판은 4K 원본 ±1.5초 조각'); assert(!cmds[0].lite);
   const done = db.prepare('SELECT plate_id FROM rereq').all().map((x) => x.plate_id);
   assert(done.includes(low) && done.includes(same) && !done.includes(hi) && !done.includes(orig), JSON.stringify(done));
@@ -111,14 +111,14 @@ const rec = db.prepare("INSERT INTO recs (file, side, ts, dur, size, state) VALU
   const sc2 = sendCmd; let old = true;
   const m2o = require('../src/more2').create({ db, env: { DATA_DIR: dir }, cfg, log: () => {}, alerts, vision, now, sendCmd: async (c, p, op, to, ex) => { if (op === 'cutAt' && old) { cmds.push({ op, ...ex }); return { ok: false, error: '허용되지 않은 명령: ' }; } return sc2(c, p, op, to, ex); } });
   cmds.length = 0; rr = await m2o.reread(T - 50, true); assert(rr.ok && !rr.cut && cmds.map((c) => c.op).join() === 'cutAt,uploadAt' && cmds[1].rear === true, JSON.stringify(cmds));
-  // 원본 조각 이름 → 작업(시각 = 원본 시작 + 조각 시작 ms), 결과는 겨냥한 라이브 판독을 고침(글자가 많이 달라도)
+  // 원본 조각 이름 → 작업(시각 = 원본 시작 + 조각 시작 ms), 결과는 그 자리의 '못 읽음' 기록에 번호를 채움
   assert.strictEqual(vision.queueCut('NO20270101-092959-000001F~8500.mp4'), true); assert.strictEqual(vision.queueCut('../x~1.mp4'), false);
   const cj = db.prepare("SELECT ts, side FROM cjobs WHERE name = 'NO20270101-092959-000001F~8500.mp4'").get();
   assert.strictEqual(cj.ts, Math.round(Date.parse('2027-01-01T09:29:59+09:00') / 1000 + 8.5)); assert.strictEqual(cj.side, 'front');
-  const live = Number(db.prepare("INSERT INTO plates (ts, plate, conf, n, side, src) VALUES (?, '73도1630', 0.3, 1, 'front', 'live')").run(cj.ts + 1).lastInsertRowid);
+  const live = Number(db.prepare("INSERT INTO plates (ts, plate, conf, n, side, src, ok) VALUES (?, '', 0, 1, 'front', 'live', 0)").run(cj.ts + 1).lastInsertRowid);
   const res = vision.done({ id: 'clip:NO20270101-092959-000001F~8500.mp4', plates: [{ plate: '34노1060', conf: 0.93, t: cj.ts + 1, n: 4 }] });
   assert(res.ok && res.fixed === 1, JSON.stringify(res));
   const fixedRow = db.prepare('SELECT plate, src, raw FROM plates WHERE id = ?').get(live);
-  assert(fixedRow.plate === '34노1060' && fixedRow.src === 'orig' && fixedRow.raw.includes('라이브 73도1630'), JSON.stringify(fixedRow));
+  assert(fixedRow.plate === '34노1060' && fixedRow.src === 'orig' && db.prepare('SELECT ok FROM plates WHERE id = ?').get(live).ok === 1, JSON.stringify(fixedRow));
   console.log('MORE2 UNIT PASS'); process.exit(0);
 })().catch((e) => { console.error('MORE2 UNIT FAIL', e); process.exit(1); });

@@ -32,6 +32,9 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
   try { db.exec("ALTER TABLE plates ADD COLUMN src TEXT NOT NULL DEFAULT 'live'"); } catch {}
   try { db.exec('ALTER TABLE recs ADD COLUMN shift INTEGER'); } catch {}
   try { db.exec('ALTER TABLE recs ADD COLUMN redo INTEGER NOT NULL DEFAULT 0'); } catch {}
+  // ok: 1 글자까지 확인된 번호 · 0 번호판은 봤지만 못 읽음(목록·통계·알림에서 빼고, 4K 원본을 받아 확인)
+  // 예전 기록 중 정밀 모델이나 4K 원본으로 확실히 읽은 것만 1로 두고 나머지는 0(다시 읽기에서 확인되면 1)
+  try { db.exec('ALTER TABLE plates ADD COLUMN ok INTEGER NOT NULL DEFAULT 1'); db.exec("UPDATE plates SET ok = 0 WHERE NOT ((src = 'orig' AND conf >= 0.6) OR (raw LIKE 'syl:%' AND conf >= 0.7))"); } catch {}
   // 전체 다시 읽기: 녹화가 남은 조각은 통째로 다시, 녹화가 지워진 번호판은 저장된 번호판 사진으로 다시
   db.exec('CREATE TABLE IF NOT EXISTS pjobs (id INTEGER PRIMARY KEY, state INTEGER NOT NULL DEFAULT 0, at INTEGER)');
   // 원본으로 다시 읽기: 폰이 대시캠 원본(4K)을 올리면 그걸로 번호판을 다시 읽어 저화질 라이브 판독을 고친다
@@ -168,17 +171,18 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
     let fixed = 0, added = 0;
     const own = normPlate(cfg().logbookPlate);
     for (const p of (Array.isArray(o.plates) ? o.plates : []).slice(0, 200)) {
+      if (p.ok === false) continue;
       const plate = String(p.plate || ''); if (!/^[가-힣]{0,2}\d{2,3}[가-힣]\d{4}$/.test(plate)) continue;
       if (own && (plate === own || plate.endsWith(own))) continue;
       const ts = Math.round(+p.t || j.ts), conf = Math.max(0, Math.min(1, +p.conf || 0));
-      const near = db.prepare('SELECT id, plate, conf FROM plates WHERE ts BETWEEN ? AND ? ORDER BY ABS(ts - ?)').all(ts - 90, ts + 90, ts);
+      const near = db.prepare('SELECT id, plate, conf, ok FROM plates WHERE ok = 1 AND ts BETWEEN ? AND ? ORDER BY ABS(ts - ?)').all(ts - 90, ts + 90, ts);
       const same = near.find((x) => x.plate === plate);
       const close = near.find((x) => x.plate !== plate && x.plate.length === plate.length && [...x.plate].filter((ch, i) => ch !== plate[i]).length <= 2);
       // 원본 조각(±1.5초)은 그 번호판을 겨냥해 자른 것 — 글자가 많이 달라도 바로 옆(±3초) 같은 쪽 라이브 판독을 고친다
-      const aimed = name.includes('~') && !same && !close ? db.prepare("SELECT id, plate, conf FROM plates WHERE side = ? AND src = 'live' AND ts BETWEEN ? AND ? ORDER BY ABS(ts - ?) LIMIT 1").get(j.side, ts - 3, ts + 3, ts) : null;
+      const aimed = name.includes('~') && !same && !close ? db.prepare("SELECT id, plate, conf, ok FROM plates WHERE side = ? AND ok = 0 AND ts BETWEEN ? AND ? ORDER BY ABS(ts - ?) LIMIT 1").get(j.side, ts - 4, ts + 4, ts) : null;
       const hit = same || close || aimed;
       if (hit) {
-        db.prepare("UPDATE plates SET plate = ?, conf = MAX(conf, ?), src = 'orig', raw = ? WHERE id = ?").run(plate, conf, (close || aimed) && !same ? `라이브 ${hit.plate} → 원본` : String(p.raw || '').slice(0, 40), hit.id);
+        db.prepare("UPDATE plates SET plate = ?, conf = MAX(conf, ?), src = 'orig', ok = 1, raw = ? WHERE id = ?").run(plate, conf, close && !same ? `라이브 ${hit.plate} → 원본` : String(p.raw || '').slice(0, 40), hit.id);
         if (p.img) writeImgs(hit.id, ts, p);
         if ((close || aimed) && !same) fixed++;
       } else {
@@ -190,6 +194,12 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
     }
     db.prepare('UPDATE cjobs SET state = 3, at = ?, plates = ?, err = NULL WHERE name = ?').run(now(), fixed + added, name);
     if (name.includes('~')) try { fs.unlinkSync(cutPath(name)); } catch {}   // 원본 조각은 읽고 나면 지움(번호판 사진은 따로 저장됨)
+    // 원본에서 번호를 확인했으면 그 앞뒤의 '못 읽음' 기록은 같은 장면이므로 지우고, 같은 차를 다르게 읽은 기록은 합친다
+    if (fixed || added || (o.plates || []).some((p) => p.ok !== false)) {
+      const span = name.includes('~') || PHOTO_RE.test(name) ? 6 : 60;
+      for (const x of db.prepare('SELECT id FROM plates WHERE side = ? AND ok = 0 AND ts BETWEEN ? AND ?').all(j.side, j.ts - 4, j.ts + span)) removePlate(x.id);
+      try { mergeSimilar(j.ts - 200); } catch (e) { log('번호판 합치기 오류', e.message); }
+    }
     if (fixed || added) broadcast({ t: 'platesFixed', clip: name, fixed, added, photo: PHOTO_RE.test(name) });
     return { ok: true, fixed, added };
   }
@@ -232,8 +242,8 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
     const plates = Array.isArray(o.plates) ? o.plates.slice(0, 200) : [];
     const objs = Array.isArray(o.objs) ? o.objs.slice(0, 7200) : [];
     const insP = db.prepare('INSERT INTO plates (ts, plate, conf, n, raw, side, file, lat, lon, img) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-    const prevSeen = db.prepare('SELECT id, plate, conf, n, src FROM plates WHERE plate = ? AND ts BETWEEN ? AND ? ORDER BY ts DESC LIMIT 1');
-    const nearSame = db.prepare('SELECT id, plate, conf, n, src FROM plates WHERE side = ? AND ts BETWEEN ? AND ? ORDER BY ABS(ts - ?)');
+    const prevSeen = db.prepare('SELECT id, plate, conf, n, src FROM plates WHERE ok = 1 AND plate = ? AND ts BETWEEN ? AND ? ORDER BY ts DESC LIMIT 1');
+    const nearSame = db.prepare('SELECT id, plate, conf, n, src FROM plates WHERE ok = 1 AND side = ? AND ts BETWEEN ? AND ? ORDER BY ABS(ts - ?)');
     const own = normPlate(cfg().logbookPlate);
     const fresh = [];
     const insO = db.prepare('INSERT OR REPLACE INTO objs (ts, side, person, car, truck, bus, moto, bike, fv, ph) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
@@ -261,6 +271,14 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
       }
       let n = 0;
       for (const p of plates) {
+        if (p.ok === false) {   // 번호판은 봤지만 못 읽음: 가까이에 확인된 기록이나 같은 표시가 없을 때만 남긴다
+          const ts = Math.round(+p.t || r.ts);
+          if (db.prepare('SELECT 1 FROM plates WHERE side = ? AND ts BETWEEN ? AND ? AND (ok = 0 OR src = \'orig\') LIMIT 1').get(r.side, ts - 6, ts + 6)) continue;
+          const g = gpsAt.get(ts - 10, ts + 10, ts) || {};
+          const id = db.prepare("INSERT INTO plates (ts, plate, conf, n, raw, side, file, lat, lon, img, ok) VALUES (?, '', 0, ?, '', ?, ?, ?, ?, 0, 0)").run(ts, Math.max(1, Math.floor(+p.n || 1)), r.side, r.file, g.lat ?? null, g.lon ?? null).lastInsertRowid;
+          if (typeof p.img === 'string') writeImgs(Number(id), ts, p);
+          continue;
+        }
         const plate = String(p.plate || ''); if (!/^[가-힣]{0,2}\d{2,3}[가-힣]\d{4}$/.test(plate)) continue;
         if (own && (plate === own || plate.endsWith(own) || own.endsWith(plate))) continue;   // 내 차(운행기록부 번호) — 후방·반사로 보이는 것
         const ts = Math.round(+p.t || r.ts); const g = gpsAt.get(ts - 10, ts + 10, ts) || {};
@@ -319,7 +337,7 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
     const t = now();
     for (const x of fresh) {
       if (followSent.has(x.plate) && t - followSent.get(x.plate) < 7200) continue;
-      const rows = db.prepare('SELECT ts, lat, lon FROM plates WHERE plate = ? AND ts >= ? ORDER BY ts').all(x.plate, x.ts - 1800);
+      const rows = db.prepare('SELECT ts, lat, lon FROM plates WHERE ok = 1 AND plate = ? AND ts >= ? ORDER BY ts').all(x.plate, x.ts - 1800);
       if (rows.length < 3 || rows.at(-1).ts - rows[0].ts < 600) continue;
       const pts = rows.filter((r) => r.lat != null);
       let far = 0;
@@ -344,24 +362,24 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
     return db.prepare('SELECT file, side, ts, dur, state, keep, plates FROM recs WHERE ts < ? AND ts + dur > ? AND dur > 0 ORDER BY ts').all(to, from)
       .map((r) => ({ side: r.side, ts: r.ts, dur: r.dur, url: '/rec/' + r.file, done: r.state === 2, keep: !!r.keep, plates: r.plates || 0 }));
   }
-  function plateList({ q = '', from = 0, to = 0, limit = 200, group = false, fuzzy = false } = {}) {
-    const where = []; const args = [];
+  function plateList({ q = '', from = 0, to = 0, limit = 200, group = false, fuzzy = false, unread = false } = {}) {
+    const where = unread && !group && !q ? [] : ['ok = 1']; const args = [];   // unread: 못 읽은 것도
     const qq = String(q).replace(/\s/g, '');
     if (fuzzy && qq.length >= 4) {   // 한 글자 잘못 읽힌 것까지(번호판 어디에 있든)
-      const cand = db.prepare(`SELECT DISTINCT plate FROM plates WHERE ts >= ? ${to ? 'AND ts < ?' : ''} LIMIT 50000`).all(from || 0, ...(to ? [to] : [])).map((r) => r.plate).filter((pl) => nearMatch(pl, qq));
+      const cand = db.prepare(`SELECT DISTINCT plate FROM plates WHERE ok = 1 AND ts >= ? ${to ? 'AND ts < ?' : ''} LIMIT 50000`).all(from || 0, ...(to ? [to] : [])).map((r) => r.plate).filter((pl) => nearMatch(pl, qq));
       if (!cand.length) return [];
       const ph = cand.slice(0, 500).map(() => '?').join(',');
       const w2 = [`plate IN (${ph})`, ...(from ? ['ts >= ?'] : []), ...(to ? ['ts < ?'] : [])].join(' AND ');
       const a2 = [...cand.slice(0, 500), ...(from ? [from] : []), ...(to ? [to] : [])];
       if (group) return db.prepare(`SELECT plate, COUNT(*) AS times, MAX(ts) AS last, MIN(ts) AS first, MAX(id) AS id FROM plates WHERE ${w2} GROUP BY plate ORDER BY last DESC LIMIT ?`).all(...a2, limit);
-      return db.prepare(`SELECT id, ts, plate, conf, n, raw, side, lat, lon, img, src FROM plates WHERE ${w2} ORDER BY ts DESC LIMIT ?`).all(...a2, limit);
+      return db.prepare(`SELECT id, ts, plate, conf, n, raw, side, lat, lon, img, src, ok FROM plates WHERE ${w2} ORDER BY ts DESC LIMIT ?`).all(...a2, limit);
     }
     if (qq) { where.push('plate LIKE ?'); args.push('%' + qq.replace(/[%_]/g, '') + '%'); }
     if (from) { where.push('ts >= ?'); args.push(from); }
     if (to) { where.push('ts < ?'); args.push(to); }
     const w = where.length ? 'WHERE ' + where.join(' AND ') : '';
     if (group) return db.prepare(`SELECT plate, COUNT(*) AS times, MAX(ts) AS last, MIN(ts) AS first, MAX(id) AS id FROM plates ${w} GROUP BY plate ORDER BY last DESC LIMIT ?`).all(...args, limit);
-    return db.prepare(`SELECT id, ts, plate, conf, n, raw, side, lat, lon, img, src FROM plates ${w} ORDER BY ts DESC LIMIT ?`).all(...args, limit);
+    return db.prepare(`SELECT id, ts, plate, conf, n, raw, side, lat, lon, img, src, ok FROM plates ${w} ORDER BY ts DESC LIMIT ?`).all(...args, limit);
   }
   function objsRange(from, to) {
     return db.prepare('SELECT * FROM objs WHERE ts >= ? AND ts < ? ORDER BY ts LIMIT 20000').all(from, to).map((o) => [o.ts, o.side, ...OBJ_KEYS.map((k) => o[k] || 0), o.fv || 0, o.ph || 0]);
@@ -427,7 +445,7 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
   function startReread(days = 0) {
     const t = now(), from = days > 0 ? t - days * 86400 : 0;
     let recs = 0;
-    for (const r of db.prepare('SELECT file FROM recs WHERE state IN (2, 3) AND dur > 0 AND ts >= ?').all(from)) {
+    for (const r of db.prepare('SELECT file FROM recs WHERE state IN (2, 3) AND dur > 0 AND ts >= ? AND EXISTS (SELECT 1 FROM plates p WHERE p.file = recs.file)').all(from)) {
       const f = recPath(r.file); if (!f || !fs.existsSync(f)) continue;
       db.prepare('UPDATE recs SET state = 0, redo = 1, tries = 0 WHERE file = ?').run(r.file); recs++;
     }
@@ -451,8 +469,8 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
       db.prepare('DELETE FROM pjobs WHERE id = ?').run(id); reread.cropsDone++;
       const plate = String(x.plate || ''); if (!/^[가-힣]{0,2}\d{2,3}[가-힣]\d{4}$/.test(plate)) continue;
       const conf = Math.max(0, Math.min(1, +x.conf || 0)); if (conf < 0.6) continue;
-      const old = db.prepare('SELECT plate, conf, side, ts FROM plates WHERE id = ?').get(id); if (!old || old.plate === plate) continue;
-      db.prepare('UPDATE plates SET plate = ?, conf = ?, raw = ? WHERE id = ?').run(plate, conf, `라이브 ${old.plate} → 다시 읽음`.slice(0, 40), id);
+      const old = db.prepare('SELECT plate, conf, side, ts, ok FROM plates WHERE id = ?').get(id); if (!old || (old.ok && old.plate === plate)) continue;
+      db.prepare('UPDATE plates SET plate = ?, conf = ?, raw = ?, ok = 1 WHERE id = ?').run(plate, conf, old.ok ? `라이브 ${old.plate} → 다시 읽음`.slice(0, 40) : 'syl:' + plate, id);
       db.prepare('UPDATE pbox SET plate = ? WHERE plate = ? AND side = ? AND ts BETWEEN ? AND ?').run(plate, old.plate, old.side, old.ts - 120, old.ts + 120);
       fixed++; reread.cropsFixed++;
     }
@@ -468,7 +486,7 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
   }
   /** 이미 저장된 기록 정리: 같은 쪽 90초 안의 같은 차(글자 하나둘 다르게 읽음)를 하나로 — 더 확실한(또는 원본으로 고친) 쪽을 남기고 횟수를 더한다 */
   function mergeSimilar(sinceTs = 0) {
-    const rows = db.prepare('SELECT id, ts, plate, conf, n, side, src FROM plates WHERE ts >= ? ORDER BY side, ts').all(sinceTs);
+    const rows = db.prepare('SELECT id, ts, plate, conf, n, side, src FROM plates WHERE ok = 1 AND ts >= ? ORDER BY side, ts').all(sinceTs);
     const rank = (x) => (x.src === 'orig' ? 2 : 0) + x.conf;
     let merged = 0, open = [];
     db.exec('BEGIN');
@@ -513,8 +531,8 @@ function create({ db, env, cfg, log, now = () => Math.floor(Date.now() / 1000), 
   }
 
   function stats() {
-    const r = db.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes, MIN(ts) AS first, MAX(ts + dur) AS last, SUM(state = 0) AS queued, SUM(state = 3) AS failed FROM recs').get();
-    const p = db.prepare('SELECT COUNT(*) AS n, COUNT(DISTINCT plate) AS uniq FROM plates').get();
+    const r = db.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes, MIN(ts) AS first, MAX(ts + dur) AS last, SUM(state = 0 AND dur > 0) AS queued, SUM(state = 3) AS failed FROM recs').get();
+    const p = db.prepare('SELECT COALESCE(SUM(ok), 0) AS n, COUNT(DISTINCT CASE WHEN ok = 1 THEN plate END) AS uniq, COALESCE(SUM(ok = 0), 0) AS unread FROM plates').get();
     const cj = db.prepare('SELECT SUM(state IN (0, 2)) AS waiting, SUM(state = 3) AS done FROM cjobs').get();
     return { reread: rereadStatus(), clips: cj, recs: r, plates: p, worker: status.worker, workerAlive: !!status.worker && now() - status.worker < 120, lastDone: status.lastDone, lastError: status.lastError };
   }

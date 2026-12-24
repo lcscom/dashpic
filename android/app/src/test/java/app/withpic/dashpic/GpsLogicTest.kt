@@ -29,4 +29,14 @@ class GpsLogicTest {
         assertFalse(GpsLogic.shouldRetry(State.OK, 100, 100))
         assertFalse(GpsLogic.shouldRetry(State.LOCATION_OFF, 100, 100))
     }
+
+    /** 실제 A810 값: 맞춘 뒤에도 -28808초 그대로 */
+    @Test fun camClockOtherBase() {
+        assertEquals(-28_808_000L, FeatLogic.learnClockOffset(-28_808_000L, -28_808_000L))
+        assertEquals(null, FeatLogic.learnClockOffset(-28_808_000L, 0L))       // 제대로 맞춰짐
+        assertEquals(null, FeatLogic.learnClockOffset(-40_000L, -40_000L))     // 40초는 기준 차이가 아님
+        assertEquals(0L, FeatLogic.clockDiff(-28_803_000L, -28_808_000L))
+        assertEquals(3_600_000L, FeatLogic.clockDiff(3_600_000L, -28_808_000L))
+        assertEquals(-9_000L, FeatLogic.clockDiff(-9_000L, 0L))
+    }
 }

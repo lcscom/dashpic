@@ -123,11 +123,13 @@ function create({ db, cfg, log, alerts, frames, vision, scene, highlight, mediam
   function rest() {
     const c = cfg(); if (!c.restAlertMin || !alerts) return null;
     const t = now();
-    const rows = db.prepare('SELECT ts, kmh FROM gps WHERE fix = 1 AND kmh IS NOT NULL AND ts >= ? ORDER BY ts').all(t - (c.restAlertMin + 30) * 60);
+    const rows = db.prepare('SELECT ts, kmh FROM gps WHERE fix = 1 AND kmh IS NOT NULL AND ts >= ? ORDER BY ts').all(t - 12 * 3600);
     if (!rows.length || t - rows.at(-1).ts > 120 || rows.at(-1).kmh < 5) { restNext = 0; return null; }
     // 마지막 10분 넘는 정차 이후 계속 주행한 시간
     let start = rows[0].ts, stopFrom = null;
-    for (const r of rows) { if (r.kmh < 3) { stopFrom = stopFrom ?? r.ts; if (r.ts - stopFrom >= 600) start = r.ts; } else stopFrom = null; }
+    let prevTs = rows[0].ts;
+    for (const r of rows) { if (r.ts - prevTs >= 600) { start = r.ts; stopFrom = null; } prevTs = r.ts;   // 10분 넘게 기록이 없으면(시동 꺼짐·주차) 쉰 것
+      if (r.kmh < 3) { stopFrom = stopFrom ?? r.ts; if (r.ts - stopFrom >= 600) start = r.ts; } else stopFrom = null; }
     const mins = Math.round((t - start) / 60);
     if (mins < c.restAlertMin) { restNext = 0; return null; }
     if (restNext && t < restNext) return null;
@@ -161,7 +163,7 @@ function create({ db, cfg, log, alerts, frames, vision, scene, highlight, mediam
       const avg = valid.length ? Math.round(valid.reduce((s, x) => s + x.score, 0) / valid.length) : null;
       const [a] = dayRange(kstDay(t - 6 * 86400));
       const ev = scene.events(a, t + 60).length, imp = db.prepare("SELECT COUNT(*) AS n FROM alerts WHERE ts >= ? AND type IN ('impact','parkimpact')").get(a).n;
-      let pl = { n: 0, u: 0 }; try { pl = db.prepare('SELECT COUNT(*) AS n, COUNT(DISTINCT plate) AS u FROM plates WHERE ts >= ?').get(a); } catch {}
+      let pl = { n: 0, u: 0 }; try { pl = db.prepare('SELECT COUNT(*) AS n, COUNT(DISTINCT plate) AS u FROM plates WHERE ok = 1 AND ts >= ?').get(a); } catch {}
       const gb = usage(7).days.reduce((s, x) => s + x.bytes, 0) / 1e9;
       alerts.raise({ type: 'weekly', level: 'info', title: `이번 주 요약 · ${Math.round(km)}km${avg != null ? ` · 운전 점수 ${avg}` : ''}`,
         detail: `주행 ${Math.round(km)}km · 충격 ${imp} · 주차 중 움직임 ${ev} · 번호판 ${pl.n}건(${pl.u}대) · 라이브 데이터 ${gb.toFixed(1)}GB`, key: 'weekly:' + kstDay(t), dedupe: 3600 });
@@ -181,7 +183,7 @@ function create({ db, cfg, log, alerts, frames, vision, scene, highlight, mediam
   /** 자주 본 차: 기간 안에 서로 다른 날 2일 이상 본 번호판, 본 날 수·횟수 순 */
   function frequent(days = 30, limit = 50) {
     try {
-      return db.prepare(`SELECT plate, COUNT(*) AS times, COUNT(DISTINCT date(ts + 32400, 'unixepoch')) AS days, MIN(ts) AS first, MAX(ts) AS last, MAX(id) AS id FROM plates WHERE ts >= ? GROUP BY plate HAVING days >= 2 ORDER BY days DESC, times DESC LIMIT ?`).all(now() - days * 86400, limit)
+      return db.prepare(`SELECT plate, COUNT(*) AS times, COUNT(DISTINCT date(ts + 32400, 'unixepoch')) AS days, MIN(ts) AS first, MAX(ts) AS last, MAX(id) AS id FROM plates WHERE ok = 1 AND ts >= ? GROUP BY plate HAVING days >= 2 ORDER BY days DESC, times DESC LIMIT ?`).all(now() - days * 86400, limit)
         .map((r) => ({ ...r, note: noteOf(r.plate) }));
     } catch { return []; }
   }

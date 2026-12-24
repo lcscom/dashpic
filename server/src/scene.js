@@ -44,7 +44,17 @@ function create({ db, env, cfg, log, frames, alerts = null, broadcast = () => {}
   }
   const kmhAt = db.prepare('SELECT kmh FROM gps WHERE fix = 1 AND kmh IS NOT NULL AND ts BETWEEN ? AND ? ORDER BY ts DESC LIMIT 1');
   /** 주차 중인지: 최근 60초 안 마지막 속도가 3km/h 미만(위치 기록이 없으면 '모름' → 분석은 하되 화면 전체가 바뀌면 주행으로 봄) */
-  const parkedAt = (ts) => { const r = kmhAt.get(ts - 60, ts); return r ? r.kmh < 3 : true; };
+  //  + 신호 대기는 주차가 아님: 3분 동안 계속 멈춰 있어야 주차로 본다. GPS가 없으면 화면 움직임으로 판단(달리면 화면 전체가 계속 바뀜)
+  const PARK_S = 180;
+  const maxKmh = db.prepare('SELECT MAX(kmh) AS m, COUNT(*) AS n FROM gps WHERE fix = 1 AND kmh IS NOT NULL AND ts BETWEEN ? AND ?');
+  const busy = db.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(r >= 8), 0) AS big FROM fmotion WHERE ts BETWEEN ? AND ?');
+  const parkedAt = (ts) => {
+    const r = kmhAt.get(ts - 60, ts);
+    if (r) return r.kmh < 3 && maxKmh.get(ts - PARK_S, ts).m < 5;
+    const g = maxKmh.get(ts - PARK_S, ts); if (g.n && g.m >= 5) return false;
+    const b = busy.get(ts - PARK_S, ts - 1);
+    return b.n < 20 || b.big / b.n < 0.15;
+  };
   function next(sideHint = 'front') {
     const c = cfg(); if (!c.vision || !c.sceneEnabled) return null;
     const t = now();
@@ -243,7 +253,7 @@ function create({ db, env, cfg, log, frames, alerts = null, broadcast = () => {}
     const contact = /접촉|닿|부딪/.test(q) ? 1 : 0;   // '접촉'은 AI 판독의 contact 값으로도 찾는다
     for (const e of db.prepare(`SELECT * FROM fevents WHERE noise = 0 AND start >= ? AND start < ? AND (caption LIKE ? OR risk LIKE ? OR (? = 1 AND scene LIKE '%"contact":true%')) ORDER BY start DESC LIMIT ?`).all(from, to, like, like, contact, limit))
       out.push({ ts: e.start, kind: '주차', text: e.caption || '', thumb: e.thumb ? frames.urlOf(e.thumb) : null });
-    try { for (const p of db.prepare('SELECT * FROM plates WHERE ts >= ? AND ts < ? AND plate LIKE ? ORDER BY ts DESC LIMIT ?').all(from, to, like, limit))
+    try { for (const p of db.prepare('SELECT * FROM plates WHERE ok = 1 AND ts >= ? AND ts < ? AND plate LIKE ? ORDER BY ts DESC LIMIT ?').all(from, to, like, limit))
       out.push({ ts: p.ts, kind: '번호판', text: p.plate, thumb: p.img ? `/plates-img/${p.id}.jpg` : null }); } catch {}
     for (const a of db.prepare('SELECT ts, title, detail FROM alerts WHERE ts >= ? AND ts < ? AND (title LIKE ? OR detail LIKE ?) ORDER BY ts DESC LIMIT ?').all(from, to, like, like, limit))
       out.push({ ts: a.ts, kind: '알림', text: a.title + (a.detail ? ' · ' + a.detail : ''), thumb: null });
@@ -263,7 +273,7 @@ function create({ db, env, cfg, log, frames, alerts = null, broadcast = () => {}
     const [a, b] = dayRange(d);
     const evs = events(a, b, { limit: 2000 }).reverse();
     const trips = db.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(dist_m), 0) AS m, COALESCE(MAX(max_kmh), 0) AS v FROM trips WHERE start_ts >= ? AND start_ts < ?').get(a, b);
-    let plates = { n: 0, u: 0 }; try { plates = db.prepare('SELECT COUNT(*) AS n, COUNT(DISTINCT plate) AS u FROM plates WHERE ts >= ? AND ts < ?').get(a, b); } catch {}
+    let plates = { n: 0, u: 0 }; try { plates = db.prepare('SELECT COUNT(*) AS n, COUNT(DISTINCT plate) AS u FROM plates WHERE ok = 1 AND ts >= ? AND ts < ?').get(a, b); } catch {}
     const frameN = Object.values(frames.day(d) || {}).reduce((x, y) => x + y, 0);
     const cnt = {}; for (const e of evs) for (const k of Object.keys(e.objects)) cnt[LABEL_KO[k]] = (cnt[LABEL_KO[k]] || 0) + 1;
     const hm = (t) => new Date((t + 9 * 3600) * 1000).toISOString().slice(11, 16);

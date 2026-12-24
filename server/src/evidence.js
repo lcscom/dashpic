@@ -116,7 +116,8 @@ function create({ db, cfg, alerts, log }) {
     if (!Object.keys(flat).length) return null;
     const hist = kv('camCfg', []);
     const prev = hist[0]?.flat;
-    const diff = prev ? Object.keys({ ...prev, ...flat }).filter((k) => k in prev && k in flat && prev[k] !== flat[k]).map((k) => ({ key: k, from: prev[k], to: flat[k] })) : [];
+    const CLOCK = /(^|\.)(systime|time|timestamp|date|ts)$/i;   // 시각은 늘 바뀌므로 설정 변경이 아님
+    const diff = prev ? Object.keys({ ...prev, ...flat }).filter((k) => !CLOCK.test(k) && k in prev && k in flat && prev[k] !== flat[k]).map((k) => ({ key: k, from: prev[k], to: flat[k] })) : [];
     const entry = { ts: now(), reason: String(o.reason || '').slice(0, 20), flat, diff };
     if (!prev || diff.length || o.reason === 'manual' || now() - hist[0].ts > 86400) db.kv.set('camCfg', [entry, ...hist].slice(0, CFG_MAX));
     if (diff.length && o.reason !== 'after-change' && cfg().phone.features.cfgWatch) {

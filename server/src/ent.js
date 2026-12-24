@@ -97,7 +97,7 @@ function create({ db, cfg, settings, log, alerts, guard, now = () => Math.floor(
     const q = (sql, ...a) => { try { return db.prepare(sql).get(...a); } catch { return null; } };
     g('dashpic_vision_queue', '분석 대기 녹화 조각', q('SELECT COUNT(*) n FROM recs WHERE state = 0 AND dur > 0')?.n);
     g('dashpic_vision_clip_queue', '원본 다시 읽기 대기', q('SELECT COUNT(*) n FROM cjobs WHERE state IN (0, 2)')?.n);
-    g('dashpic_plates_24h', '24시간 번호판 판독', q('SELECT COUNT(*) n FROM plates WHERE ts >= ?', t - 86400)?.n);
+    g('dashpic_plates_24h', '24시간 번호판 판독', q('SELECT COUNT(*) n FROM plates WHERE ok = 1 AND ts >= ?', t - 86400)?.n);
     for (const lv of ['info', 'warn', 'critical']) g('dashpic_alerts_24h', '24시간 알림 수', q('SELECT COUNT(*) n FROM alerts WHERE ts >= ? AND level = ?', t - 86400, lv)?.n, `{level="${lv}"}`);
     g('dashpic_clips_on_server', '서버에 있는 클립', q('SELECT COUNT(*) n FROM clips WHERE on_server = 1')?.n);
     g('dashpic_trips_24h_km', '24시간 주행(km)', (q('SELECT COALESCE(SUM(dist_m), 0) m FROM trips WHERE start_ts >= ?', t - 86400)?.m || 0) / 1000);

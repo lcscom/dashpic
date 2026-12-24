@@ -114,6 +114,17 @@ assert.strictEqual(v.stats().clips.done, 1);
   for (const x of v.plateList({ q: '4' })) if (x.ts >= m0) v.removePlate(x.id);
   v.removePlate(v.plateList({ q: '88허' })[0]?.id || 0);
 }
+// 5-4 못 읽은 번호판: 번호로 보이지 않고, 원본으로 확인되면 번호가 붙는다
+{
+  const u0 = T - 5700, uf = seg(77, u0);
+  v.done({ id: uf, plates: [{ t: u0 + 20, plate: '', conf: 0, n: 3, ok: false, img: Buffer.from('a').toString('base64') }, { t: u0 + 23, plate: '', ok: false }] });
+  const all = v.plateList({ unread: true, from: u0, to: u0 + 60 }); assert.strictEqual(all.length, 1, JSON.stringify(all)); assert.strictEqual(all[0].ok, 0);
+  assert.strictEqual(v.plateList({ from: u0, to: u0 + 60 }).length, 0, '목록엔 안 나옴'); assert(v.stats().plates.unread >= 1);
+  const d = new Date((u0 + 19 + 32400) * 1000).toISOString().replace(/[-:]/g, ''), cut = `NO${d.slice(0, 8)}-${d.slice(9, 15)}-000001F~0.mp4`;
+  assert(v.queueCut(cut)); v.done({ id: 'clip:' + cut, plates: [{ t: u0 + 20, plate: '64저9569', conf: 0.95, ok: true }] });
+  const got = v.plateList({ unread: true, from: u0, to: u0 + 60 }); assert.deepStrictEqual(got.map((x) => [x.plate, x.ok, x.src]), [['64저9569', 1, 'orig']]);
+  v.removePlate(got[0].id);
+}
 // 5-3 지금 찍기 원본 사진 → 사진 작업 → 번호판 저장, 사진은 남김
 {
   const n = 'ORIG_20261224-080900-123_F.jpg', od = path.join(dir, 'snaps', 'orig');

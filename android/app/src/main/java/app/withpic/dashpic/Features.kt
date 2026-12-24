@@ -512,7 +512,8 @@ class Features(
     fun syncClock(manual: Boolean): String {
         val body = api.call("getsystime.cgi")
         val cam = FeatLogic.parseCamTime(body) ?: return "대시캠 시각을 읽지 못함: ${body?.take(80) ?: "응답 없음"}"
-        val diff = cam - System.currentTimeMillis()
+        val diff = FeatLogic.clockDiff(cam - System.currentTimeMillis(), prefs.camClockOff)
+        if (diff == 0L) return "맞음(대시캠이 시각을 다른 기준으로 답함 · 화면·파일 시각은 정상)"
         if (!FeatLogic.clockAction(diff, manual)) {
             return if (kotlin.math.abs(diff) <= 5_000) "맞음(차이 ${diff / 1000}초)"
             else "차이가 커서(${diff / 3600_000}시간) 자동으로 바꾸지 않음 — '지금 맞추기'를 누르세요"
@@ -520,8 +521,14 @@ class Features(
         val arg = FeatLogic.camTimeArg(System.currentTimeMillis())
         val r = api.call("setsystime.cgi", listOf("time" to arg))
         if (!ok(r)) return "맞추기 실패: ${r?.take(80) ?: "응답 없음"}"
-        val after = FeatLogic.parseCamTime(api.call("getsystime.cgi"))?.let { (it - System.currentTimeMillis()) / 1000 }
-        val msg = "맞춤: ${diff / 1000}초 차이 → ${after ?: "?"}초"
+        val after = FeatLogic.parseCamTime(api.call("getsystime.cgi"))?.let { it - System.currentTimeMillis() }
+        after?.let { FeatLogic.learnClockOffset(diff, it) }?.let { off ->
+            prefs.camClockOff = off
+            val m = "맞음(대시캠이 시각을 ${off / 3600_000}시간 다른 기준으로 답함 — 다음부터 감안)"
+            Bus.log("대시캠 시계: $m"); return m
+        }
+        prefs.camClockOff = 0L
+        val msg = "맞춤: ${diff / 1000}초 차이 → ${after?.let { it / 1000 } ?: "?"}초"
         event("clock", "대시캠 시계 맞춤", msg)
         return msg
     }

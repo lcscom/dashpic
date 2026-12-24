@@ -374,7 +374,7 @@ def reclone(branch):
 
 def mark_good(commit):
     git("update-ref", GOOD_REF, commit)
-    Status.update(goodCommit=commit, badCommit=None, badCount=0, badAt=None)
+    Status.update(goodCommit=commit, badCommit=None, badCount=0, badAt=None, badReason=None)
 
 
 # ---------------- 이미지 ----------------
@@ -847,6 +847,21 @@ def check_public(hostname, tries=None):
     return False
 
 
+def recheck_tunnel():
+    """터널 상태를 15분마다 다시 확인(예전엔 연결 직후 한 번만 봐서, 나중에 붙어도 '응답 없음'이 남아 있었음)"""
+    t = Status.get().get("tunnel") or {}
+    host = t.get("hostname")
+    if not host or t.get("state") not in ("connected", "running", "error") or now() - int(t.get("checked") or 0) < 900:
+        return
+    svc = tunnel_active()
+    ok = svc and check_public(host, tries=1)
+    state = "connected" if ok else "running" if svc else "error"
+    if state != t.get("state"):
+        Status.log(f"터널 상태 {t.get('state')} → {state}: {host}")
+    Status.update(tunnel={**t, "state": state, "checked": now(),
+                          "error": None if ok else (f"cloudflared는 동작 중이나 https://{host} 응답 없음" if svc else "cloudflared 서비스가 꺼져 있음")})
+
+
 def finish_tunnel(hostname, mode):
     ok_svc = tunnel_active()
     ok_pub = check_public(hostname) if ok_svc and hostname else False
@@ -1230,7 +1245,7 @@ def main():
                     (open(f"{SYSTEMD_DIR}/{n}").read() if os.path.exists(f"{SYSTEMD_DIR}/{n}") else "") != b
                     for n, b in units().items()):
                 install_units(quiet=True)
-            for step in (process_requests, update, refresh_apk):
+            for step in (process_requests, update, refresh_apk, recheck_tunnel):
                 try:
                     step()
                 except Exception as e:   # 한 단계 실패가 다른 단계(특히 자가 복구)를 막지 않게

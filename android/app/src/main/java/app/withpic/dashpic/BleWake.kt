@@ -180,7 +180,10 @@ class BleWake(
                 set("블루투스 연결됨 → 서비스 확인")
                 if (!g.discoverServices()) { log("GATT 서비스 확인 실패"); fails++; close() }
             } else {
-                if (connectedAt == 0L) { log("블루투스 연결 실패(상태 $status)"); fails++ }
+                if (connectedAt == 0L) {   // 차에서 떨어져 있으면 5분마다 실패하는 게 정상 → 처음 한 번만 기록
+                    if (fails == 0) log("블루투스 연결 실패(상태 $status) — 대시캠이 가까워질 때까지 조용히 다시 시도")
+                    fails++
+                }
                 close()
             }
         }.let {}

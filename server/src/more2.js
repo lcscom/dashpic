@@ -179,16 +179,17 @@ function create({ db, env, cfg, log, alerts, vision, sendCmd, more, clipFile = (
     const left = c.plateRereadDaily - todayCount('rereq'); if (left <= 0) return { asked: 0, capped: true };
     let rows = [];
     try {
-      rows = db.prepare(`SELECT id, ts, side FROM plates WHERE conf < ? AND ts BETWEEN ? AND ? AND (src IS NULL OR src = 'live')
-        AND id NOT IN (SELECT plate_id FROM rereq) ORDER BY conf ASC LIMIT ?`).all(c.plateRereadBelow / 100, now() - 6 * 3600, now() - 180, Math.min(6, left));
+      rows = db.prepare(`SELECT id, ts, side FROM plates p WHERE (ok = 0 OR conf < ?) AND ts BETWEEN ? AND ? AND (src IS NULL OR src = 'live')
+        AND NOT EXISTS (SELECT 1 FROM plates o WHERE o.src = 'orig' AND o.side = p.side AND o.ts BETWEEN p.ts - 4 AND p.ts + 4)
+        AND id NOT IN (SELECT plate_id FROM rereq) ORDER BY ok ASC, ts DESC LIMIT ?`).all(c.plateRereadBelow / 100, now() - 6 * 3600, now() - 180, Math.min(6, left));
     } catch { return { asked: 0 }; }
-    let n = 0; const minutes = new Set();
+    let n = 0; const asked = [];   // 원본 조각은 ±1.5초뿐이라 같은 장면(8초 안)만 한 번으로 친다
     for (const p of rows) {
-      const m = Math.floor(p.ts / 60) + ':' + p.side; if (minutes.has(m)) { db.prepare('INSERT OR REPLACE INTO rereq (plate_id, at, ok, name) VALUES (?, ?, 1, NULL)').run(p.id, now()); continue; }
+      if (asked.some((a) => a.side === p.side && Math.abs(a.ts - p.ts) <= 8)) { db.prepare('INSERT OR REPLACE INTO rereq (plate_id, at, ok, name) VALUES (?, ?, 1, NULL)').run(p.id, now()); continue; }
       const r = await reread(p.ts, p.side === 'rear');
       if (!r.ok && /미연결|연결|offline|응답 없음|timeout/i.test(r.error || '')) break;
       db.prepare('INSERT OR REPLACE INTO rereq (plate_id, at, ok, name) VALUES (?, ?, ?, ?)').run(p.id, now(), r.ok ? 1 : 0, r.name || null);
-      if (r.ok) { minutes.add(m); n++; log('애매한 번호판 원본으로 다시 읽기', r.name, r.cut ? '(±1.5초 조각)' : '(1분 원본)'); }
+      if (r.ok) { asked.push(p); n++; log('애매한 번호판 원본으로 다시 읽기', r.name, r.cut ? '(±1.5초 조각)' : '(1분 원본)'); }
     }
     return { asked: n };
   }
@@ -338,7 +339,7 @@ function create({ db, env, cfg, log, alerts, vision, sendCmd, more, clipFile = (
     const days = []; for (let t = a; t < Math.min(b, now() + 1); t += 86400) days.push(kstDay(t + 3600));
     const sc = more ? days.map((d) => more.score(d)).filter((x) => x.score != null) : [];
     const cnt = (types) => db.prepare(`SELECT COUNT(*) AS n FROM alerts WHERE ts >= ? AND ts < ? AND type IN (${types.map(() => '?').join(',')})`).get(a, b, ...types).n;
-    let pl = { n: 0, u: 0 }; try { pl = db.prepare('SELECT COUNT(*) AS n, COUNT(DISTINCT plate) AS u FROM plates WHERE ts >= ? AND ts < ?').get(a, b); } catch {}
+    let pl = { n: 0, u: 0 }; try { pl = db.prepare('SELECT COUNT(*) AS n, COUNT(DISTINCT plate) AS u FROM plates WHERE ok = 1 AND ts >= ? AND ts < ?').get(a, b); } catch {}
     const liveGb = days.reduce((s, d) => s + (+db.kv.get('liveBytes:' + d) || 0), 0) / 1e9;
     const driveDays = db.prepare("SELECT COUNT(DISTINCT date(start_ts + 32400, 'unixepoch')) AS n FROM trips WHERE start_ts >= ? AND start_ts < ?").get(a, b).n;
     return { month: m, trips: tr.n, km: Math.round(tr.m / 100) / 10, hours: Math.round(tr.s / 360) / 10, vmax: Math.round(tr.vmax), driveDays,

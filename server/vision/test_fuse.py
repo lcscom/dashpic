@@ -1,25 +1,29 @@
-"""번호판 트랙 묶기·글자 자리 투표 시험(모델 없이)"""
+"""번호판 차별 묶기·확인 판정 시험(모델 없이)"""
 import sys, os
+import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from worker import similar, fuse, merge_tracks  # noqa: E402
+from worker import similar, fuse, judge, Tracks, finish_tracks, read_tracks  # noqa: E402
 
-# 같은 차로 봐야 하는 것: 화면 캡처 사례(175도4725 ↔ 215도4725 ↔ 21도4725, 323우6985 ↔ 328우6985)
-assert similar('175도4725', '215도4725')
-assert similar('21도4725', '175도4725')
-assert similar('323우6985', '328우6985')
-assert similar('서울12가3456', '12가3456')
+assert similar('175도4725', '215도4725') and similar('21도4725', '175도4725') and similar('서울12가3456', '12가3456')
 assert not similar('12가3456', '34나7890')
-assert not similar('175도4125', '321나4125')       # 한글까지 다르면 다른 차
-# 자리 투표: 앞자리를 번갈아 틀려도 다수 글자로
-p, a = fuse([('175도4725', 1.0), ('215도4725', 0.9), ('115도4725', 0.8), ('175도4725', 0.9)])
-assert p == '175도4725', p
-p, _ = fuse([('328우6985', 0.7), ('323우6985', 2 * 0.9), ('523우6985', 0.6)])
-assert p == '323우6985', p
-# 트랙: 통째로는 표가 갈려도 자리 투표가 이김
-B = (0, 0, 10, 5)
-R = [(0.0, '215도4725', 0.8, '', B, None, None, 1.0), (0.5, '175도4125', 0.8, '', B, None, None, 1.0), (1.0, '175도4725', 0.7, '', B, None, None, 1.0),
-     (1.5, '175도4725', 0.7, '', B, None, None, 1.0), (2.0, '315도4725', 0.9, '', B, None, None, 1.0), (2.5, '175도4725', 0.8, 'syl:', B, None, None, 2.0)]
-tr = merge_tracks(R)
-assert len(tr) == 1, [(t['plate'], t['n']) for t in tr]
-assert len(tr) == 1 and tr[0]['plate'] == '175도4725', [(t['plate'], t['n']) for t in tr]
+p, _ = fuse([('328우6985', 0.7), ('323우6985', 1.8), ('523우6985', 0.6)]); assert p == '323우6985', p
+# 확인 기준: 한 장이 아주 확실하거나 두 장이 같아야 한다. 애매한 한 장은 번호로 만들지 않는다
+assert judge([('97고3673', 0.95, '')])[0] == '97고3673'
+assert judge([('92고3473', 0.66, '')])[0] is None
+assert judge([('92고3473', 0.66, ''), ('97고3673', 0.7, '')])[0] is None
+assert judge([('97고3673', 0.66, ''), ('97고3673', 0.7, '')])[0] == '97고3673'
+assert judge([(None, 0.0, '13'), (None, 0.0, '')])[0] is None
+# 위치로 잇기: 두 차가 나란히, 한 프레임씩 움직임
+f = np.zeros((720, 1280, 3), np.uint8); c = np.zeros((20, 80, 3), np.uint8)
+T = Tracks()
+for k in range(6):
+    t = k * 0.5
+    T.add(t, f, [((100 + 5 * k, 400, 180 + 5 * k, 420), 0.9, c, 20 + k), ((700 - 5 * k, 410, 780 - 5 * k, 430), 0.9, c, 10)])
+assert len(T.all) == 2 and all(len(x['boxes']) == 6 for x in T.all), [len(x['boxes']) for x in T.all]
+class E:      # 왼쪽 차만 읽히는 가짜 엔진
+    syl_left = 0; n = 0
+    def syl_read(self, crop): self.n += 1; return ('12가3456', 0.95, '12가3456') if self.n == 1 else (None, 0.0, '1')
+e = E(); read_tracks(e, T.all, 30); assert e.n <= 5, e.n
+P, B = finish_tracks(T.all, 1000, False, 1280, 720)
+assert [x['plate'] for x in P if x['ok']] == ['12가3456'] and [x['plate'] for x in P if not x['ok']] == [''] and len(B) == 6, (P, B)
 print('FUSE OK')

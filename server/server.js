@@ -71,7 +71,7 @@ const vision = require('./src/vision').create({ frameJobs: scene, db, env, cfg, 
   clipFile: (n) => { if (n.includes('~')) { const f = vision.cutPath(n); return f && fs.existsSync(f) ? f : null; } const c = db.prepare('SELECT on_server FROM clips WHERE name = ?').get(n); const f = c?.on_server ? media.fileOf(n) : null; return f && fs.existsSync(f) ? f : null; } });
 setTimeout(() => { try { vision.purgeOsd(cfg().plateOsdBand / 100); } catch (e) { log('OSD 번호판 정리 오류', e.message); } }, 5000);   // 화면 아래 글자로 잘못 읽은 기존 번호판
 setTimeout(() => { try { if (!db.kv.get('migPlateMerge1')) { vision.mergeSimilar(0); db.kv.set('migPlateMerge1', 1); } } catch (e) { log('번호판 합치기 오류', e.message); } }, 8000);   // 예전에 같은 차를 여러 번호로 저장한 기록을 한 번 정리
-setTimeout(() => { try { if (!db.kv.get('migReread1')) { vision.startReread(0); db.kv.set('migReread1', 1); } } catch (e) { log('번호판 다시 읽기 시작 오류', e.message); } }, 12000);   // 새 글자 모델로 지금까지의 판독 전체를 한 번 다시 읽음(한가할 때, 최신 것부터)
+setTimeout(() => { try { if (!db.kv.get('migReread2')) { vision.startReread(0); db.kv.set('migReread2', 1); } } catch (e) { log('번호판 다시 읽기 시작 오류', e.message); } }, 12000);   // 확인된 번호만 남기는 방식으로 번호판이 있던 조각을 한 번 다시 읽음(한가할 때, 최신 것부터)
 const snaps = require('./src/snaps').create({ db, env, log });
 const evidence = require('./src/evidence').create({ db, cfg, alerts, log });
 media.setProtect(evidence.protectedRanges);
@@ -284,7 +284,11 @@ function onAgent(o, replay = false) {
         const ks = Object.keys(d).sort(); for (const k of ks.slice(0, Math.max(0, ks.length - 400))) delete d[k];
         db.kv.set('dataMonthDays', d);
       }
-      if (num(o.battery) !== null && +o.battery <= cfg().batteryAlertPct && !o.charging) alerts.raise({ type: 'battery', level: 'warn', title: `폰 배터리 ${o.battery}%`, detail: '충전기 연결을 확인하세요', dedupe: 3600 });
+      if (num(o.battery) !== null) {   // 단계(기준·10%·5%)마다 한 번만. 기준보다 5% 넘게 다시 차면 처음부터(예전엔 1% 줄 때마다 울렸음)
+        const b = +o.battery, top = cfg().batteryAlertPct, step = b > top ? 0 : b <= 5 ? 3 : b <= 10 ? 2 : 1, was = db.kv.get('battStep') || 0;
+        if (b > top + 5 && was) db.kv.set('battStep', 0);
+        else if (step > was && !o.charging) { db.kv.set('battStep', step); alerts.raise({ type: 'battery', level: step === 3 ? 'critical' : 'warn', title: `폰 배터리 ${b}%`, detail: '충전기 연결을 확인하세요', dedupe: 60 }); }
+      }
       if (o.capReached) alerts.raise({ type: 'data', level: 'info', title: '오늘 LTE 업로드 한도 도달', detail: '이벤트 클립만 계속 올립니다', dedupe: 43200 });
       break;
     }

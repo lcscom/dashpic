@@ -34,6 +34,7 @@ class Prefs(ctx: Context) {
     var syncOriginal by bool("syncOriginal", false)      // 일반 주행도 원본까지 올림(LTE 데이터 많이 씀)
     var syncBacklogHours by long("syncBacklogHours", 3)  // 붙었을 때 이만큼 지난 주행까지 거슬러 받음   // A810 주행 클립은 1분 260MB(4K HEVC), 2.4GHz Wi-Fi로는 받는 속도(약 3MB/s)가 녹화를 못 따라감 → 기본은 앨범에서 골라 받기
 
+    var camClockOff by long("camClockOff", 0L)        // 대시캠이 답하는 시각의 기준 차이(ms). 배운 값
     var gpsPollMs by long("gpsPollMs", 1000L)
     var telemetrySec by long("telemetrySec", 10L)
     var phoneGps by bool("phoneGps", true)

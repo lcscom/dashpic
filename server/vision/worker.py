@@ -85,71 +85,94 @@ def fuse(reads):
     return out, min(w for _, w in chars) / total
 
 
-def merge_tracks(reads, gap=4.0):
-    """프레임마다 읽은 번호판을 차 한 대(트랙)로 묶고, 글자 자리마다 투표해 가장 그럴듯한 번호를 고른다.
-    reads: [(초, 번호판, 확신도, 원문, 상자, 조각, 프레임, 무게)]"""
-    tracks = []
-    for r in sorted(reads, key=lambda x: x[0]):
-        t, plate = r[0], r[1]
-        hit = None
-        for tr in tracks:
-            if t - tr['last'] <= gap and any(similar(plate, p) for p in tr['votes']):
-                hit = tr; break
-        if not hit:
-            hit = {'first': t, 'last': t, 'votes': {}, 'best': None, 'bw': 0.0, 'reads': []}; tracks.append(hit)
-        hit['last'] = t
-        w = r[2] * (r[7] if len(r) > 7 else 1.0)   # 정밀 읽기(글자 검출)는 표를 두 배로
-        hit['votes'][plate] = hit['votes'].get(plate, 0) + w
-        hit['reads'].append(r)
-        if not hit['best'] or w > hit['bw']: hit['best'], hit['bw'] = r, w
-    # 2차: 시간이 겹치거나 가까운 트랙끼리 대표 번호가 같은 차로 보이면 합친다(읽는 순서 탓에 갈라진 것)
-    merged = True
-    while merged:
-        merged = False
-        for x in tracks:
-            px = max(x['votes'].items(), key=lambda kv: kv[1])[0]
-            for y in tracks:
-                if y is x or y['first'] > x['last'] + gap or x['first'] > y['last'] + gap: continue
-                py = max(y['votes'].items(), key=lambda kv: kv[1])[0]
-                if not similar(px, py): continue
-                for k, v in y['votes'].items(): x['votes'][k] = x['votes'].get(k, 0) + v
-                x['reads'] += y['reads']; x['first'] = min(x['first'], y['first']); x['last'] = max(x['last'], y['last'])
-                if y['bw'] > x['bw']: x['best'], x['bw'] = y['best'], y['bw']
-                tracks.remove(y); merged = True; break
-            if merged: break
-    out = []
-    for tr in tracks:
-        plate, score = max(tr['votes'].items(), key=lambda kv: kv[1])
-        total = sum(tr['votes'].values())
-        fused, fagree = fuse([(r[1], r[2] * (r[7] if len(r) > 7 else 1.0)) for r in tr['reads']])
-        if fused and fused != plate and fagree * total > score:   # 자리별 투표가 통째 투표보다 더 많은 지지를 받으면
-            plate, score = fused, fagree * total
-        n = sum(1 for r in tr['reads'] if similar(r[1], plate))
-        out.append({'plate': plate, 'score': score, 'agree': score / total if total else 0, 'n': n, 'best': tr['best'], 'first': tr['first'], 'reads': tr['reads']})
-    return out
+OK_ONE, OK_TWO = 0.85, 0.6      # 확인 기준: 한 장이 0.85 이상, 또는 두 장 이상이 같은 번호로 0.6 이상
 
 
-def verify_tracks(eng, tracks):
-    """남은 정밀 읽기 한도로, 빠른 읽기만 된 트랙을 가장 큰 조각 2장으로 다시 읽어 표에 더한다"""
-    if not eng.syl: return
-    for tr in sorted(tracks, key=lambda t: -t['n']):
-        if eng.syl_left <= 0: break
-        if any(str(r[3]).startswith('syl') for r in tr['reads']): continue
-        crops = sorted(tr['reads'], key=lambda r: -(r[4][2] - r[4][0]) * (r[4][3] - r[4][1]))[:2]
-        extra = []
-        for r in crops:
-            if eng.syl_left <= 0: break
+class Tracks:
+    """프레임마다 찾은 번호판 자리를 차 한 대(트랙)로 잇는다 — 글자가 아니라 위치·크기·시간으로"""
+    def __init__(self, keep=6, gap=1.7):
+        self.keep, self.gap, self.all = keep, gap, []
+
+    def add(self, t, frame, found):
+        used = set()
+        for box, dconf, crop, q in sorted(found, key=lambda f: -f[3]):
+            w, h = box[2] - box[0], box[3] - box[1]; cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+            best, bd = None, 1e9
+            for tr in self.all:
+                if id(tr) in used or t - tr['last'] > self.gap or t <= tr['last']: continue
+                b = tr['box']; bw, bh = b[2] - b[0], b[3] - b[1]
+                if not 0.55 < h / max(1, bh) < 1.8: continue
+                d = abs(cx - (b[0] + b[2]) / 2) / max(w, bw) + abs(cy - (b[1] + b[3]) / 2) / (2 * max(h, bh))
+                if d < 1.3 and d < bd: best, bd = tr, d
+            if best is None:
+                best = {'first': t, 'crops': [], 'boxes': [], 'reads': [], 'q': 0, 'frame': None, 'bbox': box}; self.all.append(best)
+            used.add(id(best))
+            best['last'], best['box'] = t, box
+            best['boxes'].append((t, box))
+            best['crops'].append((q, t, crop, box)); best['crops'].sort(key=lambda c: -c[0]); del best['crops'][self.keep:]
+            if q > best['q']: best['q'], best['frame'], best['bbox'], best['bt'] = q, frame, box, t     # 전체 화면은 차마다 한 장만
+
+
+def judge(reads):
+    """[(번호판, 확신, 날 글자)] → (번호판, 확신) 확인됨 또는 (None, 0)"""
+    good = [r for r in reads if r[0] and r[1] >= OK_TWO]
+    if not good: return None, 0.0
+    plate, agree = fuse([(r[0], r[1]) for r in good])
+    if not plate: return None, 0.0
+    same = [r for r in good if body(r[0]) == body(plate)]
+    if not same: return None, 0.0
+    top = max(r[1] for r in same)
+    if top >= OK_ONE or len(same) >= 2: return plate, round(min(1.0, top * (0.6 + 0.4 * agree)), 3)
+    return None, 0.0
+
+
+def read_tracks(eng, tracks, budget):
+    """한도 안에서 차마다 가장 잘 보이는 조각부터 읽는다. 확인되면 그 차는 그만(한도는 다른 차로)"""
+    eng.syl_left = budget
+    min_h = int(os.environ.get('PLATE_SYL_MIN_H', '12'))
+    for rnd in range(6):
+        for tr in sorted(tracks, key=lambda x: -x['q']):
+            if eng.syl_left <= 0: return
+            if rnd >= len(tr['crops']) or judge(tr['reads'])[0]: continue
+            q, t, crop, box = tr['crops'][rnd]
+            if box[3] - box[1] < min_h: continue
+            if rnd >= 3 and not any(r[0] or len(r[2]) >= 5 for r in tr['reads']): continue    # 세 장 다 거의 안 보이면 포기
             eng.syl_left -= 1
-            sp, sc, sraw = eng.syl_read(r[5])
-            if sp and sc >= 0.5: extra.append((r[0], sp, sc, 'syl:' + sraw, r[4], r[5], r[6], 2.0))
-        if not extra: continue
-        tr['reads'] += extra
-        fused, fagree = fuse([(r[1], r[2] * (r[7] if len(r) > 7 else 1.0)) for r in tr['reads']])
-        if fused:
-            tr['plate'] = fused; tr['agree'] = max(tr['agree'], fagree)
-            tr['n'] = sum(1 for r in tr['reads'] if similar(r[1], fused))
-            best = max(extra, key=lambda r: r[2])
-            if best[1] == fused: tr['best'] = best
+            tr['reads'].append(eng.syl_read(crop))
+
+
+def finish_tracks(tracks, ts, rot, W, H):
+    """→ (번호판 목록, 재생 화면 상자 목록). 확인된 차는 번호로, 못 읽은 차는 ok=False(번호 없음)로 — 짐작한 번호는 만들지 않는다"""
+    plates, boxes, open_ = [], [], []
+    done = []
+    for tr in tracks:
+        plate, conf = judge(tr['reads'])
+        if not plate: open_.append(tr); continue
+        prev = next((d for d in done if similar(d['plate'], plate) and tr['first'] - d['last'] < 6 and d['first'] - tr['last'] < 6), None)
+        if prev:     # 잠깐 놓쳐 둘로 갈라진 같은 차
+            prev['trs'].append(tr); prev['first'], prev['last'] = min(prev['first'], tr['first']), max(prev['last'], tr['last'])
+            if conf > prev['conf']: prev.update(plate=plate, conf=conf)
+        else: done.append({'plate': plate, 'conf': conf, 'first': tr['first'], 'last': tr['last'], 'trs': [tr]})
+    def shot(tr):
+        x1, y1, x2, y2 = tr['bbox']; ctx = tr['frame'].copy(); cv2.rectangle(ctx, (x1, y1), (x2, y2), (0, 200, 255), 3)
+        return {'img': jpg(tr['crops'][0][2], 320, 90), 'frame': jpg(ctx, 960, 75)}
+    for d in done:
+        tr = max(d['trs'], key=lambda x: x['q'])
+        raw = max((r for x in d['trs'] for r in x['reads']), key=lambda r: r[1])[2]
+        plates.append({'t': ts + tr['bt'], 'plate': d['plate'], 'conf': d['conf'], 'n': sum(len(x['boxes']) for x in d['trs']), 'raw': 'syl:' + raw, 'ok': True, **shot(tr)})
+        for x in d['trs']:
+            for t, b in x['boxes']:
+                x1, y1, x2, y2 = b[0] / W, b[1] / H, b[2] / W, b[3] / H
+                if rot: x1, y1, x2, y2 = 1 - x2, 1 - y2, 1 - x1, 1 - y1      # 재생 화면(원래 방향) 기준으로
+                boxes.append([round(ts + t, 2), d['plate'], round(x1, 4), round(y1, 4), round(x2, 4), round(y2, 4)])
+    # 못 읽은 차: 4K 원본을 받아 확인하도록 자리만 알린다. 8초 안의 것은 가장 잘 보인 하나만(원본 조각 하나에 다 들어 있음)
+    last = None
+    for tr in sorted((t for t in open_ if len(t['boxes']) >= 2 or t['q'] >= 14), key=lambda t: t.get('bt', 0)):
+        if last and tr['bt'] - last['bt'] < 8:
+            if tr['q'] > last['q']: last = tr; plates[-1] = {'t': ts + tr['bt'], 'plate': '', 'conf': 0, 'n': len(tr['boxes']), 'raw': '', 'ok': False, **shot(tr)}
+            continue
+        last = tr; plates.append({'t': ts + tr['bt'], 'plate': '', 'conf': 0, 'n': len(tr['boxes']), 'raw': '', 'ok': False, **shot(tr)})
+    return plates, sorted(boxes)[:3000]
 
 
 def process(eng, job):
@@ -159,13 +182,9 @@ def process(eng, job):
     fps = cap.get(cv2.CAP_PROP_FPS) or 15
     step = max(1, int(round(fps / max(1, job.get('fps') or 2))))
     want_obj, want_plate = job.get('objects', True), job.get('plates', True)
-    min_conf = float(job.get('minConf', 0.3))
     osd_band = min(0.4, max(0.0, float(job.get('osdBand', 0.15))))
     rot = int(job.get('rotate') or 0) == 180
-    reads, objs, i, t0 = [], [], 0, time.time()
-    eng.syl_left = int(job.get('sylMax', os.environ.get('PLATE_SYL_MAX', 30)))   # 정밀 읽기(약 0.6~1초씩) 한도: 1분 영상에 30번
-    eng._syl_recent = []
-    boxes_at = []
+    trk, objs, i, t0, size = Tracks(), [], 0, time.time(), (1, 1)
     sec_obj = {}
     osd = []          # 화면 글자(시각·속도·좌표): 10초마다, 돌리기 전 원래 화면에서(글자는 바로 찍힘)
     next_osd = 0.0
@@ -196,33 +215,14 @@ def process(eng, job):
                     if fv: cur['fv'] = fv
                     if ph: cur['ph'] = ph
                 if want_plate:
-                    H, W = frame.shape[:2]
-                    for plate, conf, raw, box, crop, wt in eng.plates(frame, off):
-                        if conf >= min_conf: reads.append((off, plate, conf, raw, box, crop, frame, wt))
-                        # 재생 화면 위 상자용: 그 시각 번호판 위치(화면 비율)
-                        if conf >= min_conf:
-                            x1, y1, x2, y2 = box[0] / W, box[1] / H, box[2] / W, box[3] / H
-                            if rot: x1, y1, x2, y2 = 1 - x2, 1 - y2, 1 - x1, 1 - y1   # 재생 화면(원래 방향) 기준으로
-                            boxes_at.append([round(job['ts'] + off, 2), plate, round(x1, 4), round(y1, 4), round(x2, 4), round(y2, 4)])
+                    size = frame.shape[1], frame.shape[0]
+                    trk.add(off, frame, eng.find_plates(frame))
         i += 1
     cap.release()
     objs = [[job['ts'] + k, v] for k, v in sorted(sec_obj.items()) if v]
-    plates = []
-    tracks = merge_tracks(reads)
-    verify_tracks(eng, tracks)
-    for tr in tracks:
-        # 한 번만 스친 낮은 확신 읽기는 버림(오인식 방지): 두 번 이상 읽혔거나 한 번이라도 확실하면 남김
-        if tr['n'] < 2 and tr['best'][2] < max(0.6, min_conf): continue
-        off, _, conf, raw, (x1, y1, x2, y2), crop, frame = tr['best'][:7]
-        ctx = frame.copy(); cv2.rectangle(ctx, (x1, y1), (x2, y2), (0, 200, 255), 3)
-        plates.append({'t': job['ts'] + off, 'plate': tr['plate'], 'conf': round(min(1.0, conf * (0.5 + 0.5 * tr['agree'])), 3), 'n': tr['n'], 'raw': raw,
-                       'img': jpg(crop, 320, 90), 'frame': jpg(ctx, 960, 75)})
-    log(f"{job['file']}: {i}프레임(초당 {round(fps / step, 1)}장 분석) 번호판 {len(plates)}개 · {round(time.time() - t0, 1)}초")
-    keep = {p['plate'] for p in plates}
-    boxes = [b for b in boxes_at if b[1] in keep or any(similar(b[1], k) for k in keep)][:3000]
-    for b in boxes:   # 표에서 이긴 글자로 통일
-        for k in keep:
-            if similar(b[1], k): b[1] = k; break
+    read_tracks(eng, trk.all, int(job.get('sylMax', os.environ.get('PLATE_SYL_MAX', 30))))   # 글자 읽기(약 0.6~1초씩) 한도: 1분 영상에 30번
+    plates, boxes = finish_tracks(trk.all, job['ts'], rot, *size)
+    log(f"{job['file']}: {i}프레임(초당 {round(fps / step, 1)}장 분석) 차 {len(trk.all)}대 · 번호 확인 {sum(1 for p in plates if p['ok'])} · {round(time.time() - t0, 1)}초")
     return {'id': job['id'], 'plates': plates, 'objs': objs, 'boxes': boxes, 'osd': osd}
 
 
@@ -305,32 +305,33 @@ def process_photo(eng, job):
     band = min(0.4, max(0.0, float(job.get('osdBand', 0.15))))
     if band > 0: im[int(im.shape[0] * (1 - band)):, :] = 0
     if int(job.get('rotate') or 0) == 180: im = cv2.rotate(im, cv2.ROTATE_180)
-    min_conf = float(job.get('minConf', 0.3))
-    eng.syl_left, eng._syl_recent = 40, []
+    eng.syl_left = 40
     H, W = im.shape[:2]
     areas = [(0, 0, W, H)]
     if W >= 1920:
         tw, th = int(W * 0.4), int(H * 0.6)
         areas += [(x, y, x + tw, y + th) for y in (0, H - th) for x in (0, (W - tw) // 2, W - tw)]
-    found = []   # 같은 자리(칸이 겹쳐 두 번 찾은 것)는 하나로 묶어 투표. 자리가 다르면 번호가 비슷해도 다른 차
+    found = []   # 같은 자리(칸이 겹쳐 여러 번 찾은 것)는 하나로. 자리가 다르면 번호가 비슷해도 다른 차
     for ax, ay, bx, by in areas:
-        for plate, conf, raw, box, crop, wt in eng.plates(im[ay:by, ax:bx]):
-            if conf < min_conf: continue
+        for box, dconf, crop, q in eng.find_plates(im[ay:by, ax:bx]):
             b = (box[0] + ax, box[1] + ay, box[2] + ax, box[3] + ay)
             cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
             hit = next((g for g in found if g['b'][0] <= cx <= g['b'][2] and g['b'][1] <= cy <= g['b'][3]), None)
-            if not hit: hit = {'b': b, 'r': []}; found.append(hit)
-            hit['r'].append((plate, conf, raw, b, crop, wt))
+            if not hit: hit = {'b': b, 'c': []}; found.append(hit)
+            hit['c'].append((q, crop, b))
     plates = []
-    for g in found:
-        plate, agree = fuse([(r[0], r[1] * r[5]) for r in g['r']])
+    for g in sorted(found, key=lambda g: -max(c[0] for c in g['c'])):
+        reads = []
+        for q, crop, b in sorted(g['c'], key=lambda c: -c[0])[:3]:
+            if eng.syl_left <= 0: break
+            eng.syl_left -= 1
+            reads.append(eng.syl_read(crop))
+            if judge(reads)[0]: break
+        plate, conf = judge(reads)
         if not plate: continue
-        best = max(g['r'], key=lambda r: r[1] * r[5])
-        conf = min(1.0, best[1] * (0.5 + 0.5 * agree))
-        if len(g['r']) < 2 and conf < max(0.6, min_conf): continue
-        ctx = im.copy(); x1, y1, x2, y2 = best[3]
-        cv2.rectangle(ctx, (x1, y1), (x2, y2), (0, 200, 255), 4)
-        plates.append({'t': job['ts'], 'plate': plate, 'conf': round(conf, 3), 'n': len(g['r']), 'raw': best[2], 'img': jpg(best[4], 320, 90), 'frame': jpg(ctx, 960, 75)})
+        q, crop, (x1, y1, x2, y2) = max(g['c'], key=lambda c: c[0])
+        ctx = im.copy(); cv2.rectangle(ctx, (x1, y1), (x2, y2), (0, 200, 255), 4)
+        plates.append({'t': job['ts'], 'plate': plate, 'conf': conf, 'n': 1, 'raw': 'syl:' + max(reads, key=lambda r: r[1])[2], 'ok': True, 'img': jpg(crop, 320, 90), 'frame': jpg(ctx, 960, 75)})
     log(f"{job['file']}: 사진 {W}x{H} 번호판 {len(plates)}개 · {round(time.time() - t0, 1)}초")
     return {'id': job['id'], 'plates': plates}
 
@@ -343,6 +344,7 @@ def process_crops(eng, job):
         im = cv2.imread(os.path.join(DATA, it['file']))
         if im is None: out.append({'id': it['id']}); continue
         p, c, raw = eng.syl_read(im) if eng.syl else (None, 0.0, '')
+        p, c = judge([(p, c, raw)])
         out.append({'id': it['id'], 'plate': p, 'conf': round(float(c), 3), 'raw': raw})
     changed = sum(1 for o, it in zip(out, job.get('items', [])) if o.get('plate') and o['plate'] != it.get('plate'))
     log(f"번호판 사진 다시 읽기 {len(out)}장 · 다르게 읽음 {changed} · {round(time.time() - t0, 1)}초")

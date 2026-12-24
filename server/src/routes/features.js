@@ -43,7 +43,7 @@ function create(ctx) {
     }
     if (p === '/api/plates' && req.method === 'GET') {
       const q = u.searchParams, nt = ctx.more.notes();
-      return json(res, 200, vision.plateList({ q: q.get('q') || '', from: num(q.get('from')), to: num(q.get('to')), limit: Math.max(1, Math.min(1000, Math.floor(num(q.get('limit')) || 200))), group: q.get('group') === '1', fuzzy: q.get('fuzzy') === '1' }).map((x) => (nt[x.plate] ? { ...x, note: nt[x.plate] } : x)));
+      return json(res, 200, vision.plateList({ q: q.get('q') || '', from: num(q.get('from')), to: num(q.get('to')), limit: Math.max(1, Math.min(1000, Math.floor(num(q.get('limit')) || 200))), group: q.get('group') === '1', fuzzy: q.get('fuzzy') === '1', unread: q.get('unread') === '1' }).map((x) => (nt[x.plate] ? { ...x, note: nt[x.plate] } : x)));
     }
     // ---------- 장면 분석(주차 중 움직임 이벤트·AI 판독·하루 요약·타임랩스) ----------
     if (p === '/api/scene/events' && req.method === 'GET') {

@@ -44,8 +44,8 @@ jobs:
         run: |
           docker build -q -t dashpic-hub:vision-ci server/vision
           docker run --rm -v "$PWD/server/vision:/t:ro" dashpic-hub:vision-ci python worker.py file /t/test-plate-drive.mp4 | tee /tmp/vision.json
-          grep -q '"12가3456"' /tmp/vision.json
-          grep -q '"345나6789"' /tmp/vision.json   # 정밀 글자 모델(ko_plate_syl)로만 읽히는 두 번째 번호판
+          grep -q '"345나6789"' /tmp/vision.json   # 읽히는 번호판은 번호로
+          test "$(grep -o '"ok": true' /tmp/vision.json | wc -l)" = 1   # 흐려서 못 읽은 차는 번호를 지어내지 않고 '못 읽음'으로
           docker run --rm dashpic-hub:vision-ci python test_fuse.py   # 트랙 묶기·글자 자리 투표
       - name: Promote to server-stable
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

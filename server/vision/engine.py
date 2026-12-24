@@ -1,9 +1,9 @@
 """대시픽 인식 엔진: 사물(차·이륜차·사람) + 번호판 위치 + 한국 번호판 글자.
  - 사물: RF-DETR nano COCO (open-image-models, ONNX)
  - 번호판 위치: YOLOv9-t 번호판 end2end (open-image-models, ONNX)
- - 번호판 글자(주): 한국 번호판 전용 글자 검출 모델(models/ko_plate_syl.onnx — sauce-Git/korean-license-plate-detector의
-   syllable_detect_v1, YOLOv8 512, 숫자·한글·지역명 75종, 2줄 번호판 포함). 무거워서(약 1초) 애매한 조각·큰 조각에만 쓴다
- - 번호판 글자(빠른 1차): EasyOCR korean_g2 인식기를 ONNX로 바꾼 것(models/ko_plate_rec.onnx, Apache-2.0)
+ - 번호판 글자: 한국 번호판 전용 글자 검출 모델(models/ko_plate_syl.onnx — sauce-Git/korean-license-plate-detector의
+   syllable_detect_v1, YOLOv8 512, 숫자·한글·지역명 75종, 2줄 번호판 포함). 무거워서(약 0.6~1초) 차마다 가장 잘 보이는 조각 몇 장만 읽는다
+ - 화면 글자(시각·속도·좌표): EasyOCR korean_g2 인식기를 ONNX로 바꾼 것(models/ko_plate_rec.onnx, Apache-2.0)
 모두 CPU(onnxruntime)로 돈다. 모델은 이미지 빌드 때 받아 둔다(실행 중 인터넷 불필요)."""
 import json, os, re
 import cv2
@@ -151,6 +151,7 @@ class PlateReader:
         return ''.join(s), (float(np.prod(cs)) ** (1 / len(cs)) if cs else 0.0)
 
 
+REGION_CH = set('서울산대구인천광전경기강원충북남제세')   # 영업용 번호판 왼쪽의 지역명 글자(자주 한 글자만 잡힘)
 SYL_NAMES = list('0123456789가나다라마아자하거너더러머버서어저허고노도로모보소오조호구누두루무부수우주배') + \
     ['외', '교', '임', '울', '산', '대', '구', '인', '천', '광', '전', '경', '기', '강', '원', '충', '북', '남', '전', '제', '세', '바', '사', '차', '카', '타', '파']
 REGION_SET = set(REGIONS.split('|'))
@@ -180,8 +181,8 @@ class SyllableReader:
         keep = np.array(cv2.dnn.NMSBoxes(rects, cf.astype(float).tolist(), thr, 0.3), dtype=int).reshape(-1)
         return [(float(cx[i]), float(cy[i]), float(bh[i]), int(c[i]), float(cf[i])) for i in keep]
 
-    def read_plate(self, crop):
-        """→ (번호판 또는 None, 확신도 0~1, 날 글자)"""
+    def read_plate(self, crop, yellow=False):
+        """→ (번호판 또는 None, 확신도 0~1, 날 글자). yellow: 영업용(노란) 번호판"""
         if crop is None or crop.size == 0: return None, 0.0, ''
         if crop.ndim == 2: crop = cv2.cvtColor(crop, cv2.COLOR_GRAY2BGR)
         d = self._detect(crop)
@@ -198,6 +199,10 @@ class SyllableReader:
             raw = raw[1] + raw[0] + raw[2:]
         plate = normalize(raw)
         if not plate: return None, 0.0, raw
+        if plate[-5] == '마' and (yellow or SYL_NAMES[seq[0][3]] in REGION_CH):
+            # 모델이 영업용의 '아'를 '마'로 자주 읽는다. 지역명이 붙거나 노란 번호판이면 '마'는 쓰지 않으므로 '아'로(한 장만으론 확인 처리하지 않게 확신은 낮춤)
+            region = SYL_NAMES[seq[0][3]] in REGION_CH
+            return plate[:-5] + '아' + plate[-4:], 0.88 if yellow and region else 0.72, raw + '→아'
         # 번호판에 쓰인 글자 상자들의 확신도 기하평균(남는 잡상자는 뺌)
         body = plate if plate[:2] not in REGION_SET else plate[2:]
         used = [x[4] for x in seq if SYL_NAMES[x[3]] in body][:len(body)]
@@ -271,14 +276,12 @@ class Engine:
         from open_image_models.detection.factory import create_detector
         self.obj = create_detector('rf-detr-nano-384-coco', conf_thresh=0.45) if objects else None
         self.pdet = create_detector('yolo-v9-t-384-license-plate-end2end', conf_thresh=0.35) if plates else None
-        self.reader = PlateReader() if plates else None
         self.syl = None
         if plates and os.environ.get('PLATE_SYL', '1') != '0' and os.path.exists(os.path.join(HERE, 'models', 'ko_plate_syl.onnx')):
             self.syl = SyllableReader()
         self.syl_left = 10 ** 9      # 작업마다 worker 가 정하는 정밀 읽기 한도
-        self._syl_recent = []        # [(초, 상자 가운데, 번호판, 확신)] — 같은 차를 바로 또 정밀 읽기 하지 않음
         self.clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(4, 8))
-        self.osd = OsdReader(self.reader if self.reader else PlateReader())
+        self.osd = OsdReader(PlateReader())      # 화면 글자(시각·속도)에만. 번호판에 쓰면 흐린 조각에서 형식에 맞는 번호를 지어낸다(실제 72장 중 4장만 맞음)
 
     @staticmethod
     def _boxes(dets):
@@ -315,59 +318,44 @@ class Engine:
         fv, ph = hazard(boxes, frame.shape[1], frame.shape[0])
         return cnt, fv, ph
 
+    @staticmethod
+    def is_yellow(crop):
+        """영업용(노란·주황) 번호판인가: 가운데 부분의 밝은 바탕색이 붉은기 많고 푸른기 적음"""
+        h, w = crop.shape[:2]
+        c = crop[int(h * 0.25):max(int(h * 0.25) + 1, int(h * 0.75)), int(w * 0.15):max(int(w * 0.15) + 1, int(w * 0.85))].reshape(-1, 3).astype(np.float32)
+        lum = c.mean(axis=1); c = c[lum >= np.percentile(lum, 50)]           # 글자(어두움)는 빼고 바탕만
+        b, g, r = (float(np.median(c[:, k])) for k in range(3))
+        return r > b * 1.28 and g > b * 1.15
+
     def syl_read(self, crop):
-        """정밀 읽기: 테두리 여유를 주고, 작은 조각은 키워 선명하게(언샤프) 한 뒤 읽는다. 어두우면 CLAHE 판도 읽어 더 확실한 쪽"""
+        """번호판 조각 읽기(글자 검출 모델). 확실하지 않으면 대비를 펴서 한 번 더 읽고 더 확실한 쪽.
+        → (번호판 또는 None, 확신도, 날 글자)"""
         if not self.syl or crop is None or crop.size == 0: return None, 0.0, ''
-        h = crop.shape[0]
-        img = crop
-        if h < 48:
-            f = 48.0 / max(1, h)
-            img = cv2.resize(img, None, fx=f, fy=f, interpolation=cv2.INTER_CUBIC)
-            blur = cv2.GaussianBlur(img, (0, 0), 1.2)
-            img = cv2.addWeighted(img, 1.6, blur, -0.6, 0)
-        img = cv2.copyMakeBorder(img, img.shape[0] // 4, img.shape[0] // 4, img.shape[1] // 20, img.shape[1] // 20, cv2.BORDER_REPLICATE)
-        r = self.syl.read_plate(img)
-        g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-        if (not r[0] or r[1] < 0.75) and g.mean() < 90 and self.syl_left > 0:   # 밤·역광
+        yellow = self.is_yellow(crop)
+        def one(img):
+            h = img.shape[0]
+            if h < 48: img = cv2.resize(img, None, fx=48.0 / max(1, h), fy=48.0 / max(1, h), interpolation=cv2.INTER_CUBIC)
+            return self.syl.read_plate(cv2.copyMakeBorder(img, img.shape[0] // 4, img.shape[0] // 4, img.shape[1] // 20, img.shape[1] // 20, cv2.BORDER_REPLICATE), yellow)
+        r = one(crop)
+        if r[1] < 0.85 and self.syl_left > 0:
             self.syl_left -= 1
-            r2 = self.syl.read_plate(cv2.cvtColor(self.clahe.apply(g), cv2.COLOR_GRAY2BGR))
+            lo, hi = np.percentile(crop, 2), np.percentile(crop, 98)
+            r2 = one(np.clip((crop.astype(np.float32) - lo) * 255 / max(20.0, hi - lo), 0, 255).astype(np.uint8))
             if r2[0] and r2[1] > r[1]: r = r2
         return r
 
-    def plates(self, frame, t=None):
-        """[(번호판, 확신도, 원문, 상자, 조각 BGR, 무게)] — 형식에 맞는 것만. 무게: 정밀 읽기(글자 검출)면 2, 빠른 읽기면 1"""
+    def find_plates(self, frame):
+        """번호판 자리만 찾기 → [(상자, 점수, 조각, 품질)]. 품질 = 높이 × 선명도(클수록 읽기 좋음)"""
         out = []
         if not self.pdet: return out
         H, W = frame.shape[:2]
-        syl_trust = float(os.environ.get('PLATE_SYL_SKIP', '0.97'))
         for _, dconf, (x1, y1, x2, y2) in self._boxes(self.pdet.predict(frame)):
+            x1, y1, x2, y2 = max(0, x1), max(0, y1), min(W, x2), min(H, y2)
             if x2 - x1 < 24 or y2 - y1 < 8: continue
             px, py = int((x2 - x1) * 0.06), int((y2 - y1) * 0.12)
-            tight = frame[max(0, y1):min(H, y2), max(0, x1):min(W, x2)]
-            crop = frame[max(0, y1 - py):min(H, y2 + py), max(0, x1 - px):min(W, x2 + px)]
-            if crop.size == 0 or tight.size == 0: continue
-            plate, conf, raw = max((self.reader.read_plate(c) for c in (tight, crop)), key=lambda r: (r[0] is not None, r[1]))
-            if not plate or conf < 0.6:   # 밤·역광·번짐: 대비를 살려(CLAHE) 한 번 더
-                g = cv2.cvtColor(tight, cv2.COLOR_BGR2GRAY)
-                if g.shape[0] < 40: g = cv2.resize(g, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
-                g = self.clahe.apply(g)
-                p2 = self.reader.read_plate(g)
-                if p2[0] and p2[1] > conf: plate, conf, raw = p2
-            weight = 1.0
-            # 정밀 읽기: 빠른 읽기가 아주 확실하지 않으면(대부분) 글자 검출 모델로 다시. 같은 자리에서 방금 확실히 읽은 차는 건너뜀
-            if self.syl and self.syl_left > 0 and (y2 - y1) >= int(os.environ.get('PLATE_SYL_MIN_H', '12')) and (not plate or conf < syl_trust):
-                c = ((x1 + x2) / 2 / W, (y1 + y2) / 2 / H)
-                near = None
-                if t is not None:
-                    self._syl_recent = [r for r in self._syl_recent if 0 <= t - r[0] <= 2.0]
-                    near = next((r for r in self._syl_recent if abs(r[1][0] - c[0]) < 0.08 and abs(r[1][1] - c[1]) < 0.08 and r[3] >= 0.85), None)
-                if near and (plate is None or plate == near[2]):
-                    if plate is None: plate, conf, raw, weight = near[2], near[3] * 0.9, 'syl~', 1.5
-                else:
-                    self.syl_left -= 1
-                    sp, sc, sraw = self.syl_read(crop)
-                    if sp and sc >= 0.5:
-                        plate, conf, raw, weight = sp, sc, 'syl:' + sraw, 2.0
-                        if t is not None: self._syl_recent.append((t, c, sp, sc))
-            if plate and conf >= float(os.environ.get('PLATE_MIN_CONF', '0.3')): out.append((plate, conf * dconf ** 0.25, raw, (x1, y1, x2, y2), crop, weight))
+            crop = frame[max(0, y1 - py):min(H, y2 + py), max(0, x1 - px):min(W, x2 + px)].copy()
+            g = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+            sharp = float(cv2.Laplacian(g, cv2.CV_32F).std()) / (float(g.std()) + 5.0)
+            cut = 0.3 if x1 <= 1 or x2 >= W - 1 else 1.0        # 화면 끝에 잘린 번호판
+            out.append(((x1, y1, x2, y2), dconf, crop, (y2 - y1) * (0.3 + min(1.5, sharp)) * cut))
         return out

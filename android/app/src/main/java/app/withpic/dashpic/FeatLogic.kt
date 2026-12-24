@@ -47,6 +47,17 @@ object FeatLogic {
     fun clockAction(diffMs: Long, manual: Boolean): Boolean =
         kotlin.math.abs(diffMs) > 5_000 && (manual || kotlin.math.abs(diffMs) < 2 * 86_400_000L)
 
+    /**
+     * 맞춘 직후에도 차이가 거의 그대로면(15초 안) 대시캠이 시각을 '다른 기준'으로 답하는 것이다(A810: 화면·파일 이름은 맞는데 getsystime만 8시간 다름).
+     * 그 차이를 기준값으로 기억해 다음부터 빼고 비교한다. 차이가 10분도 안 되면 진짜 못 맞춘 것이므로 기억하지 않는다.
+     */
+    fun learnClockOffset(beforeMs: Long, afterMs: Long): Long? =
+        if (kotlin.math.abs(afterMs) >= 600_000 && kotlin.math.abs(afterMs - beforeMs) <= 15_000) afterMs else null
+
+    /** 기억한 기준값을 뺀 실제 차이. 기준값과 1분 넘게 다르면 기준값이 틀린 것이므로 그대로 둔다 */
+    fun clockDiff(rawMs: Long, offsetMs: Long): Long =
+        if (offsetMs != 0L && kotlin.math.abs(rawMs - offsetMs) <= 60_000) 0L else rawMs
+
     // ---------- 5·11 ADAS ----------
     /** 응답에서 0/1 값인 ADAS 항목만(켬·끔을 바꿀 수 있는 것) */
     fun adasSwitches(result: String?): Map<String, String> =
