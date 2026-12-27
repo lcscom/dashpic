@@ -79,7 +79,7 @@ class ClipSync(
         }
         for ((f, force) in back) if (f.exists()) {
             // 연속 동기화의 일반 주행은 한도가 풀려도 경량본만(원본은 서버가 요청할 때)
-            if (!force && f.name.startsWith("NO") && prefs.syncLatest && !prefs.syncOriginal) side.trySend(Side(f, f.name, "lite-make"))
+            if (!force && f.name.startsWith("NO") && prefs.syncLatest && !prefs.syncOriginal) queueLite(Side(f, f.name, "lite-make"))
             else queueUpload(f, force)
         }
     }
@@ -161,7 +161,7 @@ class ClipSync(
         for (name in names) {
             if (!nameRe.matches(name)) continue
             val f = File(File(root, name.substring(2, 10)), name)
-            if (f.exists()) { if (lite) side.trySend(Side(f, f.name, "lite-make")) else queueUpload(f, force = true); n++ }
+            if (f.exists()) { if (lite) queueLite(Side(f, f.name, "lite-make")) else queueUpload(f, force = true); n++ }
             else if (prefs.camToken.isNotEmpty()) {
                 (if (lite) liteAfterFetch else uploadAfterFetch).add(name); urgent.add(name)
                 synchronized(seen) { seen.remove(name) }
@@ -398,7 +398,7 @@ class ClipSync(
         runCatching { onDownloaded(f) }
         send(JSONObject().put("t", "clip").put("name", f.name).put("kind", f.name.take(2)).put("size", f.length()).put("status", "phone"))
         if (uploadAfterFetch.remove(f.name)) { queueUpload(f, force = true); return }   // 서버가 달라고 한 원본
-        if (liteAfterFetch.remove(f.name)) { side.trySend(Side(f, f.name, "lite-make")); return }   // 서버가 달라고 한 경량본(끊긴 구간)
+        if (liteAfterFetch.remove(f.name)) { queueLite(Side(f, f.name, "lite-make")); return }   // 서버가 달라고 한 경량본(끊긴 구간)
         cutAfterFetch.remove(f.name)?.let { offs -> offs.forEach { cutAndSend(f, it) }; return }   // 번호판 다시 읽기(원본 조금만)
         // 최신 우선 연속 동기화: 일반 주행은 720p 경량본을 바로 올림(원본은 폰에 두고 서버가 요청하면 올림)
         if (f.name.take(2) == "NO" && prefs.syncLatest && !ClipStore.markerOf(f).exists() && (if (f.name.endsWith("R.MP4")) prefs.syncRear else prefs.syncFront)) {
@@ -406,14 +406,14 @@ class ClipSync(
                 prefs.dataStage != "normal" -> {}                         // 월 예산 80%↑: 일반 주행은 올리지 않음
                 capReached -> synchronized(upQueue) { capDeferred[f.name] = f }
                 prefs.syncOriginal -> liteThenUpload(f, false)
-                else -> side.trySend(Side(f, f.name, "lite-make"))
+                else -> queueLite(Side(f, f.name, "lite-make"))
             }
             return
         }
         if (wantsUpload(f) && !ClipStore.markerOf(f).exists()) {
             if (prefs.dataStage == "lite" && f.name.take(2) != "NO") {   // 예산 초과: 경량본만, 원본은 미룸
                 budgetDeferred[f.name] = f
-                side.trySend(Side(f, f.name, "lite-make"))
+                queueLite(Side(f, f.name, "lite-make"))
             } else if (prefs.fLiteUpload && f.name.take(2) != "NO") liteThenUpload(f, false) else queueUpload(f)
         }
     }
@@ -540,13 +540,19 @@ class ClipSync(
     // ---------- 4차: 경량본·타임랩스 업로드(원본 대기열과 따로) ----------
     private data class Side(val file: File, val name: String, val kind: String, val then: (() -> Unit)? = null)
     private val side = Channel<Side>(Channel.UNLIMITED)
+    private val litePending = java.util.concurrent.atomic.AtomicInteger()
+    private fun queueLite(x: Side): Boolean {
+        litePending.incrementAndGet()
+        val ok = side.trySend(x).isSuccess
+        if (!ok) litePending.decrementAndGet() else Bus.set { it.copy(liteQueue = litePending.get()) }
+        return ok
+    }
     private val liteSeen: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     /** 다 받은 클립의 720p 경량본을 먼저 올리고, 끝나면 원본을 대기열에(force = 정책·한도 무시) */
     fun liteThenUpload(f: File, force: Boolean) {
         if (!liteSeen.add(f.name)) { if (force) queueUpload(f, true); return }
         val dst = File(File(ctx.cacheDir, "lite"), f.name.replace(".MP4", ".lite.mp4"))
-        side.trySend(Side(f, f.name, "lite-make") { queueUpload(f, force) })
-            .also { if (it.isFailure) queueUpload(f, force) }
+        if (!queueLite(Side(f, f.name, "lite-make") { queueUpload(f, force) })) queueUpload(f, force)
         Bus.set { it.copy(feat = it.feat.copy(lite = "경량본 대기 ${f.name}")) }
         if (dst.exists()) dst.delete()
     }
@@ -558,8 +564,10 @@ class ClipSync(
         File(ctx.filesDir, "orig").listFiles()?.filter { it.name.startsWith("ORIG_") && it.name.endsWith(".jpg") }?.sortedBy { it.name }
             ?.forEach { f -> uploadSide(f, f.name, "photo") { f.delete() } }
         while (true) {
+            Bus.set { s -> s.copy(liteQueue = litePending.get()) }
             val it = side.receive()
             var file = it.file; var kind = it.kind
+            if (kind == "lite-make") litePending.decrementAndGet()   // 화면의 대기 수는 하나를 끝낼 때 다시 맞춘다
             if (kind == "lite-make") {
                 val dst = File(File(ctx.cacheDir, "lite"), it.name.replace(".MP4", ".lite.mp4"))
                 Bus.set { s -> s.copy(feat = s.feat.copy(lite = "경량본 만드는 중 ${it.name}")) }
@@ -584,7 +592,11 @@ class ClipSync(
                 if (r == Up.FAIL && ++tries < 6) { delay(ServiceLogic.backoffMs(tries)); continue }
                 break
             }
-            if (kind == "lite") { file.delete(); Bus.set { s -> s.copy(feat = s.feat.copy(lite = "경량본 올림 ${it.name}")) } }
+            if (kind == "lite") {
+                file.delete()
+                if (r == Up.DONE) Bus.set { s -> s.copy(liteUp = s.liteUp + 1, feat = s.feat.copy(lite = "경량본 올림 ${it.name}")) }
+                else Bus.set { s -> s.copy(feat = s.feat.copy(lite = "경량본을 올리지 못함 ${it.name}")) }
+            }
             // 원본 사진은 못 올렸으면 폰에 두고(다음 실행 때 다시) 지우지 않는다
             if (kind == "photo" && r != Up.DONE && r != Up.DROP) { Bus.log("원본 사진을 아직 못 올림 — 폰에 두고 나중에 다시 ${it.name}"); continue }
             it.then?.invoke()

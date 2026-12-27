@@ -154,6 +154,8 @@ function syncRec() {
   if (!on) { state.recSideSent = null; state.recSince = null; } else state.recSince = state.recSince || now();
   mediamtx.setRecording(on, s).catch(() => {});
   frames.setActive(on && s.frameGrab);   // 1초 사진: 서버 녹화와 같은 조건(폰이 대시캠에 붙어 라이브가 올 때)
+  // 폰 앱 홈의 '서버 녹화' 카드: 중계한 라이브가 실제로 녹화·캡처되는지
+  if (state.agent) { const a = vision.lastWriteAge(), f = on && s.frameGrab ? frames.lastAgo() : null; agentSend({ t: 'srvrec', on, rear: side === 'rear', rec: Number.isFinite(a) ? Math.round(a) : -1, shot: f == null ? -1 : f, why: state.recWhy }); }
   // 녹화 끊김: 녹화 중인데 3분 넘게 새 조각이 안 써지면(폰 LTE 끊김·대시캠 라이브 꺼짐 등) 알림
   if (on && s.recGapAlert && now() - state.recSince > 240) {
     const age = vision.lastWriteAge();

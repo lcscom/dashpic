@@ -179,8 +179,10 @@ function create({ env, cfg, log, now = () => Math.floor(Date.now() / 1000), spaw
     if (removed) log('1초 사진 정리', `${removed}개 폴더`);
     return removed;
   }
+  /** 마지막 사진이 몇 초 전인지(2분 안에 없으면 null) */
+  const lastAgo = () => { const t = now(); for (let s = 0; s < 120; s++) if (fs.existsSync(fileOf(t - s)) || fs.existsSync(path.join(root, 'cur', `${t - s}.jpg`))) return s; return null; };
   function status() {
-    const last = (() => { const t = now(); for (let s = 0; s < 120; s++) if (fs.existsSync(fileOf(t - s)) || fs.existsSync(path.join(root, 'cur', `${t - s}.jpg`))) return s; return null; })();
+    const last = lastAgo();
     return { active: want, running: !!proc, lastAgo: last, error: lastErr, stalls, restarts, ...usage() };
   }
 
@@ -192,7 +194,7 @@ function create({ env, cfg, log, now = () => Math.floor(Date.now() / 1000), spaw
     if (!best || (t - best) * 1000 > maxAgeMs + 1000) return null;
     try { return fs.readFileSync(bestP); } catch { return null; }
   }
-  return { keepRange, keptList, keptFile, dropKept, dropOldestHour, signedPath, verifySigned, setActive, list, fileOf, urlOf, resolve, day, retention, status, moveCur, latest, stop: () => { want = false; stop(); clearInterval(mover); } };
+  return { keepRange, keptList, keptFile, dropKept, dropOldestHour, signedPath, verifySigned, setActive, list, fileOf, urlOf, resolve, day, retention, status, lastAgo, moveCur, latest, stop: () => { want = false; stop(); clearInterval(mover); } };
 }
 
 module.exports = { create };

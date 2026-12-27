@@ -12,6 +12,18 @@ class TeamBServiceLogicTest {
         assertEquals("2026-12-18", ServiceLogic.kstDay(1_797_519_600_000L))
     }
 
+    @Test fun serverRecordingText() {
+        val t = 1_000_000L
+        fun x(on: Boolean = true, rec: Int = 1, shot: Int = 1, why: String = "", at: Long = t) = ServiceLogic.srvText(ServiceLogic.SrvRec(on, false, rec, shot, why, at), true, true, t)
+        assertEquals("서버가 녹화 중", x().first); assertEquals(true, x().third)
+        assertEquals("녹화 중 · 캡처 멈춤", x(shot = -1).first)
+        assertEquals("라이브가 서버에 안 옴", x(rec = 600).first)
+        assertEquals("데이터 예산", x(on = false, why = "데이터 예산").second)
+        assertEquals("서버 상태 확인 중", x(at = t - 200_000).first)
+        assertEquals("서버 연결 안 됨", ServiceLogic.srvText(null, true, false, t).first)
+        assertEquals("대시캠 연결 대기", ServiceLogic.srvText(null, false, true, t).first)
+    }
+
     @Test fun statusLineFormat() {
         assertEquals("받음 3 · 올림 2 · 대기 7", ServiceLogic.statusLine(3, 2, 7))
     }

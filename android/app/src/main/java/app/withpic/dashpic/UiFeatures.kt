@@ -200,8 +200,8 @@ internal fun FeaturesScreen(st: UiState, prefs: Prefs, pad: PaddingValues) {
         item {
             Panel("③ 충격 즉시 확보") {
                 Kv("받은 클립", "${st.downloaded}개")
-                Kv("서버에 올림", "${st.uploaded}개")
-                Kv("대기", "${st.queue}개")
+                Kv("서버에 올림", "${st.uploaded + st.liteUp}개 (경량본 ${st.liteUp})")
+                Kv("대기", "${st.queue + st.liteQueue}개")
                 Hint("대시캠의 충격·주차 녹화 개수가 늘면 바로 전·후방을 받아 LTE로 올리고, 서버가 위치와 함께 알립니다.")
             }
         }

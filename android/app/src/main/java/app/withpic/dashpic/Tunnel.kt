@@ -302,6 +302,7 @@ class Tunnel(
             val o = runCatching { JSONObject(text) }.getOrNull() ?: return
             when (o.optString("t")) {
                 "config" -> runCatching { applyConfig(o) }
+                "srvrec" -> Bus.set { it.copy(srv = ServiceLogic.SrvRec(o.optBoolean("on"), o.optBoolean("rear"), o.optInt("rec", -1), o.optInt("shot", -1), if (o.isNull("why")) "" else o.optString("why"), System.currentTimeMillis())) }
                 "token" -> {   // 서버가 토큰을 교체: 저장하고 알린다 → 서버가 이전 토큰을 폐기하고 끊으면 새 토큰으로 다시 붙음(QR 다시 안 찍어도 됨)
                     val nt = o.optString("token")
                     if (Proto.validToken(nt)) {

@@ -193,7 +193,7 @@ private fun PairingCard(msg: String) {
 private fun diagText(st: UiState, prefs: Prefs, logs: List<String>): String = buildString {
     appendLine("대시픽 v${BuildInfo.VERSION} (빌드 ${BuildInfo.CODE}) · Android ${android.os.Build.VERSION.RELEASE} · ${android.os.Build.MODEL}")
     appendLine("중계 ${if (st.running) "켜짐" else "꺼짐"} · 대시캠 ${if (st.camLinked) "연결" else "미연결"} · 인증 ${if (st.paired) "완료" else "안 됨"} · LTE ${if (st.cellLinked) "있음" else "없음"} · 서버 ${st.tunnel}")
-    appendLine("받음 ${st.downloaded} · 올림 ${st.uploaded} · 대기 ${st.queue} · 라이브 ${prefs.livePath}")
+    appendLine("받음 ${st.downloaded} · 올림 원본 ${st.uploaded} 경량본 ${st.liteUp} · 대기 ${st.queue}+${st.liteQueue} · 서버 ${st.srv} · 라이브 ${prefs.livePath}")
     if (st.probe.isNotEmpty()) {
         appendLine("--- 진단 결과 ---")
         st.probe.forEach { appendLine("[" + (when (it.ok) { true -> "OK"; false -> "문제"; null -> "정보" }) + "] ${it.title} ${it.detail}") }

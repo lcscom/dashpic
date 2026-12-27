@@ -113,6 +113,7 @@ internal fun HomeScreen(st: UiState, prefs: Prefs, pad: PaddingValues, goTab: (I
         item(key = "pipe") { Pipeline(st, prefs) }
         item(key = "drive") { DriveCard(st) }
         item(key = "dashinfo") { DashInfoCard(st) }
+        item(key = "srv") { ServerRecCard(st) }
         item(key = "stats") { StatsRow(st, prefs) }
         item(key = "live") { LiveCard(st, prefs) }
     }
@@ -380,6 +381,32 @@ private fun DriveCard(st: UiState) {
     }
 }
 
+// ---------- 서버 녹화: 폰이 중계한 라이브를 서버가 녹화·캡처하는지 ----------
+@Composable
+private fun ServerRecCard(st: UiState) {
+    val c = dc
+    val ctx = LocalContext.current
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var tun by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(Unit) {
+        val sp = ctx.getSharedPreferences("dashpic_meter", Context.MODE_PRIVATE)
+        while (true) {
+            now = System.currentTimeMillis()
+            tun = if (sp.getString("day", "") == ServiceLogic.kstDay(now)) sp.getLong("tun", 0L) else 0L
+            delay(5000)
+        }
+    }
+    val (title, desc, ok) = ServiceLogic.srvText(st.srv, st.camLinked, st.tunnel == "연결됨", now)
+    Panel("서버 녹화", trailing = { Tag(title, if (ok) c.ok else c.warn) }) {
+        Text(desc, color = c.muted, fontSize = 13.sp, lineHeight = 19.sp)
+        st.srv?.takeIf { it.on && now - it.at < 120_000 }?.let {
+            Kv("마지막 녹화", if (it.recAgeS < 0) "없음" else if (it.recAgeS < 5) "방금" else "${it.recAgeS}초 전")
+            Kv("마지막 1초 캡처", if (it.shotAgeS < 0) "없음" else if (it.shotAgeS < 5) "방금" else "${it.shotAgeS}초 전")
+        }
+        Kv("오늘 라이브로 보낸 양", "%.0f MB".format(tun / 1e6))
+    }
+}
+
 // ---------- 숫자 줄 ----------
 @Composable
 private fun StatsRow(st: UiState, prefs: Prefs) {
@@ -398,12 +425,14 @@ private fun StatsRow(st: UiState, prefs: Prefs) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Stat("받음", "${st.downloaded}", null, Modifier.weight(1f))
-            Stat("올림", "${st.uploaded}", null, Modifier.weight(1f))
-            Stat("대기", "${st.queue}", if (st.queue > 0) c.accent else null, Modifier.weight(1f))
-            Stat("오늘 MB", "%.0f".format(upToday / 1e6), null, Modifier.weight(1f))
+            Stat("올림", "${st.uploaded + st.liteUp}", null, Modifier.weight(1f))
+            Stat("대기", "${st.queue + st.liteQueue}", if (st.queue + st.liteQueue > 0) c.accent else null, Modifier.weight(1f))
+            Stat("올린 MB", "%.0f".format(upToday / 1e6), null, Modifier.weight(1f))
         }
         st.dl?.let { DownloadCard(it) }
         val cap = prefs.dailyCapMb
+        Text("파일로 올린 것만 셉니다(720p 경량본 ${st.liteUp} · 원본 ${st.uploaded}). 라이브 녹화는 위 서버 녹화에 있습니다.",
+            color = c.muted, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(horizontal = 4.dp))
         Text("폰 저장 ${gb(stored)} · 하루 업로드 한도 " + (if (cap == 0L) "무제한" else "${cap} MB"),
             color = c.muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 4.dp))
     }

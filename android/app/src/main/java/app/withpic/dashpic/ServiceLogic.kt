@@ -40,6 +40,19 @@ object ServiceLogic {
     fun effectivePolicy(policy: String, stage: String): String = if (stage != "normal" && policy == "all") "events" else policy
     fun stageText(stage: String) = when (stage) { "events" -> "예산 80% — 일반·후방 업로드 멈춤"; "lite" -> "예산 초과 — 충격·주차도 경량본만"; else -> "정상" }
 
+    /** 서버 쪽 상태: 폰이 중계한 라이브를 서버가 녹화·캡처하고 있는지. ageS = 마지막 기록이 몇 초 전인지(-1 없음) */
+    data class SrvRec(val on: Boolean, val rear: Boolean, val recAgeS: Int, val shotAgeS: Int, val why: String, val at: Long)
+    /** (제목, 설명, 정상 여부) */
+    fun srvText(s: SrvRec?, camLinked: Boolean, connected: Boolean, nowMs: Long): Triple<String, String, Boolean> = when {
+        !connected -> Triple("서버 연결 안 됨", "서버에 연결되면 라이브를 보내고 서버가 녹화합니다", false)
+        !camLinked -> Triple("대시캠 연결 대기", "대시캠 Wi-Fi에 붙으면 저절로 시작합니다", false)
+        s == null || nowMs - s.at > 120_000 -> Triple("서버 상태 확인 중", "서버가 녹화 상태를 알려 주기를 기다립니다", false)
+        !s.on -> Triple("서버 녹화 멈춤", s.why.ifEmpty { "이유를 알 수 없음" }, false)
+        s.recAgeS in 0..90 && s.shotAgeS in 0..30 -> Triple("서버가 녹화 중", "${if (s.rear) "후방" else "전방"} 라이브를 받아 녹화하고 1초마다 캡처합니다", true)
+        s.recAgeS in 0..90 -> Triple("녹화 중 · 캡처 멈춤", "서버 녹화는 되지만 1초 캡처가 ${if (s.shotAgeS < 0) "2분 넘게" else "${s.shotAgeS}초째"} 없습니다", false)
+        else -> Triple("라이브가 서버에 안 옴", if (s.recAgeS < 0) "서버에 저장된 녹화가 아직 없습니다" else "마지막 녹화 ${s.recAgeS / 60}분 전", false)
+    }
+
     /** 상시 알림 본문 */
     fun statusLine(downloaded: Int, uploaded: Int, waiting: Int): String =
         "받음 ${downloaded} · 올림 ${uploaded} · 대기 ${waiting}"

@@ -466,7 +466,7 @@ class RelayService : Service() {
                 .put("charging", bm.isCharging)
                 .put("upBytesToday", meter.uploadToday).put("tunnelBytesToday", meter.tunnelToday)
                 .put("capMb", prefs.dailyCapMb).put("capReached", clips.capReached)
-                .put("downloaded", s.downloaded).put("uploaded", s.uploaded).put("queue", s.queue).put("upQueue", clips.uploadPending)
+                .put("downloaded", s.downloaded).put("uploaded", s.uploaded).put("liteUp", s.liteUp).put("liteQueue", s.liteQueue).put("queue", s.queue).put("upQueue", clips.uploadPending)
                 .put("buffered", tunnel.buffered).put("camLinked", s.camLinked).put("app", BuildInfo.VERSION)
                 .put("gpsState", s.gpsState?.name ?: JSONObject.NULL).put("gpsNote", s.gpsNote ?: JSONObject.NULL))
             delay(30_000)
@@ -554,7 +554,7 @@ class RelayService : Service() {
 
     private fun statusText(): String {
         val s = Bus.state.value
-        return ServiceLogic.statusLine(s.downloaded, s.uploaded, s.queue + clips.uploadPending)
+        return ServiceLogic.statusLine(s.downloaded, s.uploaded + s.liteUp, s.queue + s.liteQueue + clips.uploadPending)
     }
 
     /** 알림에 실시간 상태(받음·올림·대기)를 표시. 바뀌었을 때만, 최대 10초에 한 번 갱신 */

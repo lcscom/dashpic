@@ -192,8 +192,15 @@ data class UiState(
     val gpsNote: String? = null,
     val recordingClip: String? = null,
     val downloaded: Int = 0,
+    /** 원본으로 올린 수 */
     val uploaded: Int = 0,
+    /** 720p 경량본으로 올린 수(서버가 라이브로 녹화하지 않는 쪽 화면) */
+    val liteUp: Int = 0,
     val queue: Int = 0,
+    /** 경량본을 만들거나 올리려고 기다리는 수 */
+    val liteQueue: Int = 0,
+    /** 서버가 알려 준 라이브 녹화·1초 캡처 상태(옛 서버면 null) */
+    val srv: ServiceLogic.SrvRec? = null,
     val telemetry: Map<String, String> = emptyMap(),
     /** 상태 API 응답 원문(Result) — 홈의 대시캠 정보 카드가 해석 */
     val telemetryFull: Map<String, String> = emptyMap(),
