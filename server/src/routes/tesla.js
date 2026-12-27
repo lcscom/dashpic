@@ -11,6 +11,8 @@ function create({ tesla, json, readJson, log }) {
     if (p === '/api/tesla' && m === 'GET') return json(res, 200, tesla.view());
     if (p === '/api/tesla/all' && m === 'GET') return json(res, 200, await tesla.all(u.searchParams.get('fresh') === '1'));
     if (p === '/api/tesla/hist' && m === 'GET') return json(res, 200, tesla.hist(Math.min(730, Math.max(1, +u.searchParams.get('days') || 7))));
+    if (p === '/api/tesla/analysis' && m === 'GET') return json(res, 200, tesla.analysis(Math.min(730, Math.max(1, +u.searchParams.get('days') || 30))));
+    if (p === '/api/tesla/signal' && m === 'GET') return json(res, 200, tesla.signal(String(u.searchParams.get('k') || '').slice(0, 200), 90));
     if (p === '/api/tesla/login' && m === 'GET') {
       let url; try { url = tesla.loginUrl(sess.user); } catch { return go('#tesla-setup'); }
       res.writeHead(303, { location: url, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' }); return res.end();

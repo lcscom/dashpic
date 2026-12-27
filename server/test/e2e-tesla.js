@@ -29,7 +29,7 @@ const tesla = http.createServer((q, s) => { let b = ''; q.on('data', (x) => b +=
   if (u.pathname === '/api/1/vehicles') return out(200, { response: [{ vin: VIN, display_name: '주니퍼', state: 'online' }], count: 1 });
   if (u.pathname === v) return out(200, { response: { vin: VIN, state: S.online ? 'online' : 'asleep', access_type: 'OWNER', backseat_token: 'TOKENLEAK' } });
   if (u.pathname === v + '/vehicle_data') { if (!S.online) return out(408, { error: 'vehicle unavailable' }); if (!S.loc && /location_data/.test(u.search)) return out(403, { error: 'missing scopes' }); return out(200, { response: vdata() }); }
-  if (u.pathname === v + '/vehicle_data_cached') { const d = vdata(); return out(200, { response: { charge_state: { ...d.charge_state, battery_level: 70, timestamp: Date.now() + 5000 }, vehicle_state: d.vehicle_state } }); }
+  if (u.pathname === v + '/vehicle_data_cached') { const d = vdata(); return out(200, { response: { charge_state: { ...d.charge_state, battery_level: 70, timestamp: Date.now() + 1000 }, vehicle_state: d.vehicle_state } }); }
   if (u.pathname === v + '/drivers') return out(403, { error: 'missing scopes' });
   if (u.pathname === v + '/recent_alerts') return out(200, { response: { recent_alerts: [{ name: 'APP_w009', time: '2026-12-20', user_text: '오토파일럿 사용 불가' }] } });
   if (u.pathname === v + '/service_data') return out(200, { response: { service_status: 'in_service' } });
@@ -83,15 +83,38 @@ const req = (m, p, o, ck = cookie) => new Promise((ok, no) => { const r = http.r
     S.chg = 'Charging'; await sleep(1100); await req('POST', '/api/tesla/refresh'); S.chg = 'Complete'; S.soc = 80; S.tire = true; await sleep(1100); await req('POST', '/api/tesla/refresh');
     r = await req('GET', '/api/alerts?limit=50'); assert(/충전 완료 · 80%/.test(r.t) && /타이어 공기압/.test(r.t), r.t.slice(0, 500));
     // 자는 차: 깨우지 않고 마지막 보고값, 위치는 전에 읽은 값 유지
-    S.online = false; r = await req('POST', '/api/tesla/refresh'); assert(r.j.ok && r.j.state === 'asleep' && r.j.src === 'cached' && r.j.sum.soc === 70 && r.j.sum.lat === 37.51, r.t.slice(0, 600));
+    await sleep(1100); S.online = false; r = await req('POST', '/api/tesla/refresh'); assert(r.j.ok && r.j.state === 'asleep' && r.j.src === 'cached' && r.j.sum.soc === 70 && r.j.sum.lat === 37.51, r.t.slice(0, 600));
     assert(!S.calls.some((c) => c.includes('wake_up')));
     // 위치 권한만 없으면 위치 빼고
-    S.online = true; S.loc = false; await sleep(1100); r = await req('POST', '/api/tesla/refresh'); assert(r.j.ok && r.j.noLoc && r.j.sum.soc === 80, r.t.slice(0, 400));
+    S.online = true; S.loc = false; await sleep(2100); r = await req('POST', '/api/tesla/refresh'); assert(r.j.ok && r.j.noLoc && r.j.sum.soc === 80, r.t.slice(0, 400));
     // 429 → 쉬는 동안 부르지 않음
     S.limit = true; r = await req('POST', '/api/tesla/refresh'); assert(!r.j.ok && /막았/.test(r.j.error)); S.limit = false; const n1 = S.calls.length; r = await req('POST', '/api/tesla/refresh'); assert(!r.j.ok && S.calls.length === n1);
     assert.strictEqual(r.j.use.today, S.calls.length, '사용량 = 실제 호출 수');
     assert((await req('GET', '/api/tesla/hist?days=7')).j.length >= 3);
     console.log('OK 토큰 새로 고침·알림·자는 차·위치 권한 없음·요청 제한·사용량');
+
+    // 항목별 이력: 바뀐 값만
+    r = await req('GET', '/api/tesla/signal?k=charge_state.battery_level'); assert.deepStrictEqual(r.j.map((x) => x[1]), ['72', '80', '70', '80'], r.t);
+    // 분석: 20일치를 넣고 답을 아는 값과 비교
+    const { DatabaseSync } = require('node:sqlite'), sdb = new DatabaseSync(path.join(DATA, 'dashpic.db')); sdb.exec('PRAGMA busy_timeout=5000; BEGIN; DELETE FROM tesla_hist');
+    const hi = sdb.prepare('INSERT INTO tesla_hist(ts, j) VALUES (?, ?)'), ti = sdb.prepare('INSERT INTO trips(start_ts, end_ts, dist_m, max_kmh, moving_s) VALUES (?,?,?,?,?)'), gi = sdb.prepare("INSERT OR REPLACE INTO gps(ts, src, fix, lat, lon, kmh, alt) VALUES (?, 'phone', 1, 37.5, 127, ?, ?)");
+    let odo = 20000, rng = 400; const t0 = nowS() - 20 * 86400, F = 500, base = (ts, o) => hi.run(ts, JSON.stringify({ ts, soc: (o.rangeKm ?? rng) / F * 100, rangeKm: rng, odoKm: odo, shift: 'P', charging: 'Disconnected', sentry: false, outC: 5, tires: { fl: 42, fr: 42, rl: 42, rr: 42 }, ...o }));
+    for (let d = 0; d < 20; d++) {
+      const s0 = t0 + d * 86400, cold = d % 2, sen = d % 2 === 1, tw = { outC: cold ? -5 : 15, tires: { fl: 42 - d * 0.15, fr: 42, rl: 42, rr: 42 } };
+      base(s0, tw); ti.run(s0 + 60, s0 + 3660, 60000, 90, 3600); for (let i = 0; i <= 60; i++) gi.run(s0 + 60 + i * 60, 60, i <= 30 ? 20 + i * 5 : 170 - (i - 30) * 5);
+      for (let i = 1; i < 60; i++) base(s0 + 60 + i * 60, { ...tw, shift: 'D', kmh: 60, kw: i % 3 ? 20 : -15, rangeKm: rng - i, odoKm: odo + i });
+      odo += 60; rng -= cold ? 100 : 60; base(s0 + 3800, { ...tw, sentry: sen }); rng -= sen ? 10 : 2.5; base(s0 + 3800 + 43200, { ...tw, sentry: sen });   // 12시간 주차
+      const a = rng, up = 400 - rng; for (let i = 0; i <= 6; i++) { rng = a + up * i / 6; base(s0 + 50000 + i * 600, { ...tw, charging: i < 6 ? 'Charging' : 'Complete', addedKwh: up * i / 6 * 0.15, chargeKw: 11, soc: rng / F * 100 }); }
+      rng = 400;
+    }
+    sdb.exec('COMMIT'); sdb.close();
+    r = await req('GET', '/api/tesla/analysis?days=30'); const an = r.j; assert.strictEqual(r.code, 200, r.t.slice(0, 300));
+    assert.deepStrictEqual([an.totals.trips, an.totals.km, an.full, an.pack], [20, 1200, 500, 75], JSON.stringify(an.totals) + an.pack + ' ' + an.full);
+    assert.deepStrictEqual(an.byTemp.map((x) => [x.name, x.eff]), [['0°C 미만', 60], ['10~20°C', 100]]); assert.strictEqual(an.eff, 75);
+    assert(an.trips.every((t) => t.climb && Math.abs(t.climb.up - 150) <= 15 && t.climb.max >= 160 && t.avg === 60 && t.kwMin === -15), JSON.stringify(an.trips[0]));
+    assert.deepStrictEqual([an.park.sentryOn.pctDay, an.park.sentryOff.pctDay], [4, 0.4], JSON.stringify(an.park)); assert.strictEqual(an.charges.length, 20);
+    assert.strictEqual(an.slow.length, 1); assert.strictEqual(an.slow[0].k, 'fl'); assert(an.tips.some((x) => x.includes('앞 왼쪽')));
+    console.log('OK 분석(전비·기온·고도·방전·충전·용량·타이어 새는 바퀴)');
 
     const CHROME = process.env.CHROME || ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find((f) => fs.existsSync(f));
     if (CHROME) {
@@ -106,7 +129,13 @@ const req = (m, p, o, ck = cookie) => new Promise((ok, no) => { const r = http.r
       assert(await page.$$eval('#tsAllBody details', (l) => l.length) >= 25);
       if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT + '/all.png' });
       await page.fill('#tsQ', '타이어'); assert(await page.$$eval('#tsAllBody .ts-kv div', (l) => l.length) >= 4);
-      await page.evaluate(() => { document.getElementById('tsClose').click(); tsOpenSetup(); }); await sleep(900);
+      await page.fill('#tsQ', ''); await page.evaluate(() => document.querySelector('[data-sig="charge_state.battery_level"]').click()); await sleep(400); assert(await page.$('.ts-sigv svg'), '항목 이력 그래프');
+      await page.evaluate(() => { document.getElementById('tsClose').click(); document.getElementById('tsAnB').click(); }); await sleep(900);
+      assert(await page.$$eval('#tsAnBody .ts-an', (l) => l.length) >= 7);
+      if (process.env.SHOT) { await page.evaluate(() => document.getElementById('toasts').replaceChildren()); await page.screenshot({ path: process.env.SHOT + '/an1.png' }); await page.evaluate(() => { document.getElementById('tsAnDlg').scrollTop = 1150; }); await sleep(200); await page.screenshot({ path: process.env.SHOT + '/an2.png' }); }
+      await page.evaluate(() => document.querySelector('#tsAnBody [data-a]').click()); await sleep(1500); assert(await page.$eval('#sim', (e) => e.classList.contains('on')), '주행 → 시뮬레이터');
+      if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT + '/sim.png', fullPage: false });
+      await page.evaluate(() => { closeSim(); tsOpenSetup(); }); await sleep(900);
       if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT + '/setup.png' });
       assert(!(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)), '가로로 넘치지 않음');
       await req('POST', '/api/tesla/unlink'); await page.reload(); await sleep(1200); await page.evaluate(() => tsOpenSetup()); await sleep(700);
