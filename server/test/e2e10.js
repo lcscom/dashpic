@@ -308,6 +308,18 @@ const stopAll = () => { for (const p of procs) try { p.kill('SIGKILL'); } catch 
     const evName = kstName('EV', job.ts + 30, 901);
     send({ t: 'clip', name: evName, kind: 'EV', size: 1000, status: 'phone' });
     assert(await until(async () => msgs.some((m) => m.t === 'cmd' && m.op === 'upload' && m.names?.includes(evName) && m.names.includes(evName.replace('F.MP4', 'R.MP4'))), 8000), '충격 원본 자동 요청');
+    // 라이브 화면 고르기: 대시캠은 한 화면만 → 후방을 고르면 대시캠에 전환 명령, 같은 화면이면 다시 보내지 않음
+    {
+      const { hlsQuery } = require('../src/routes/live');
+      assert.strictEqual(hlsQuery('index.m3u8', ''), '?cookieCheck=1'); assert.strictEqual(hlsQuery('index.m3u8', '?a=1'), '?a=1&cookieCheck=1'); assert.strictEqual(hlsQuery('x_part1.mp4', '?session=ab'), '?session=ab');
+      const view = async (b) => (await req(A, 'POST', '/api/live/view', jsonb(b))).json;
+      const lives = () => msgs.filter((m) => m.t === 'cmd' && m.op === 'live').map((m) => !!(m.rear ?? m.extra?.rear));
+      await view({ rear: false }); let v1 = await view({ rear: true }); assert(v1.ok && v1.changed, JSON.stringify(v1)); assert.strictEqual(lives().at(-1), true);
+      const n1 = lives().length; await view({ rear: true, keep: true }); assert.strictEqual(lives().length, n1, '보는 중 신호로는 명령을 보내지 않음');
+      const back = await view({ rear: false }); assert(back.ok && back.changed); assert.strictEqual(lives().at(-1), false);
+      const ls = (await req(A, 'GET', '/api/live/status')).json; assert(ls.phone === true && ls.rear === false && typeof ls.why === 'string', JSON.stringify(ls));
+      console.log('OK 라이브 전·후방 전환과 상태 이유');
+    }
     const dayStr = new Date((job.ts + 9 * 3600) * 1000).toISOString().slice(0, 10);
     r = await req(A, 'GET', '/api/recs/day?day=' + dayStr); const dseg = r.json.find((x) => x.ts === job.ts);
     assert(dseg && dseg.keep === true && dseg.dur === 4, '충격 앞뒤 보관·하루 목록: ' + JSON.stringify(r.json));

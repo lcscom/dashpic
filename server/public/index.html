@@ -328,6 +328,11 @@ input.sw:checked::before { transform:translateX(20px); }
 .vover { position:absolute; inset:0; display:grid; place-items:center; align-content:center; gap:12px; color:#dbe4f0; text-align:center; background:radial-gradient(ellipse at center, rgba(20,30,48,.55), rgba(5,7,10,.9)); }
 .vplay { width:72px; height:72px; border-radius:50%; border:0; background:var(--acc); color:#fff; display:grid; place-items:center; cursor:pointer; box-shadow:0 8px 30px rgba(59,139,255,.45); }
 .vplay .ic { width:28px; height:28px; margin-left:4px; }
+.vwait { position:absolute; inset:0; display:grid; place-content:center; justify-items:center; gap:12px; padding:18px 24px; color:#dbe4f0; text-align:center; font-size:14px; font-weight:600; line-height:1.5; background:rgba(5,7,10,.72); z-index:1; }
+.vwait[hidden] { display:none; }
+.spin { width:30px; height:30px; border-radius:50%; border:3px solid rgba(255,255,255,.22); border-top-color:#fff; animation:spin 1s linear infinite; }
+@keyframes spin { to { transform:rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation-duration:4s; } }
 .vtxt { font-weight:650; font-size:15px; display:grid; gap:2px; }
 .vtxt small { font-weight:500; color:#9aa6b8; font-size:12.5px; }
 .vlabel { z-index:2; position:absolute; left:10px; top:10px; padding:3px 9px; border-radius:7px; background:rgba(5,7,10,.66); color:#fff; font-size:12px; font-weight:650; }
@@ -537,7 +542,7 @@ body.role-video [data-admin] { display:none !important; }
   .hstat .chip .l { display:none; } .hstat .chip .s { display:inline; }
   #pBatt { display:none !important; }
   main { padding:14px 12px calc(96px + env(safe-area-inset-bottom)); }
-  .btabs { display:grid; grid-template-columns:repeat(5, 1fr); position:fixed; left:0; right:0; bottom:0; z-index:1500; background:var(--hdr-bg); backdrop-filter:saturate(1.4) blur(14px); -webkit-backdrop-filter:saturate(1.4) blur(14px); border-top:1px solid var(--line); padding:4px 4px calc(4px + env(safe-area-inset-bottom)); }
+  .btabs { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0, 1fr); position:fixed; left:0; right:0; bottom:0; z-index:1500; background:var(--hdr-bg); backdrop-filter:saturate(1.4) blur(14px); -webkit-backdrop-filter:saturate(1.4) blur(14px); border-top:1px solid var(--line); padding:4px 4px calc(4px + env(safe-area-inset-bottom)); }
   .btabs button { position:relative; display:grid; justify-items:center; gap:2px; min-height:56px; padding:6px 0 4px; border:0; background:none; color:var(--mut); font-size:11.5px; font-weight:620; cursor:pointer; border-radius:12px; }
   .btabs button .ic { width:23px; height:23px; }
   .btabs button.on { color:var(--acc-2); }
@@ -714,14 +719,13 @@ body.saving main { padding-bottom:120px; }
           </div>
           <div class="vwrap" id="vwrap">
             <video id="live" muted playsinline aria-label="라이브 영상"></video>
-            <button class="pip" id="pipBox" hidden aria-label="작은 화면과 바꾸기"><video id="live2" muted playsinline></video><span class="vlabel" id="pipLabel">후방</span></button>
+            <div class="vwait" id="vwait" hidden role="status"><span class="spin" aria-hidden="true"></span><span id="vwaitTxt"></span></div>
             <span class="vlabel" id="vLabel">전방</span><span class="vlive" id="vLive" hidden>LIVE</span>
             <div class="vover" id="vover"><button class="vplay" id="livePlay" aria-label="라이브 재생"><i data-ic="play"></i></button><div class="vtxt"><span>라이브 보기</span><small>서버 녹화가 켜져 있으면 대시캠에 붙어 있는 동안 계속 전송·녹화합니다</small></div></div>
           </div>
           <div class="vbar">
             <button class="btn pri" id="liveBtn"><i data-ic="play"></i>재생</button>
             <button class="btn" id="liveStop"><i data-ic="stop"></i>정지</button>
-            <button class="btn" id="livePip" aria-pressed="false"><i data-ic="pip"></i>PiP</button>
             <button class="btn" id="liveFlip" aria-pressed="true" title="거꾸로 찍히는 후방 화면을 180° 돌려 봅니다">후방 180°</button>
             <button class="btn" id="saveNow" data-admin title="지금 앞 2분·뒤 30초를 증거로 보존(녹화·1초 사진이 지워지지 않음)">지금 보존</button>
             <select id="privSel" data-admin aria-label="서버 녹화 잠시 멈춤" title="서버 녹화·1초 사진 잠시 멈춤(프라이버시)"><option value="">녹화 멈춤…</option><option value="30">30분 멈춤</option><option value="60">1시간 멈춤</option><option value="180">3시간 멈춤</option><option value="0">멈춤 해제</option></select>
@@ -1645,64 +1649,74 @@ setInterval(() => {
 }, 1000);
 
 // 라이브 영상: 큰 화면 + 다른 카메라 PiP
-const live = { src:'cam', pip:false, main:null, sub:null, on:false };
+//  대시캠은 한 번에 한 화면(전방 또는 후방)만 내보낸다 → 늘 cam 하나를 재생하고, 후방은 대시캠 화면을 바꿔서 본다
+const live = { src:'cam', main:null, on:false, playing:false, tries:0, timer:null, watch:null, keep:null, gen:0 };
 const CAMNAME = { cam:'전방', cam2:'후방' };
-function hlsAttach(video, path, { onOk, onFail } = {}) {
+function hlsAttach(video, path, { onFail } = {}) {
   const src = `/hls/${path}/index.m3u8`;
   if (window.Hls && Hls.isSupported()) {
-    const h = new Hls({ lowLatencyMode:true, liveSyncDurationCount:2, manifestLoadingMaxRetry:10, manifestLoadingRetryDelay:1500 });
-    h.on(Hls.Events.MANIFEST_PARSED, () => { onOk && onOk(); video.play().catch(() => {}); });
-    h.on(Hls.Events.ERROR, (_, d) => { if (d.fatal) onFail && onFail(d.details); });
+    const h = new Hls({ lowLatencyMode:true, liveSyncDurationCount:2, manifestLoadingTimeOut:26000, manifestLoadingMaxRetry:2, manifestLoadingRetryDelay:1500, backBufferLength:15 });
+    h.on(Hls.Events.MANIFEST_PARSED, () => video.play().catch(() => {}));
+    let media = 0;
+    h.on(Hls.Events.ERROR, (_, d) => {
+      if (!d.fatal) return;
+      if (d.type === Hls.ErrorTypes.MEDIA_ERROR && media++ < 2) return h.recoverMediaError();
+      onFail && onFail(d.details);
+    });
     h.loadSource(src); h.attachMedia(video);
-    return h;
+    return { kind:'hls', destroy() { h.destroy(); } };
   }
-  video.src = src; video.play().then(() => onOk && onOk()).catch(() => {});
-  return { destroy() { video.removeAttribute('src'); video.load(); } };
+  const bad = () => onFail && onFail('재생 오류');
+  video.addEventListener('error', bad);
+  video.src = src; video.play().catch(() => {});
+  return { kind:'hls', destroy() { video.removeEventListener('error', bad); video.removeAttribute('src'); video.load(); } };
 }
-/** WebRTC(WHEP) 시도: 4.5초 안에 영상이 오면 사용, 아니면 실패(외부망이면 대개 실패 → HLS) */
+/** WebRTC(WHEP) 시도: 4.5초 안에 '화면'이 나와야 성공. 연결만 되고 영상이 안 오는 경우도 실패로 보고 HLS로 넘어간다 */
 function whepAttach(video, path, { onOk, onFail } = {}) {
   const pc = new RTCPeerConnection({ bundlePolicy:'max-bundle' });
-  let session = null, done = false;
-  const fail = (why) => { if (done) return; done = true; try { pc.close(); } catch {} if (session) fetch(session, { method:'DELETE' }).catch(() => {}); onFail && onFail(why); };
+  let session = null, over = false, ok = false;
+  const close = () => { clearTimeout(timer); video.removeEventListener('timeupdate', seen); try { pc.close(); } catch {} if (session) fetch(session, { method:'DELETE' }).catch(() => {}); session = null; };
+  const fail = (why) => { if (over) return; over = true; close(); video.srcObject = null; onFail && onFail(why); };
+  const seen = () => { if (over || ok || !(video.videoWidth > 0 && video.currentTime > 0)) return; ok = true; clearTimeout(timer); onOk && onOk(); };
   const timer = setTimeout(() => fail('시간 초과'), 4500);
+  video.addEventListener('timeupdate', seen);
   pc.addTransceiver('video', { direction:'recvonly' }); pc.addTransceiver('audio', { direction:'recvonly' });
-  pc.ontrack = (e) => { if (e.track.kind === 'video') { video.srcObject = e.streams[0] || new MediaStream([e.track]); video.play().catch(() => {}); } };
-  pc.onconnectionstatechange = () => {
-    if (pc.connectionState === 'connected' && !done) { done = true; clearTimeout(timer); onOk && onOk(); }
-    if (['failed', 'disconnected'].includes(pc.connectionState) && done) onFail && onFail('연결 끊김');
-    if (pc.connectionState === 'failed') fail('ICE 실패');
-  };
+  pc.ontrack = (e) => { if (!over && e.track.kind === 'video') { video.srcObject = e.streams[0] || new MediaStream([e.track]); video.play().catch(() => {}); } };
+  pc.onconnectionstatechange = () => { if (['failed', 'closed'].includes(pc.connectionState)) fail(ok ? '연결 끊김' : 'ICE 실패'); };
   (async () => {
     try {
       const offer = await pc.createOffer(); await pc.setLocalDescription(offer);
       const r = await fetch(`/webrtc/${path}/whep`, { method:'POST', headers:{ 'content-type':'application/sdp' }, body:offer.sdp });
       if (!r.ok) return fail('HTTP ' + r.status);
       session = r.headers.get('location');
+      if (over) return close();
       await pc.setRemoteDescription({ type:'answer', sdp:await r.text() });
     } catch (e) { fail(e.message); }
   })();
-  return { kind:'webrtc', destroy() { done = true; clearTimeout(timer); try { pc.close(); } catch {} if (session) fetch(session, { method:'DELETE' }).catch(() => {}); video.srcObject = null; } };
+  return { kind:'webrtc', destroy() { over = true; close(); video.srcObject = null; } };
 }
-/** 설정(liveMode)에 따라 WebRTC → 안 되면 저지연 HLS */
+/** 설정(liveMode)에 따라 WebRTC → 안 되면 저지연 HLS. 한 번 WebRTC가 안 된 망에서는 그 화면을 보는 동안 바로 HLS로 */
+let whepBad = false;
 function liveAttach(video, path, cb = {}) {
   const mode = st.liveMode || 'auto';
-  if (mode === 'hls' || !window.RTCPeerConnection) return Object.assign(hlsAttach(video, path, cb), { kind:'hls' });
-  const holder = { kind:'webrtc', inner:null, destroy() { this.inner && this.inner.destroy(); } };
+  if (mode === 'hls' || !window.RTCPeerConnection || (mode === 'auto' && whepBad)) return hlsAttach(video, path, cb);
+  const holder = { inner:null, get kind() { return this.inner?.kind; }, dead:false, destroy() { this.dead = true; this.inner?.destroy(); } };
+  let shown = false;
   holder.inner = whepAttach(video, path, {
-    onOk:() => { holder.kind = 'webrtc'; cb.onOk && cb.onOk('webrtc'); },
+    onOk:() => { shown = true; },
     onFail:(why) => {
-      if (mode === 'webrtc') return cb.onFail && cb.onFail('WebRTC ' + why);
-      holder.kind = 'hls'; video.srcObject = null;
-      holder.inner = hlsAttach(video, path, { onOk:() => cb.onOk && cb.onOk('hls'), onFail:cb.onFail });
+      if (holder.dead) return;
+      if (mode === 'webrtc' || shown) return cb.onFail && cb.onFail('WebRTC ' + why);
+      whepBad = true;
+      holder.inner = hlsAttach(video, path, cb);
     },
   });
   return holder;
 }
-const otherCam = () => live.src === 'cam' ? 'cam2' : 'cam';
 const rearFlip = () => store.get('dp.rearFlip') !== '0';
 function applyFlip() {
   const f = rearFlip();
-  $('live').classList.toggle('flip180', f && live.src === 'cam2'); $('live2').classList.toggle('flip180', f && otherCam() === 'cam2');
+  $('live').classList.toggle('flip180', f && live.src === 'cam2');
   $('vR').classList.toggle('flip180', f);
   $('sVR').classList.toggle('flip180', f); $('bxR').classList.toggle('flip180', f);
   for (const id of ['liveFlip', 'sFlip']) $(id).setAttribute('aria-pressed', String(f));
@@ -1711,38 +1725,65 @@ function toggleFlip(e) { e?.stopPropagation(); store.set('dp.rearFlip', rearFlip
 function syncLiveUi() {
   applyFlip();
   document.querySelectorAll('#liveSrc button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.src === live.src)));
-  $('vLabel').textContent = CAMNAME[live.src]; $('pipLabel').textContent = CAMNAME[otherCam()];
-  $('vover').hidden = live.on; $('vLive').hidden = !live.on;
-  $('livePip').setAttribute('aria-pressed', String(live.pip));
-  $('pipBox').hidden = !(live.on && live.pip);
+  $('vLabel').textContent = CAMNAME[live.src];
+  $('vover').hidden = live.on; $('vLive').hidden = !(live.on && live.playing);   // LIVE는 화면이 실제로 나올 때만
+  $('vwait').hidden = !live.on || live.playing;
+}
+function liveSay(t) { $('vwaitTxt').textContent = t; $('liveMsg').textContent = live.playing ? t : ''; }
+/** 영상이 안 나오면 이유를 물어보고, 될 때까지 다시 붙는다(점점 천천히, 최대 15초 간격) */
+async function liveRetry(why, gen) {
+  if (!live.on || gen !== live.gen) return;
+  live.gen++; const g = live.gen;
+  clearInterval(live.watch); live.main?.destroy(); live.main = null; live.playing = false; live.tries++; syncLiveUi();
+  const i = await api('/api/live/status').catch(() => null);
+  if (!live.on || g !== live.gen) return;
+  const wait = Math.min(15, 1 + live.tries * 2);
+  liveSay(`${i?.why || (live.tries > 2 ? `영상을 여는 중 문제: ${why}` : '영상을 다시 여는 중')} · ${wait}초 뒤 다시 시도`);
+  clearTimeout(live.timer); live.timer = setTimeout(() => { if (live.on && g === live.gen) startMain(); }, wait * 1000);
 }
 function startMain() {
   const v = $('live');
-  if (live.main) live.main.destroy();
-  live.on = true; syncLiveUi();
-  $('liveMsg').textContent = '연결 중… (폰이 대시캠 영상을 여는 데 몇 초 걸립니다)';
-  live.main = liveAttach(v, live.src, {
-    onOk:(kind) => { $('liveMsg').textContent = kind === 'webrtc' ? '재생 중 · WebRTC(지연 1초 안쪽)' : '재생 중 · 저지연 HLS(약 1~3초)'; },
-    onFail:(d) => { $('liveMsg').textContent = `실패: ${d}. 폰 연결·대시캠 전원·LIVE_PATH를 확인하세요`; },
-  });
+  clearTimeout(live.timer); clearInterval(live.watch);
+  live.main?.destroy(); live.on = true; live.playing = false; const g = ++live.gen;
+  syncLiveUi(); liveSay(live.tries ? '다시 연결 중…' : '연결 중… 폰이 대시캠 영상을 여는 데 몇 초 걸립니다');
+  live.main = liveAttach(v, 'cam', { onFail:(d) => liveRetry(d, g) });
+  // 화면이 실제로 움직이는지 1초마다 확인: 나오면 LIVE, 12초 멈추면(처음엔 35초) 다시 연결
+  let last = -1, still = 0;
+  live.watch = setInterval(() => {
+    if (document.hidden) { still = 0; return; }
+    const t = v.currentTime;
+    if (v.videoWidth > 0 && t !== last && t > 0) {
+      last = t; still = 0;
+      if (!live.playing) { live.playing = true; live.tries = 0; syncLiveUi(); }
+      liveSay(live.main?.kind === 'webrtc' ? '재생 중 · WebRTC(지연 1초 안쪽)' : '재생 중 · 저지연 HLS(약 1~3초)');
+      return;
+    }
+    if (live.playing && v.paused) v.play().catch(() => {});
+    if (++still >= (live.playing ? 12 : 35)) liveRetry('화면이 오지 않음', g);
+  }, 1000);
 }
-function startSub() {
-  if (live.sub) { live.sub.destroy(); live.sub = null; }
-  if (!live.on || !live.pip) { syncLiveUi(); return; }
-  syncLiveUi();
-  live.sub = liveAttach($('live2'), otherCam(), { onFail:() => { live.pip = false; if (live.sub) live.sub.destroy(); live.sub = null; syncLiveUi(); $('liveMsg').textContent = `${CAMNAME[otherCam()]} 영상이 없어 PiP를 껐습니다`; } });
+/** 대시캠이 내보낼 화면 고르기 → 재생. 보는 동안 15초마다 알려 두고, 그만 보면 서버가 녹화 기본 화면으로 되돌린다 */
+async function openLive() {
+  live.tries = 0; const src = live.src, rear = src === 'cam2';
+  live.main?.destroy(); live.main = null; clearInterval(live.watch); clearTimeout(live.timer);
+  live.on = true; live.playing = false; const g = ++live.gen; syncLiveUi(); liveSay(`${CAMNAME[src]} 화면을 여는 중…`);
+  const post = (keep) => api('/api/live/view', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ rear, keep }) }).catch(() => ({}));
+  const r = ROLE === 'admin' ? await post(false) : {};
+  if (!live.on || g !== live.gen) return;
+  if (r.ok === false && rear) toast({ level:'warn', title:'후방으로 바꾸지 못했습니다', detail:r.error || '' });
+  clearInterval(live.keep); live.keep = ROLE === 'admin' ? setInterval(() => { if (!document.hidden) post(true); }, 15000) : null;
+  live.timer = setTimeout(() => { if (live.on && g === live.gen) startMain(); }, r.changed ? 1500 : 0);
 }
 function stopLive() {
-  for (const k of ['main', 'sub']) if (live[k]) { live[k].destroy(); live[k] = null; }
-  for (const v of [$('live'), $('live2')]) { v.srcObject = null; v.removeAttribute('src'); v.load(); }
-  live.on = false; $('liveMsg').textContent = ''; syncLiveUi();
+  live.gen++; clearInterval(live.keep); clearInterval(live.watch); clearTimeout(live.timer);
+  live.main?.destroy(); live.main = null;
+  const v = $('live'); v.srcObject = null; v.removeAttribute('src'); v.load();
+  live.on = false; live.playing = false; $('liveMsg').textContent = ''; syncLiveUi();
 }
-$('liveBtn').onclick = () => { startMain(); startSub(); };
-$('livePlay').onclick = () => $('liveBtn').click();
+$('liveBtn').onclick = openLive;
+$('livePlay').onclick = openLive;
 $('liveStop').onclick = stopLive;
-document.querySelectorAll('#liveSrc button').forEach((b) => b.onclick = () => { if (live.src === b.dataset.src) return; live.src = b.dataset.src; syncLiveUi(); if (live.on) { startMain(); startSub(); } });
-$('livePip').onclick = () => { live.pip = !live.pip; if (live.pip && !live.on) { startMain(); } startSub(); };
-$('pipBox').onclick = () => { live.src = otherCam(); startMain(); startSub(); };
+document.querySelectorAll('#liveSrc button').forEach((b) => b.onclick = () => { if (live.src === b.dataset.src) return; live.src = b.dataset.src; syncLiveUi(); if (live.on) openLive(); });
 $('liveFs').onclick = () => { const w = $('vwrap'); if (document.fullscreenElement) document.exitFullscreen(); else if (w.requestFullscreen) w.requestFullscreen().catch(() => {}); else if ($('live').webkitEnterFullscreen) $('live').webkitEnterFullscreen(); };
 syncLiveUi();
 
@@ -1920,7 +1961,6 @@ async function loadPlaces(day) {
     + (r.top.length ? '<h3>최근 60일 자주 간 곳</h3>' + r.top.map((x) => `<div class="kv"><span>${esc(x.name || `${(+x.lat).toFixed(4)}, ${(+x.lon).toFixed(4)}`)}</span><b>${x.visits}회 · ${dur(x.stayS)}</b></div>`).join('') : '');
 }
 // 라이브 카메라를 바꾸면 대시캠이 그 카메라를 보내도록(A810은 RTSP 한 줄로 한 카메라만 보냄)
-document.querySelectorAll('#liveSrc button').forEach((b) => b.addEventListener('click', () => runFeat('live', { rear:b.dataset.src === 'cam2' })));
 
 // ---------- 주행 기록 ----------
 let tripMap, tripLayer, tripMarks, curDay = null, tripSeq = 0;

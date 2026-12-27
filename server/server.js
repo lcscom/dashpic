@@ -146,10 +146,9 @@ function syncRec() {
   state.recWhy = !s.liveRec ? '관리에서 서버 상시 녹화가 꺼져 있음' : !state.agent ? '폰이 서버에 연결돼 있지 않음' : !camUp ? '폰이 대시캠 Wi-Fi에 붙어 있지 않음(대시캠 상태가 90초 넘게 안 옴)'
     : priv.on ? priv.why : over ? '라이브 데이터 월 예산 도달' : '';
   state.privacy = priv;
-  if (on && state.recSideSent !== s.liveRecSide) {
-    state.recSideSent = s.liveRecSide; state.liveRear = s.liveRecSide === 'rear';
-    sendCmd('', {}, 'live', 30000, { rear: state.liveRear }).then((r) => { if (!r.ok) { state.recSideSent = null; log('녹화 화면 맞추기 실패', r.error || ''); } });
-  }
+  // 웹에서 누가 다른 화면을 보고 있으면 그 화면, 아니면 녹화 기본 화면
+  const side = state.viewSide && now() < (state.viewUntil || 0) ? state.viewSide : s.liveRecSide;
+  if (on && state.recSideSent !== side) switchSide(side === 'rear').catch(() => {});
   if (!on) { state.recSideSent = null; state.recSince = null; } else state.recSince = state.recSince || now();
   mediamtx.setRecording(on, s).catch(() => {});
   frames.setActive(on && s.frameGrab);   // 1초 사진: 서버 녹화와 같은 조건(폰이 대시캠에 붙어 라이브가 올 때)
@@ -159,6 +158,37 @@ function syncRec() {
     if (age > 180 && !state.recGapSent) { state.recGapSent = true; alerts.raise({ type: 'recgap-srv', level: 'warn', title: '서버 녹화가 끊겼습니다', detail: `${Number.isFinite(age) ? Math.round(age / 60) + '분째' : '아직'} 새 녹화가 없습니다. 폰 LTE·대시캠 라이브를 확인하세요.`, key: 'recgap-srv', dedupe: 1800 }); }
     if (age < 120 && state.recGapSent) { state.recGapSent = false; log('서버 녹화 다시 이어짐'); }
   }
+}
+/** 대시캠이 내보낼 화면을 바꾸고, 이미 열린 스트림은 끊어 새 화면으로 다시 붙게 한다(붙어 있는 동안은 예전 화면이 계속 올 수 있음) */
+let switching = Promise.resolve();
+function switchSide(rear) {
+  const side = rear ? 'rear' : 'front';
+  state.recSideSent = side;
+  return (switching = switching.catch(() => {}).then(async () => {
+    const changed = !!state.liveRear !== rear;
+    const r = await sendCmd('', {}, 'live', 20000, { rear });
+    if (!r.ok) { if (state.recSideSent === side) state.recSideSent = null; log('라이브 화면 바꾸기 실패', r.error || ''); return r; }
+    state.liveRear = rear;
+    if (changed) { tunnel.closeAll(); log('라이브 화면', rear ? '후방' : '전방'); }
+    return { ok: true, changed };
+  }));
+}
+async function liveView(rear, keep) {
+  const side = rear ? 'rear' : 'front';
+  if (keep) { if (state.viewSide === side) state.viewUntil = now() + 45; return { ok: true }; }
+  state.viewSide = side; state.viewUntil = now() + 45;
+  if (!state.agent) return { ok: false, error: '폰이 서버에 연결돼 있지 않습니다' };
+  if (!!state.liveRear === rear && state.recSideSent === side) return { ok: true, changed: false };
+  return switchSide(rear);
+}
+/** 라이브가 안 나올 때 이유를 말해 주기 위한 상태 */
+async function liveInfo() {
+  const m = await mediamtx.pathInfo('cam');
+  const tele = now() - (state.teleAt || 0);
+  const cam = state.camOnline === true || (tele < 90 && (state.teleAt || 0) > (state.camOffAt || 0));
+  const why = !state.agent ? '폰이 서버에 연결돼 있지 않습니다' : !cam ? '폰이 대시캠 Wi-Fi에 붙어 있지 않습니다' : !m.ok ? m.error
+    : !m.ready ? '대시캠이 라이브 영상을 보내지 않고 있습니다. 대시캠 전원이 켜져 있는지, 다른 앱(70mai)이 라이브를 열고 있지 않은지 확인하세요' : '';
+  return { ready: !!m.ready, bytes: m.bytes || 0, readers: m.readers || 0, phone: !!state.agent, cam, rear: !!state.liveRear, recording: mediamtx.recording(), why };
 }
 vision.setSideHint(() => (state.liveRear ? 'rear' : 'front'));
 
@@ -717,7 +747,7 @@ function accessLog(user, p) {
 
 // ---------- 라우터 ----------
 const { NEXT } = require('./src/routes/next');
-const routeCtx = () => ({ ent, syncRec, more, more2, highlight, guard, scene, frames, vision, telehist, track, tier, garage, PKG, accessLog, alerts, auth, body, cfg, clipGroups, control, dayParam, db, decode, env, evidence, extras, fs, handoffToken, hostOf, http, journal, json, kstDay, log, logs, media, mediamtx, now, num, ops, parseClip, path, pending, pipeline, pkgDetail, readJson, sendCmd, sendConfig, serveFile, settings, snaps, snapshot, sse, state, tunnel, uploading, wpush });
+const routeCtx = () => ({ liveView, liveInfo, ent, syncRec, more, more2, highlight, guard, scene, frames, vision, telehist, track, tier, garage, PKG, accessLog, alerts, auth, body, cfg, clipGroups, control, dayParam, db, decode, env, evidence, extras, fs, handoffToken, hostOf, http, journal, json, kstDay, log, logs, media, mediamtx, now, num, ops, parseClip, path, pending, pipeline, pkgDetail, readJson, sendCmd, sendConfig, serveFile, settings, snaps, snapshot, sse, state, tunnel, uploading, wpush });
 let routes = [];
 const STATE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const server = http.createServer(async (req, res) => {

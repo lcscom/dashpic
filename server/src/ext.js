@@ -60,6 +60,8 @@ function jpegSplitter(onFrame, max = 8 << 20) {
   };
 }
 
+const { hlsQuery } = require('./routes/live');
+
 function create({ cfg, env, log, frames, snapshot, rtspBase = 'rtsp://mediamtx:8554', spawnFn = spawn, now = () => Date.now() }) {
   const tx = new Map(); // key → 변환기
   const stats = { mjpegClients: 0, snaps: 0, denied: 0, frames: 0 };
@@ -206,7 +208,7 @@ function create({ cfg, env, log, frames, snapshot, rtspBase = 'rtsp://mediamtx:8
       return true;
     }
     if ((mm = /^\/hls\/(front|rear)\/([\w.-]{1,80})$/.exec(rest))) { // LL-HLS 중계 (조각 이름은 상대 주소 → 키가 든 이 경로 아래로 옴)
-      const up = http.request(`${env.MEDIAMTX_HLS || 'http://mediamtx:8888'}/${CAMS[mm[1]]}/${mm[2]}${u.search}`, { method: req.method, timeout: 15000 }, (r) => {
+      const up = http.request(`${env.MEDIAMTX_HLS || 'http://mediamtx:8888'}/${CAMS[mm[1]]}/${mm[2]}${hlsQuery(mm[2], u.search)}`, { method: req.method, timeout: 25000 }, (r) => {
         const h = { 'content-type': r.headers['content-type'] || 'application/octet-stream', 'cache-control': 'no-cache', 'access-control-allow-origin': '*' };
         for (const k of ['content-length']) if (r.headers[k]) h[k] = r.headers[k];
         res.writeHead(r.statusCode, h); pipeline(r, res, () => {});
