@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0b0d10">
+<link rel="icon" href="/icon.svg">
+<title>대시픽 · 테슬라캠</title>
+<style>
+  :root { --bg:#0b0d10; --s1:#15181d; --s2:#1f242b; --line:#2a2f37; --tx:#f1f3f6; --mut:#98a1ae; --acc:#4a94ff; --ok:#35cf8b; --warn:#ffb83d; --bad:#ff5a62; }
+  * { box-sizing:border-box; } [hidden] { display:none !important; } html, body { margin:0; height:100%; } body { background:var(--bg); color:var(--tx); font:16px/1.45 system-ui, -apple-system, "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif; font-variant-numeric:tabular-nums; }
+  button, select, .b { font:inherit; color:inherit; min-height:46px; border:0; border-radius:12px; background:var(--s2); padding:0 15px; font-weight:620; cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; justify-content:center; } button.on, .pri { background:var(--acc); color:#fff; } button:focus-visible, .b:focus-within, a:focus-visible { outline:3px solid var(--acc); outline-offset:2px; } button:disabled { opacity:.4; }
+  .mut { color:var(--mut); } .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; } input[type=file] { position:absolute; width:1px; height:1px; opacity:0; } h1 { font-size:20px; margin:0; } h2 { font-size:15px; margin:0; color:var(--mut); font-weight:600; }
+  body { display:grid; grid-template:auto minmax(0, 1fr) / 280px minmax(0, 1fr) 290px; gap:12px; padding:12px; } header { grid-column:1/-1; display:flex; gap:10px; align-items:center; flex-wrap:wrap; } header h1 { flex:1; min-width:180px; }
+  aside { min-height:0; overflow:auto; display:grid; gap:8px; align-content:start; } main { min-height:0; display:flex; flex-direction:column; gap:10px; }
+  .it { width:100%; display:grid; grid-template-columns:84px 1fr; gap:0 12px; padding:8px; text-align:left; justify-content:stretch; background:var(--s1); font-weight:500; min-height:64px; } .it img, .it i { width:84px; height:54px; object-fit:cover; border-radius:8px; background:var(--s2); display:block; } .it b { display:block; } .it small { color:var(--mut); display:block; } .it.on { outline:2px solid var(--acc); outline-offset:-2px; color:var(--tx); background:var(--s1); }
+  #grid { flex:1; min-height:200px; display:grid; gap:6px; position:relative; } .c { position:relative; background:#000; border-radius:10px; overflow:hidden; min-height:0; min-width:0; cursor:pointer; } .c video { width:100%; height:100%; object-fit:contain; display:block; } .c span { position:absolute; left:8px; top:8px; font-size:13px; background:rgba(0,0,0,.6); color:#fff; padding:2px 8px; border-radius:7px; } .c.none { visibility:hidden; }
+  #grid[data-l="6"] { grid-template:"lp f rp" 1fr "lr b rr" 1fr / 1fr 1fr 1fr; } #grid[data-l="4"] { grid-template:"f b" 1fr "lr rr" 1fr / 1fr 1fr; } #grid[data-l="4"] .p { display:none; } #grid[data-l="2"] { grid-template:"f b" minmax(0, 1fr) / 1fr 1fr; } #grid[data-l="2"] .c:not([data-c=front]):not([data-c=back]) { display:none; } #grid[data-l="1"] { grid-template:minmax(0, 1fr) / 1fr; } #grid[data-l="1"] .c:not(.big) { display:none; } #grid[data-l="1"] .c { grid-area:auto !important; }
+  #hud { position:absolute; left:50%; bottom:12px; transform:translateX(-50%); background:rgba(0,0,0,.68); color:#fff; border-radius:14px; padding:6px 16px; display:flex; gap:14px; align-items:center; white-space:nowrap; pointer-events:none; } #hud b { font-size:30px; } #hud .br { color:#ff7379; font-weight:700; } #hud .ap { color:#8dbcff; font-weight:650; }
+  #tl { width:100%; height:54px; border-radius:10px; background:var(--s1); display:block; cursor:pointer; touch-action:none; }
+  .f { width:100%; display:grid; grid-template-columns:58px 1fr; gap:0 10px; text-align:left; justify-content:stretch; padding:9px 12px; background:var(--s1); font-weight:500; } .f small { color:var(--mut); } .f b { font-weight:640; }
+  .st { display:grid; grid-template-columns:1fr auto; gap:6px 12px; background:var(--s1); border-radius:14px; padding:12px 14px; } .st span { color:var(--mut); } #empty { flex:1; display:grid; place-content:center; justify-items:center; text-align:center; gap:14px; background:var(--s1); border-radius:16px; padding:30px 20px; } #empty p { margin:0; max-width:46ch; }
+  @media (max-width:1100px) { body { grid-template-columns:240px minmax(0, 1fr); } #side { grid-column:1/-1; } html, body { height:auto; } #grid { min-height:44vw; } } @media (max-width:700px) { body { grid-template:none / minmax(0, 1fr); } main { order:-1; } header { order:-2; } #grid { min-height:58vw; } #hud { transform:translateX(-50%) scale(.72); transform-origin:bottom; } }
+</style>
+</head>
+<body>
+<header><h1>테슬라캠</h1><label class="b pri">폴더 고르기<input type="file" id="tcDir" webkitdirectory multiple></label><label class="b">파일 고르기<input type="file" id="tcFiles" accept=".mp4,.json,.png" multiple></label><a class="b" href="/">대시픽</a></header>
+<aside id="list" aria-label="이벤트"></aside>
+<main><div id="empty"><b style="font-size:20px">USB의 TeslaCam 폴더를 고르거나 여기로 끌어 놓으세요</b><p class="mut" id="msg">카메라 여섯 대를 맞춰 재생하고 급제동·주행보조 해제 같은 순간을 찾아 줍니다. 영상은 이 기기 안에서만 읽고 서버로 보내지 않습니다.</p></div>
+  <div id="play" hidden style="display:contents"><div id="grid" data-l="6"><div id="hud" hidden></div></div><canvas id="tl" aria-label="시간 막대"></canvas>
+  <div class="row"><button id="pp" class="pri" style="min-width:84px">재생</button><button id="b10">-10초</button><button id="f10">+10초</button><button id="bf" aria-label="한 장 앞으로">◂ 1장</button><button id="ff" aria-label="한 장 뒤로">1장 ▸</button><select id="rate" aria-label="배속"><option value=".25">0.25배</option><option value=".5">0.5배</option><option value="1" selected>1배</option><option value="2">2배</option><option value="4">4배</option></select><button id="l6">6화면</button><button id="l4">4화면</button><button id="snap">사진 저장</button><span id="time" class="mut"></span></div></div></main>
+<aside id="side"><div class="st" id="stat" hidden></div><a class="b" id="dp" hidden>같은 시각 대시픽 영상 보기</a><h2 id="fh" hidden>찾은 순간</h2><div id="finds" style="display:grid;gap:6px"></div></aside>
+<script>
+(() => {
+const $ = (id) => document.getElementById(id), esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+const CAMS = [['front', '전방', 'f'], ['back', '후방', 'b'], ['left_repeater', '왼쪽 옆', 'lr'], ['right_repeater', '오른쪽 옆', 'rr'], ['left_pillar', '왼쪽 기둥', 'lp', 'p'], ['right_pillar', '오른쪽 기둥', 'rp', 'p']], KEYS = CAMS.map((c) => c[0]);
+for (const [k, n, a, p] of CAMS) $('grid').insertAdjacentHTML('afterbegin', `<div class="c ${p || ''}" data-c="${k}" style="grid-area:${a}"><video id="v_${k}" muted playsinline preload="auto"></video><span>${n}</span></div>`);
+const V = (k) => $('v_' + k), dur = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`, tms = (s) => { const m = String(s).match(/(\d{4})-(\d\d)-(\d\d)[_T ](\d\d)[-:](\d\d)[-:](\d\d)/); return m ? new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() : NaN; };
+const KIND = { Sentry:'감시', Saved:'저장', Recent:'최근', etc:'파일' }, why = (r) => { r = String(r || ''); return /sentry.*accel|accel|impact|bump/i.test(r) ? '감시 모드 충격' : /sentry/i.test(r) ? '감시 모드 물체 감지' : /honk/i.test(r) ? '경적으로 저장' : /dashcam|launcher|icon/i.test(r) ? '직접 저장' : /emergency|aeb|collision/i.test(r) ? '긴급 제동·충돌' : r; };
+let evs = [], ev = null, ci = -1, playing = false, rate = 1, urls = [], tele = new Map(), finds = [], drag = false;
+
+// ---- 주행 데이터(SEI, 테슬라 dashcam.proto) — 테슬라픽에서 옮김 ----
+function seiFrames(buf){const dv=new DataView(buf),u8=new Uint8Array(buf),end=buf.byteLength;let pos=0,md=null;
+  while(pos+8<=end){let size=dv.getUint32(pos),hdr=8;const type=String.fromCharCode(u8[pos+4],u8[pos+5],u8[pos+6],u8[pos+7]);
+    if(size===1){size=Number(dv.getBigUint64(pos+8));hdr=16}else if(size===0)size=end-pos;if(size<8)break;if(type==='mdat'){md=[pos+hdr,Math.min(end,pos+size)];break}pos+=size}
+  if(!md)return null;const out=[];let pend=null,cur=md[0];
+  while(cur+4<=md[1]){const len=dv.getUint32(cur);cur+=4;if(len<1||cur+len>md[1])break;const t=u8[cur]&0x1f;
+    if(t===6&&u8[cur+1]===5){const s=decodeSEI(u8.subarray(cur,cur+len));if(s)pend=s}else if(t===1||t===5){out.push(pend);pend=null}cur+=len}
+  return out}
+function mp4Dur(buf){const dv=new DataView(buf),u8=new Uint8Array(buf),end=buf.byteLength;const box=p=>{let size=dv.getUint32(p),hdr=8;if(size===1){size=Number(dv.getBigUint64(p+8));hdr=16}else if(size===0)size=end-p;return{size,hdr,type:String.fromCharCode(u8[p+4],u8[p+5],u8[p+6],u8[p+7])}};
+  try{let p=0;while(p+8<=end){const b=box(p);if(b.size<8)break;if(b.type==='moov'){let c=p+b.hdr;const ce=p+b.size;while(c+8<=ce){const k=box(c);if(k.size<8)break;if(k.type==='mvhd'){const o=c+k.hdr,v=u8[o];return v===1?Number(dv.getBigUint64(o+24))/dv.getUint32(o+20):dv.getUint32(o+16)/dv.getUint32(o+12)}c+=k.size}}p+=b.size}}catch(e){}return null}
+function decodeSEI(nal){let i=3;while(i<nal.length&&nal[i]===0x42)i++;if(i<=3||i+1>=nal.length||nal[i]!==0x69)return null;try{return pbDecode(stripEP(nal.subarray(i+1,nal.length-1)))}catch(e){return null}}
+function stripEP(a){const o=new Uint8Array(a.length);let n=0,z=0;for(let k=0;k<a.length;k++){const b=a[k];if(z>=2&&b===3){z=0;continue}o[n++]=b;z=b===0?z+1:0}return o.subarray(0,n)}
+function pbDecode(b){const dv=new DataView(b.buffer,b.byteOffset,b.byteLength);let i=0;const r={};const vint=()=>{let x=0,s=0,c;do{if(i>=b.length)throw 0;c=b[i++];x+=(c&0x7f)*2**s;s+=7}while(c&0x80&&s<70);return x};
+  while(i<b.length){const key=vint(),f=Math.floor(key/8),w=key&7;if(w===0)r[f]=vint();else if(w===1){r[f]=dv.getFloat64(i,true);i+=8}else if(w===5){r[f]=dv.getFloat32(i,true);i+=4}else if(w===2){i+=vint()}else throw 0}
+  return r}
+// field numbers: 2 gear, 4 speed m/s, 5 accel pedal, 6 steering deg, 7/8 blinker L/R, 9 brake, 10 autopilot, 11 lat, 12 lon, 13 heading, 14-16 accel xyz
+const GEAR=['P','D','R','N'],APN=['','FSD','오토스티어','TACC'];
+function teleFrom(fr,durEst){const n=fr?fr.length:0;const any=fr?fr.filter(Boolean).length:0;if(!n||!any)return{none:true,n};
+  const T={n,dur:durEst,spd:new Float32Array(n),acc:new Float32Array(n),str:new Float32Array(n),brk:new Uint8Array(n),bl:new Uint8Array(n),br:new Uint8Array(n),gear:new Uint8Array(n),ap:new Uint8Array(n),lat:new Float64Array(n),lon:new Float64Array(n),hdg:new Float32Array(n),ax:new Float32Array(n),ay:new Float32Array(n)};
+  let last={};fr.forEach((s,k)=>{s=s||last;last=s;T.spd[k]=s[4]||0;T.acc[k]=s[5]||0;T.str[k]=s[6]||0;T.bl[k]=s[7]?1:0;T.br[k]=s[8]?1:0;T.brk[k]=s[9]?1:0;T.gear[k]=s[2]||0;T.ap[k]=s[10]||0;T.lat[k]=s[11]||0;T.lon[k]=s[12]||0;T.hdg[k]=s[13]||0;T.ax[k]=s[14]||0;T.ay[k]=s[15]||0});return T}
+
+// ---- 파일 → 이벤트 ----
+const NAME = /(\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d)-(front|back|left_repeater|right_repeater|left_pillar|right_pillar)\.mp4$/i;
+async function load(list) {
+  const dir = new Map(); $('msg').textContent = '영상을 살펴보는 중…';
+  for (const { path, file } of list) { const p = path.split('/'), name = p.pop(), key = p.join('/'); let g = dir.get(key); if (!g) dir.set(key, g = { kind:/SentryClips/i.test(path) ? 'Sentry' : /SavedClips/i.test(path) ? 'Saved' : /RecentClips/i.test(path) ? 'Recent' : 'etc', clips:new Map() }); const m = name.match(NAME); if (m) { let c = g.clips.get(m[1]); if (!c) g.clips.set(m[1], c = { t:tms(m[1]), files:{} }); c.files[m[2].toLowerCase()] = file; } else if (/^event\.json$/i.test(name)) g.json = file; else if (/^thumb\.png$/i.test(name)) g.thumb = file; }
+  const out = [], mk = (g, clips, j) => { const trig = j?.timestamp ? tms(j.timestamp) : NaN; out.push({ kind:g.kind, clips, json:j, thumb:j ? g.thumb : null, start:clips[0].t, trig:isNaN(trig) ? null : trig, cams:KEYS.filter((k) => clips.some((c) => c.files[k])) }); };
+  for (const g of dir.values()) { const l = [...g.clips.values()].sort((a, b) => a.t - b.t); if (!l.length) continue; let j = null; try { if (g.json) j = JSON.parse(await g.json.text()); } catch {} if (g.kind === 'Sentry' || g.kind === 'Saved') { mk(g, l, j); continue; } let cur = []; for (const c of l) { if (cur.length && c.t - cur[cur.length - 1].t > 75000) { mk(g, cur, null); cur = []; } cur.push(c); } mk(g, cur, null); }   // 최근 폴더는 끊긴 곳에서 나눈다
+  if (!out.length) { $('msg').textContent = '테슬라캠 영상을 찾지 못했습니다. "2026-12-28_08-00-00-front.mp4" 같은 이름의 파일이 있는 폴더를 골라 주세요.'; return; }
+  evs = out.sort((a, b) => b.start - a.start); tele = new Map(); evs.filter((e) => e.turl).forEach((e) => URL.revokeObjectURL(e.turl)); open(evs[0]);
+}
+const pick = (e) => { load([...e.target.files].map((f) => ({ path:f.webkitRelativePath || f.name, file:f }))); e.target.value = ''; }; $('tcDir').onchange = pick; $('tcFiles').onchange = pick;
+addEventListener('dragover', (e) => e.preventDefault());
+addEventListener('drop', async (e) => { e.preventDefault(); const out = [], walk = async (x, p) => { if (x.isFile) out.push({ path:p + x.name, file:await new Promise((a, b) => x.file(a, b)) }); else if (x.isDirectory) { const r = x.createReader(); let l; do { l = await new Promise((a, b) => r.readEntries(a, b)); for (const y of l) await walk(y, p + x.name + '/'); } while (l.length); } }; const ents = [...e.dataTransfer.items].map((i) => i.webkitGetAsEntry?.()).filter(Boolean); for (const x of ents) await walk(x, ''); load(out); });
+function renderList() {
+  $('list').innerHTML = evs.map((e, i) => `<button class="it ${e === ev ? 'on' : ''}" data-i="${i}">${e.thumb ? `<img alt="" data-t="${i}">` : '<i></i>'}<span><b>${KIND[e.kind]} · ${new Date(e.start).toLocaleString('ko-KR', { month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit', hour12:false })}</b><small>${e.clips.length}분 · 카메라 ${e.cams.length}대${e.json ? ' · ' + esc(why(e.json.reason)) : ''}</small></span></button>`).join('');
+  $('list').querySelectorAll('[data-t]').forEach((m) => { const e = evs[+m.dataset.t]; m.src = e.turl ||= URL.createObjectURL(e.thumb); });
+}
+$('list').onclick = (e) => { const b = e.target.closest('[data-i]'); if (b) open(evs[+b.dataset.i]); };
+
+// ---- 맞춰 재생 ----
+const cs = (i) => (ev.clips[i].t - ev.start) / 1000, cd = (i) => ev.clips[i].dur || (ev.clips[i + 1] ? Math.min(65, Math.max(1, (ev.clips[i + 1].t - ev.clips[i].t) / 1000)) : 60), total = () => cs(ev.clips.length - 1) + cd(ev.clips.length - 1), lead = () => { const f = ev?.clips[ci]?.files; return f ? V(KEYS.find((k) => f[k] && !V(k).error) || KEYS.find((k) => f[k])) : null; }, pos = () => (ev && ci >= 0 ? cs(ci) + (lead()?.currentTime || 0) : 0);
+const best = (e) => (e.cams.some((c) => /pillar/.test(c)) ? '6' : e.cams.some((c) => /repeater/.test(c)) ? '4' : '2'), layout = (l) => { $('grid').dataset.l = l; $('l6').classList.toggle('on', l === '6'); $('l4').classList.toggle('on', l === '4'); };
+function open(e) { pause(); ev = e; ci = -1; finds = []; $('empty').hidden = true; $('play').hidden = false; layout(best(e)); renderList(); const at = e.trig ? Math.max(0, (e.trig - e.start) / 1000 - 8) : 0; seek(at, false); analyze(); parseAll(e); $('dp').hidden = false; }
+function loadClip(i, off, play) {
+  const c = ev.clips[i]; ci = i; urls.forEach((u) => URL.revokeObjectURL(u)); urls = [];
+  for (const k of KEYS) { const v = V(k), f = c.files[k]; v.parentElement.classList.toggle('none', !f); v.onloadedmetadata = v.onended = null; if (!f) { v.removeAttribute('src'); v.load(); continue; } const u = URL.createObjectURL(f); urls.push(u); v.src = u; v.onloadedmetadata = () => { if (v === lead()) c.dur = v.duration; v.currentTime = Math.min(off, Math.max(0, v.duration - .05)); v.playbackRate = rate; if (play) v.play().catch(() => {}); }; v.onended = () => { if (v !== lead()) return; if (ci < ev.clips.length - 1) loadClip(ci + 1, 0, true); else pause(); }; }
+  playing = !!play; btn();
+}
+function seek(t, play = playing) { t = Math.max(0, Math.min(t, total() - .05)); let i = 0; while (i < ev.clips.length - 1 && cs(i + 1) <= t + .001) i++; const off = t - cs(i); if (i !== ci) return loadClip(i, off, play); for (const k of KEYS) if (V(k).src) V(k).currentTime = off; if (play && !playing) start(); draw(); }
+const each = (f) => KEYS.forEach((k) => { if (V(k).src) f(V(k)); }), btn = () => { $('pp').textContent = playing ? '멈춤' : '재생'; }, start = () => { playing = true; each((v) => { v.playbackRate = rate; v.play().catch(() => {}); }); btn(); }; function pause() { playing = false; each((v) => v.pause()); btn(); }
+$('pp').onclick = () => (playing ? pause() : start()); $('b10').onclick = () => seek(pos() - 10); $('f10').onclick = () => seek(pos() + 10); $('bf').onclick = () => { pause(); seek(pos() - 1 / 36); }; $('ff').onclick = () => { pause(); seek(pos() + 1 / 36); }; $('rate').onchange = (e) => { rate = +e.target.value; each((v) => { v.playbackRate = rate; }); }; $('l6').onclick = () => layout('6'); $('l4').onclick = () => layout('4');
+$('grid').onclick = (e) => { const c = e.target.closest('.c'); if (!c) return; if ($('grid').dataset.l === '1') return layout(best(ev)); document.querySelectorAll('.c').forEach((x) => x.classList.toggle('big', x === c)); layout('1'); };
+addEventListener('keydown', (e) => { if (!ev || /SELECT|INPUT/.test(e.target.tagName)) return; if (e.key === ' ' && e.target.tagName !== 'BUTTON') { e.preventDefault(); $('pp').click(); } else if (e.key === 'ArrowRight') seek(pos() + 5); else if (e.key === 'ArrowLeft') seek(pos() - 5); });
+setInterval(() => { if (!ev || document.hidden) return; const m = lead(); if (m && m.readyState) for (const k of KEYS) { const v = V(k); if (v === m || !v.src || v.readyState < 1) continue; if (Math.abs(v.currentTime - m.currentTime) > (m.paused ? .03 : .25)) v.currentTime = m.currentTime; if (!m.paused && v.paused && !v.ended) v.play().catch(() => {}); } draw(); }, 100);
+$('snap').onclick = () => { const big = document.querySelector('.c.big video'), v = $('grid').dataset.l === '1' && big ? big : lead(); if (!v?.videoWidth) return; const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v, 0, 0); c.toBlob((b) => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `teslacam_${new Date(ev.start + pos() * 1000).toLocaleString('sv').replace(/\D/g, '-')}.png`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }); };
+
+// ---- 분석 ----
+async function parseAll(e) { for (const [i, c] of e.clips.entries()) { if (ev !== e) return; if (tele.has(c)) continue; const f = c.files.front || c.files.back || Object.values(c.files)[0]; try { const buf = await f.arrayBuffer(); c.dur ||= mp4Dur(buf) || null; tele.set(c, teleFrom(seiFrames(buf), c.dur || cd(i))); } catch { tele.set(c, { none:true }); } if (ev === e) analyze(); await new Promise((r) => setTimeout(r, 20)); } }
+function analyze() {
+  const F = []; let mv = 0, ma = 0, dist = 0, mov = 0, ap = 0, n = 0; if (ev.trig) F.push({ t:(ev.trig - ev.start) / 1000, n:why(ev.json.reason) || '이벤트', c:'--bad' });
+  ev.clips.forEach((c, i) => {
+    const T = tele.get(c); if (!T || T.none) return; n++; const dt = (c.dur || T.dur) / T.n, w = Math.max(1, Math.round(.5 / dt)), last = {}, push = (k, name, d, col) => { const t = cs(i) + k * dt; if (t - (last[name] ?? -9) > 2.5) F.push({ t, n:name, d, c:col }); last[name] = t; }, kmh = (k) => Math.round(T.spd[k] * 3.6);
+    for (let k = 0; k < T.n; k++) { const v = T.spd[k]; if (v > mv) { mv = v; ma = cs(i) + k * dt; } dist += v * dt; if (v > 1) { mov++; if (T.ap[k]) ap++; }
+      if (k >= w) { const a = (v - T.spd[k - w]) / (w * dt); if (a < -3.9 && T.spd[k - w] > 3) push(k, '급제동', `${kmh(k - w)} → ${kmh(k)}km/h`, '--bad'); else if (a > 3 && v > 2) push(k, '급가속', `${kmh(k - w)} → ${kmh(k)}km/h`, '--warn'); if (Math.abs(T.str[k] - T.str[k - w]) / (w * dt) > 250 && v > 8) push(k, '급조향', `${kmh(k)}km/h`, '--warn'); }
+      if (k && T.ap[k - 1] && !T.ap[k]) push(k, (APN[T.ap[k - 1]] || '주행보조') + ' 해제', `${kmh(k)}km/h${T.brk[k] ? ' · 브레이크' : ''}`, '--acc'); if (k && !T.ap[k - 1] && T.ap[k]) push(k, (APN[T.ap[k]] || '주행보조') + ' 켜짐', `${kmh(k)}km/h`, '--acc'); }
+  });
+  if (mv) F.push({ t:ma, n:'최고 속도', d:Math.round(mv * 3.6) + 'km/h', c:'--ok' }); finds = F.sort((a, b) => a.t - b.t); const all = ev.clips.every((c) => tele.has(c));
+  $('stat').hidden = false; $('stat').innerHTML = n ? `<span>최고 속도</span><b>${Math.round(mv * 3.6)}km/h</b><span>거리</span><b>${(dist / 1000).toFixed(2)}km</b><span>주행보조 사용</span><b>${mov ? Math.round(ap / mov * 100) : 0}%</b><span>급제동</span><b>${F.filter((x) => x.n === '급제동').length}번</b>${ev.json?.city ? `<span>위치</span><b>${esc(ev.json.city)}</b>` : ''}` : `<span style="grid-column:1/-1">${all ? '이 영상에는 주행 데이터가 없습니다. 소프트웨어 2025.44.25 이상에서 달리는 중에 찍힌 영상에만 들어 있습니다.' : '주행 데이터를 읽는 중…'}</span>`;
+  $('fh').hidden = !F.length; $('finds').innerHTML = F.slice(0, 200).map((f) => `<button class="f" data-t="${f.t}"><small>${dur(f.t)}</small><span><b style="color:var(${f.c})">${esc(f.n)}</b> <small>${esc(f.d || '')}</small></span></button>`).join('');
+}
+$('finds').onclick = (e) => { const b = e.target.closest('[data-t]'); if (b) seek(+b.dataset.t - 3, true); };
+const at = (t) => { let i = 0; while (i < ev.clips.length - 1 && cs(i + 1) <= t + .001) i++; const T = tele.get(ev.clips[i]); return !T || T.none ? null : [T, Math.max(0, Math.min(T.n - 1, Math.floor((t - cs(i)) / cd(i) * T.n)))]; };
+function draw() {
+  if (!ev || ci < 0) return; const t = pos(), tot = total(), c = $('tl'), d = devicePixelRatio || 1, W = c.clientWidth, H = c.clientHeight, g = c.getContext('2d'), S = getComputedStyle(document.documentElement), col = (n) => S.getPropertyValue(n); if (!W) return; if (c.width !== Math.round(W * d)) { c.width = Math.round(W * d); c.height = Math.round(H * d); } g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, W, H); const x = (s) => s / tot * W;
+  ev.clips.forEach((q, i) => { if (i) { g.fillStyle = col('--line'); g.fillRect(x(cs(i)), 0, 1, H); } const T = tele.get(q); if (!T || T.none) return; const st = Math.max(1, Math.floor(T.n / 300)); g.strokeStyle = col('--acc'); g.lineWidth = 2; g.beginPath(); for (let k = 0; k < T.n; k += st) g[k ? 'lineTo' : 'moveTo'](x(cs(i) + k / T.n * cd(i)), H - 5 - Math.min(1, T.spd[k] / 40) * (H - 14)); g.stroke(); });
+  for (const f of finds) { g.fillStyle = col(f.c); g.fillRect(x(f.t) - 1.5, 0, 3, H); } g.fillStyle = '#fff'; g.fillRect(x(t) - 1, 0, 2, H);
+  $('time').textContent = `${dur(t)} / ${dur(tot)} · ${new Date(ev.start + t * 1000).toLocaleTimeString('sv')}`; $('dp').href = '/#sim=' + Math.round(ev.start / 1000 + t);
+  const a = at(t); $('hud').hidden = !a; if (a) { const [T, k] = a; $('hud').innerHTML = `<span>${GEAR[T.gear[k]] || ''}</span><b>${Math.round(T.spd[k] * 3.6)}</b><span>km/h</span>${T.ap[k] ? `<span class="ap">${APN[T.ap[k]] || '주행보조'}</span>` : ''}${T.brk[k] ? '<span class="br">브레이크</span>' : ''}${T.bl[k] ? '<span>◀</span>' : ''}${T.br[k] ? '<span>▶</span>' : ''}<span>조향 ${Math.round(T.str[k])}°</span>`; }
+}
+const scrub = (e) => { const b = $('tl').getBoundingClientRect(); seek((e.clientX - b.left) / b.width * total()); }; $('tl').onpointerdown = (e) => { drag = true; $('tl').setPointerCapture(e.pointerId); scrub(e); }; $('tl').onpointermove = (e) => { if (drag) scrub(e); }; $('tl').onpointerup = () => { drag = false; };
+})();
+</script>
+</body>
+</html>

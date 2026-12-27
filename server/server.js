@@ -102,6 +102,7 @@ settings.onChange((s, prev) => {
 const resetTimer = control.watchResetAdmin(() => { const code = auth.resetAdmin(); log('관리자 초기화 — 새 설정 코드 발급', code); });
 
 // ---------- 실시간 상태 ----------
+let drive;   // 아래에서 만든다(주행 안내)
 const state = {
   agent: null, hello: null, phone: null, telemetry: null, lastSeen: 0,
   gps: { cam: null, phone: null }, camOnline: null, offlineTimer: null, offlineAlerted: false,
@@ -266,6 +267,7 @@ function onAgent(o, replay = false) {
     case 'gps': {
       const p = tracker.ingest(o, replay);
       if (!p || replay) return;
+      if (p.fix && (p.src === 'cam' || p.ts - (state.gps.cam?.fix ? state.gps.cam.ts : 0) >= 10)) { try { drive.step(p); } catch (e) { log('주행 안내 오류', e.message); } }
       // 뷰어에는 검증된 값으로(문자열 좌표 등이 지도 코드를 깨지 않게)
       o = { ...o, ts: p.ts, src: p.src, fix: !!p.fix, lat: p.lat, lon: p.lon, kmh: p.kmh, clip: p.clip };
       state.gps[p.src] = o;
@@ -492,7 +494,7 @@ const decode = (v) => { try { return decodeURIComponent(v); } catch { throw new 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const dayParam = (v) => { if (v == null || v === '') return null; if (!DAY_RE.test(v)) throw new HttpError(400, '날짜 형식(YYYY-MM-DD)'); return v; };
 
-const STATIC = { '/': 'index.html', '/index.html': 'index.html', '/login': 'login.html', '/setup': 'setup.html', '/app': 'app.html', '/manifest.webmanifest': 'manifest.webmanifest', '/icon.svg': 'icon.svg', '/sw.js': 'sw.js' };
+const STATIC = { '/': 'index.html', '/index.html': 'index.html', '/login': 'login.html', '/setup': 'setup.html', '/app': 'app.html', '/teslacam': 'teslacam.html', '/manifest.webmanifest': 'manifest.webmanifest', '/icon.svg': 'icon.svg', '/sw.js': 'sw.js' };
 // 외부 CDN 없이 서버가 직접 제공(차량 브라우저·사내망에서도 동작)
 const VENDOR = {
   'leaflet.js': require.resolve('leaflet/dist/leaflet.js'),
@@ -752,7 +754,7 @@ function accessLog(user, p) {
 
 // ---------- 라우터 ----------
 const { NEXT } = require('./src/routes/next');
-const routeCtx = () => ({ tesla, liveView, liveInfo, ent, syncRec, more, more2, highlight, guard, scene, frames, vision, telehist, track, tier, garage, PKG, accessLog, alerts, auth, body, cfg, clipGroups, control, dayParam, db, decode, env, evidence, extras, fs, handoffToken, hostOf, http, journal, json, kstDay, log, logs, media, mediamtx, now, num, ops, parseClip, path, pending, pipeline, pkgDetail, readJson, sendCmd, sendConfig, serveFile, settings, snaps, snapshot, sse, state, tunnel, uploading, wpush });
+const routeCtx = () => ({ tesla, drive, liveView, liveInfo, ent, syncRec, more, more2, highlight, guard, scene, frames, vision, telehist, track, tier, garage, PKG, accessLog, alerts, auth, body, cfg, clipGroups, control, dayParam, db, decode, env, evidence, extras, fs, handoffToken, hostOf, http, journal, json, kstDay, log, logs, media, mediamtx, now, num, ops, parseClip, path, pending, pipeline, pkgDetail, readJson, sendCmd, sendConfig, serveFile, settings, snaps, snapshot, sse, state, tunnel, uploading, wpush });
 let routes = [];
 const STATE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const server = http.createServer(async (req, res) => {
@@ -1123,6 +1125,8 @@ more2 = require('./src/more2').create({ db, env, cfg, log, alerts, vision, sendC
 auth.onLogin = (d) => more2.onLogin(d);
 scene.setHealthHook((ts, h) => more.onHealth(ts, h));
 Object.assign(guard, require('./src/guard').create({ cfg, log, alerts, frames, vision, scene, mediamtx, state, freeBytes: () => media.freeBytes() }));
+// 주행 안내·목적지·비서(테슬라픽 기능)
+drive = require('./src/drive').create({ db, env, cfg, log, broadcast, agentSend, track, tesla, chat: (...a) => scene.chat(...a), aiReady: () => !!(cfg().aiBaseUrl && cfg().aiModel) });
 // ---------- 주기 작업 ----------
 const safe = (name, f) => () => { try { f(); } catch (e) { log(`${name} 오류`, e.message); } };
 const timers = [
@@ -1147,6 +1151,7 @@ const timers = [
   setInterval(safe('서버 녹화 상태', () => syncRec()), 30e3),
   setInterval(safe('가용성 기록', () => { ent.availTick().catch(() => {}); }), 60e3),
   setInterval(safe('테슬라', () => { tesla.tick().catch((e) => log('테슬라 오류', e.message)); }), +(process.env.TESLA_TICK_MS || 30e3)),
+  setInterval(safe('주행 안내', () => { drive.tick().catch((e) => log('주행 안내 오류', e.message)); }), +(process.env.ROAD_TICK_MS || 30e3)),
   setInterval(safe('테슬라 이력 정리', () => tesla.prune()), 24 * 3600e3),
   setInterval(safe('감사 로그 정리', () => ent.auditPrune()), 6 * 3600e3),
   setTimeout(safe('정리', () => { media.retention(); db.maintain(); }), 10000),
@@ -1185,7 +1190,7 @@ process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
 
 server.on('error', (e) => { logErr('listen', e); process.exit(1); });
-routes = ['tesla', 'admin', 'features', 'live'].map((n) => require('./src/routes/' + n).create(routeCtx()));
+routes = ['road', 'tesla', 'admin', 'features', 'live'].map((n) => require('./src/routes/' + n).create(routeCtx()));
 server.listen(+env.PORT, () => {
   log(`대시픽 서버 v${PKG.version} :${env.PORT} (${cfg().publicUrl})`);
   if (auth.needsSetup()) log(`첫 실행: 웹에서 관리자 계정을 만드세요. 설정 코드 ${auth.setupCode()}`);

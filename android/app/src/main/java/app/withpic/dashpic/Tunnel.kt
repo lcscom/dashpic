@@ -68,6 +68,8 @@ class Tunnel(
     private val bufferTypes = setOf("gps", "clip", "cam", "logs", "diag", "crash")
     /** 연결될 때마다 실행(쌓인 오류 보고·최근 로그 전송 등) */
     var onConnected: (WebSocket) -> Unit = {}
+    /** 서버의 소리 안내(글, 급함) */
+    var onSay: (String, Boolean) -> Unit = { _, _ -> }
     val buffered: Int get() = synchronized(buffer) { buffer.size }
 
     private val allowedPorts = setOf(80, 554)
@@ -303,6 +305,7 @@ class Tunnel(
             when (o.optString("t")) {
                 "config" -> runCatching { applyConfig(o) }
                 "srvrec" -> Bus.set { it.copy(srv = ServiceLogic.SrvRec(o.optBoolean("on"), o.optBoolean("rear"), o.optInt("rec", -1), o.optInt("shot", -1), if (o.isNull("why")) "" else o.optString("why"), System.currentTimeMillis())) }
+                "say" -> runCatching { onSay(o.optString("text"), o.optBoolean("urgent")) }
                 "token" -> {   // 서버가 토큰을 교체: 저장하고 알린다 → 서버가 이전 토큰을 폐기하고 끊으면 새 토큰으로 다시 붙음(QR 다시 안 찍어도 됨)
                     val nt = o.optString("token")
                     if (Proto.validToken(nt)) {

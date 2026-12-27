@@ -161,6 +161,12 @@ const req = (m, p, o, ck = cookie) => new Promise((ok, no) => { const r = http.r
     assert.deepStrictEqual([an.park.sentryOn.pctDay, an.park.sentryOff.pctDay], [4, 0.4], JSON.stringify(an.park)); assert.strictEqual(an.charges.length, 20);
     assert.strictEqual(an.slow.length, 1); assert.strictEqual(an.slow[0].k, 'fl'); assert(an.tips.some((x) => x.includes('앞 왼쪽')));
     console.log('OK 분석(전비·기온·고도·방전·충전·용량·타이어 새는 바퀴)');
+    // 차 명령: 기본은 꺼짐 → 켜고 다시 로그인해야 권한이 생김, 위험한 것은 확인, 값은 무료 상한에 셈
+    r = await req('POST', '/api/tesla/cmd', { cmd: 'honk' }); assert(r.code === 400 && /켜/.test(r.j.error), r.t);
+    r = await req('POST', '/api/tesla/cfg', { cmd: true }); assert(r.j.cfg.cmd && !r.j.cmdReady); r = await req('POST', '/api/road/send', { lat: 37.5, lon: 127 }); assert(r.code === 400 && /다시 로그인/.test(r.j.error), r.t);
+    au = new URL((await req('GET', '/api/tesla/login')).h.location); assert(/vehicle_cmds/.test(au.searchParams.get('scope'))); r = await req('GET', '/api/tesla/callback?code=CODE1&state=' + au.searchParams.get('state')); assert.strictEqual(r.h.location, '/#tesla'); await sleep(300);
+    r = await req('POST', '/api/tesla/cmd', { cmd: 'unlock' }); assert(r.code === 400 && /확인/.test(r.j.error), r.t); { const u0 = (await req('GET', '/api/tesla')).j.use; r = await req('POST', '/api/road/send', { lat: 37.5, lon: 127 }); assert(r.j.ok, r.t); assert(S.calls.includes('POST /api/1/vehicles/' + VIN + '/command/navigation_gps_request')); const u1 = (await req('GET', '/api/tesla')).j; assert(u1.cmdReady && Math.abs(u1.use.cmdUsd - u0.cmdUsd - 0.001) < 1e-9, JSON.stringify(u1.use)); }
+    assert.strictEqual((await req('POST', '/api/road/send', { lat: 1, lon: 1 })).code, 400); console.log('OK 차 명령(권한·확인·요금)');
 
     const CHROME = process.env.CHROME || ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find((f) => fs.existsSync(f));
     if (CHROME) {

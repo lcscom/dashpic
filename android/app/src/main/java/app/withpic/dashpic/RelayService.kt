@@ -78,6 +78,7 @@ class RelayService : Service() {
         meter = DataMeter(this)
         LanShare.start(prefs) // 차 안 내부망 공유 (서버 설정이 켜면 열림)
         tunnel = Tunnel(prefs, links, meter, ::onCmd)
+        tunnel.onSay = { text, urgent -> Say.speak(this, text, urgent) }
         clips = ClipSync(this, prefs, api, links, meter) { tunnel.send(it) }
         features = Features(this, prefs, api, links, { clips }) { tunnel.send(it) }
         ble = BleWake(this, prefs, { links.cam != null }, { how -> Bus.log("블루투스로 Wi-Fi 켜기($how) → 대시캠 Wi-Fi 다시 찾기"); links.kick() }) { tunnel.send(it) }
@@ -230,6 +231,7 @@ class RelayService : Service() {
 
     override fun onDestroy() {
         LanShare.stop()
+        Say.stop(this)
         keys?.release(); keys = null
         if (started) Bus.set { it.copy(running = false, camLinked = false, cellLinked = false, tunnel = "끊김") }
         started = false

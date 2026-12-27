@@ -42,7 +42,7 @@ function drive(rows) {
   return { accel: ev((r) => r.la >= 3), brake: ev((r) => r.la <= -3), turn: ev((r) => Math.abs(r.lo) >= 4), pedal: p.length ? Math.round(p.reduce((a, x) => a + x, 0) / p.length) : null, grade: rows.some((r) => r.g != null) ? { up: Math.round(up), down: Math.round(down) } : null, secs: rows.length };
 }
 
-function analyze({ S, trips, gps, sec = () => [], now }) {
+function analyze({ S, trips, gps, sec = () => [], price = {}, now }) {
   S = S.filter((s) => s.ts && s.soc != null).sort((a, b) => a.ts - b.ts);
   const chg = charges(S);
   // 배터리 용량(kWh): 한 번 충전에서 15% 넘게 오른 구간의 (넣은 전력량 ÷ 오른 비율)
@@ -109,8 +109,13 @@ function analyze({ S, trips, gps, sec = () => [], now }) {
   const reg = list.filter((x) => x.regen > 0 && x.kwh > 0); if (reg.length >= 3) { const a = sum(reg, (x) => x.regen), b = sum(reg, (x) => x.kwh); tips.push(`회생 제동으로 ${r1(a)}kWh를 되찾았습니다(쓴 전기의 ${Math.round(a / (a + b) * 100)}%).`); }
   const dv = list.filter((x) => x.drv), dkm = sum(dv, (x) => x.km); if (dkm >= 50) tips.push(`100km에 급가속 ${r1(sum(dv, (x) => x.drv.accel) / dkm * 100)}번, 급제동 ${r1(sum(dv, (x) => x.drv.brake) / dkm * 100)}번.`);
   for (const x of slow) tips.push(`${x.name} 타이어가 다른 바퀴보다 ${Math.abs(x.psi)}psi 더 빠졌습니다. 펑크나 밸브를 확인해 보세요.`);
+  // 요금: 관리에 넣은 단가(원/kWh). 급속/완속/집을 나눠 충전비와 주행비를 낸다
+  const won = (c) => { const p = c.fast ? price.fast : c.home && price.home ? price.home : price.slow || price.home; return p && c.kwh ? Math.round(c.kwh * p) : null; };
+  for (const c of chg) { c.home = !!price.isHome?.(c); c.won = won(c); }
+  const paid = chg.filter((c) => c.won), wonKwh = paid.length ? sum(paid, (c) => c.won) / sum(paid, (c) => c.kwh) : price.slow || price.home || price.fast || null;
+  if (wonKwh) for (const x of list) if (x.kwh) x.won = Math.round(x.kwh * wonKwh);
   const hist = chg.map(({ pts, ...c }) => ({ ...c, min: Math.round((c.end - c.start) / 60) })).reverse();
   return { samples: S.length, from: S[0]?.ts || null, to: S[S.length - 1]?.ts || null, pack, full, eff, tips, trips: list.reverse(), byTemp: tb, bySpeed: sb, park, charges: hist, health, nominal: nominal || null, tires: td, slow,
-    totals: { km: Math.round(sum(list, (x) => x.km)), trips: list.length, kwh: r1(sum(hist, (c) => c.kwh || 0)), climb: sum(list, (x) => x.climb?.up || 0) }, now };
+    totals: { km: Math.round(sum(list, (x) => x.km)), trips: list.length, kwh: r1(sum(hist, (c) => c.kwh || 0)), climb: sum(list, (x) => x.climb?.up || 0), won: paid.length ? sum(paid, (c) => c.won) : null, wonKm: wonKwh && list.some((x) => x.won) ? Math.round(sum(list, (x) => x.won || 0) / sum(list.filter((x) => x.won), (x) => x.km)) : null }, now };
 }
 module.exports = { analyze, climb, charges };

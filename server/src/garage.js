@@ -111,7 +111,7 @@ function trusted(req, env) {
 }
 
 /** 차 허브 쪽: HTML 안 절대 경로를 /car/<id>/ 아래로(관문 아래에서 열리므로) */
-const PREFIXES = 'api|clips|posters|hls|webrtc|snaps|highlights|timelapse|share|p|car|app|invite|family|vendor|icon\\.svg';
+const PREFIXES = 'api|clips|posters|hls|webrtc|snaps|highlights|timelapse|share|p|car|app|invite|family|vendor|icon\\.svg|teslacam';
 function rewriteHtml(html, base) {
   if (!base) return html;
   // '/' 하나짜리는 데이터로도 쓰이므로(split('/') 등) 건드리지 않는다

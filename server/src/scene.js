@@ -350,7 +350,7 @@ function create({ db, env, cfg, log, frames, alerts = null, broadcast = () => {}
     for (const e of db.prepare('SELECT start, objects FROM fevents WHERE noise = 0 AND start >= ? AND start < ?').all(a, a + 86400)) { const o = out[Math.floor((e.start - a) / 3600)]; o.events++; if ((e.objects || '').includes('person')) o.people++; }
     return out;
   }
-  return { setHealthHook: (f) => { healthHook = f; }, driveTick, driveLog, search, hourly, masks, enqueue, next, done, confirm, events, describe, daily, tick, timelapse, retention, motionRange, stats, chat, aiOn };
+  return { chat, setHealthHook: (f) => { healthHook = f; }, driveTick, driveLog, search, hourly, masks, enqueue, next, done, confirm, events, describe, daily, tick, timelapse, retention, motionRange, stats, chat, aiOn };
 }
 
 module.exports = { create, LABEL_KO };

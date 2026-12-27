@@ -102,6 +102,9 @@ const DEFAULTS = {
   tierType: 'none', tierAfterDays: 30, tierDir: '', tierS3Prefix: 'dashpic-clips', tierCacheGb: 5,
   liveMode: 'auto',       // 라이브: auto(WebRTC 시도 → 안 되면 저지연 HLS) | hls | webrtc
   webrtcHosts: '',        // WebRTC 후보 주소(쉼표): 서버의 내부망 IP, 포트 포워딩 시 공인 IP   // 4차 4 사고 후 비상 연락(받는 사람이 직접 구독하는 ntfy 주제)
+  // 주행 안내(단속·구간단속·목적지·날씨·비서) — src/drive.js
+  roadOn: true, roadAlertDist: 600, roadMargin: 5, roadVoicePhone: false, roadBrief: true, roadLimitOsm: true, dataGoKey: '', tmapKey: '', itsKey: '', assistNews: '테슬라',
+  priceHome: 0, priceSlow: 0, priceFast: 0,   // 충전 단가(원/kWh, 0 = 요금 계산 안 함)
   // 업데이트
   autoUpdate: true,
   updateBranch: 'server-stable',   // CI(서버 통합 테스트)를 통과한 커밋만 올라오는 브랜치. 없으면 에이전트가 main으로
@@ -298,6 +301,10 @@ function validate(s) {
     backupKeep: int(s.backupKeep, 0, 365, '백업 보관 개수'), backupHour: int(s.backupHour, 0, 23, '백업 시각'), diskAlertPct: int(s.diskAlertPct, 50, 99, '디스크 경보(%)'),
     sosNtfyUrl: url(s.sosNtfyUrl, '비상 연락 ntfy 주소'), sosNtfyToken: String(s.sosNtfyToken || '').trim(), sosWebhookUrl: url(s.sosWebhookUrl, '비상 연락 웹훅'),
     autoUpdate: !!s.autoUpdate,
+    roadOn: s.roadOn !== false, roadVoicePhone: !!s.roadVoicePhone, roadBrief: s.roadBrief !== false, roadLimitOsm: s.roadLimitOsm !== false,
+    roadAlertDist: int(s.roadAlertDist ?? 600, 200, 2000, '단속 안내 거리(m)'), roadMargin: int(s.roadMargin ?? 5, 0, 30, '과속 여유(km/h)'),
+    ...Object.fromEntries([['dataGoKey', '공공데이터 인증키'], ['tmapKey', 'TMAP 앱 키'], ['itsKey', 'ITS 인증키']].map(([k, n]) => { const v = String(s[k] ?? '').trim(); if (v && !/^[\x21-\x7e]{10,300}$/.test(v)) throw new Error(n + ' 형식 오류'); return [k, v]; })),
+    assistNews: String(s.assistNews ?? '테슬라').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 40), priceHome: int(s.priceHome ?? 0, 0, 2000, '집 충전 단가'), priceSlow: int(s.priceSlow ?? 0, 0, 2000, '완속 단가'), priceFast: int(s.priceFast ?? 0, 0, 2000, '급속 단가'),
     updateBranch: /^[\w./-]{1,60}$/.test(s.updateBranch || '') ? s.updateBranch : 'server-stable',
   };
 }

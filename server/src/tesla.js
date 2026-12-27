@@ -1,6 +1,6 @@
 'use strict';
 // 테슬라 연동(공식 Fleet API, 읽기 전용): 배터리·주행가능거리·문·잠금·타이어·온도·충전·위치·소프트웨어… 와 정비·보증·충전 이력까지.
-//   - 앱 키(Client ID/Secret)와 토큰은 DB(kv 'tesla')에만 두고 화면·로그로 내보내지 않는다. 차를 움직이거나 여는 명령은 없다(권한도 요청하지 않음).
+//   - 앱 키(Client ID/Secret)와 토큰은 DB(kv 'tesla')에만 두고 화면·로그로 내보내지 않는다. 차 명령(잠금·공조…)은 관리에서 켰을 때만 권한을 요청하고 쓴다(src/tesla-cmd.js).
 //   - 요금: 조회 한 번 약 $0.002, 달마다 $10 할인 → 하루 상한(dailyMax)으로 막는다. 5xx 는 세지 않는다.
 //   - 자는 차는 깨우지 않는다: 주차 중엔 한 시간에 한 번 '깨어 있는지'만 보고, 깨어 있을 때만 상세를 읽는다.
 //   - 돈이 나가지 않게: 조회와 스트리밍을 합친 달 비용이 capUsd(기본 $8, 최대 $10=달 할인)에 닿으면 모두 멈춘다.
@@ -110,7 +110,7 @@ function create({ db, env, cfg, log, alerts, broadcast, telehist, driving = () =
   const wipe = () => { db.kv.set('teslaData', {}); db.exec('DELETE FROM tesla_hist; DELETE FROM tesla_sig;'); sigLast = null; };
   const get = () => db.kv.get('tesla') || {};
   const put = (o) => { const n = { ...get(), ...o }; db.kv.set('tesla', n); return n; };
-  const conf = () => ({ on: true, driveSec: 60, dailyMax: 150, alert: true, capUsd: 8, ...(db.kv.get('teslaCfg') || {}) });
+  const conf = () => ({ on: true, driveSec: 60, dailyMax: 150, alert: true, cmd: false, capUsd: 8, ...(db.kv.get('teslaCfg') || {}) });
   const store = () => db.kv.get('teslaData') || {};
   const save = (o) => db.kv.set('teslaData', { ...store(), ...o });
   let backoff = 0, lastTry = 0, lastMove = 0, pendingStop = false, busy = null, refreshing = null, exBusy = null;
@@ -132,9 +132,9 @@ function create({ db, env, cfg, log, alerts, broadcast, telehist, driving = () =
   const kst = () => new Date((now() + 9 * H) * 1000).toISOString();
   function usage() {
     const t = kst(), day = t.slice(0, 10), month = t.slice(0, 7), u = db.kv.get('teslaUse') || {};
-    return { day, month, today: u.day === day ? u.today : 0, total: u.month === month ? u.total : 0, sigToday: u.day === day ? u.sigToday || 0 : 0, sig: u.month === month ? u.sig || 0 : 0 };
+    return { day, month, today: u.day === day ? u.today : 0, total: u.month === month ? u.total : 0, sigToday: u.day === day ? u.sigToday || 0 : 0, sig: u.month === month ? u.sig || 0 : 0, cmdUsd: u.month === month ? u.cmdUsd || 0 : 0 };
   }
-  const cost = () => { const u = usage(); return { ...u, usd: Math.round((u.total * 0.002 + u.sig / 150000) * 1000) / 1000 }; };
+  const cost = () => { const u = usage(); return { ...u, usd: Math.round((u.total * 0.002 + u.sig / 150000 + u.cmdUsd) * 1000) / 1000 }; };
   const daysLeft = () => { const d = new Date((now() + 9 * H) * 1000); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate() - d.getUTCDate() + 1; };
   /** 오늘 써도 되는 돈: 남은 무료 한도를 남은 날로 나눔 */
   const dayShare = () => Math.max(0, conf().capUsd - cost().usd + usage().today * 0.002 + usage().sigToday / 150000) / daysLeft();
@@ -183,23 +183,23 @@ function create({ db, env, cfg, log, alerts, broadcast, telehist, driving = () =
     if (!r.ok) { const j = await r.json().catch(() => ({})); throw new TeslaError(`도메인 등록 실패 (${r.status}): ${String(j.error_description || j.error || '').slice(0, 160)} — 개발자 앱의 Allowed Origin 이 ${u.origin} 인지 확인하세요`, r.status, 'register'); }
     put({ registered: now(), domain: u.domain }); log('테슬라 도메인 등록', u.domain);
   }
-  async function call(path, { method = 'GET', body, manual = false, free = false, tried = {} } = {}) {
+  async function call(path, { method = 'GET', body, manual = false, free = false, price = 0, tried = {} } = {}) {
     let t = get();
     if (!t.refresh && !t.access) throw new TeslaError('테슬라에 로그인하지 않았습니다', 401, 'login');
     if (t.needLogin) throw new TeslaError('테슬라에 다시 로그인해 주세요', 401, 'login');
     if (now() < backoff) throw new TeslaError(`테슬라가 잠시 쉬라고 합니다 — ${Math.ceil((backoff - now()) / 60)}분 뒤 다시`, 429, 'rate');
     const use = usage(), max = dayMax();
     if (!free && cost().usd >= conf().capUsd) throw new TeslaError(`이번 달 무료 상한($${conf().capUsd})에 닿아 멈췄습니다. 다음 달에 저절로 다시 읽습니다`, 0, 'budget');
-    if (!free && use.today >= (manual ? max : Math.floor(max * 0.85))) throw new TeslaError(`오늘 조회 한도(${max}번)에 닿았습니다. 내일 이어서 읽습니다`, 0, 'budget');
+    if (!free && !price && use.today >= (manual ? max : Math.floor(max * 0.85))) throw new TeslaError(`오늘 조회 한도(${max}번)에 닿았습니다. 내일 이어서 읽습니다`, 0, 'budget');
     if (!t.access || t.exp - now() < 120) t = await refresh();
     const base = t.base || env.TESLA_API || NA;
     let r; try { r = await fetch(base + path, { method, headers: { authorization: 'Bearer ' + t.access, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(30000) }); }
     catch { throw new TeslaError('테슬라 서버에 닿지 않습니다', 0, 'net'); }
-    if (r.status < 500) count();
+    if (r.status < 500) { if (price) { const u = usage(); u.cmdUsd = Math.round((u.cmdUsd + price) * 1e4) / 1e4; db.kv.set('teslaUse', u); } else count(); }
     const text = await r.text(); let j = {}; try { j = JSON.parse(text); } catch {}
     if (r.ok) return j;
     const msg = [j.error, j.error_description].filter((x) => typeof x === 'string').join(' ');
-    const again = (k) => call(path, { method, body, manual, free, tried: { ...tried, [k]: 1 } });
+    const again = (k) => call(path, { method, body, manual, free, price, tried: { ...tried, [k]: 1 } });
     if (r.status === 401 && /mobile_access_disabled/.test(msg)) throw new TeslaError('차의 "모바일 접근 허용"이 꺼져 있습니다(차 화면 → 안전)', 401, 'mobile');
     if (r.status === 401 && !tried.auth) { await refresh(); return again('auth'); }
     if (r.status === 412 && /regist/i.test(msg) && !tried.reg) { await register(base); return again('reg'); }
@@ -232,7 +232,7 @@ function create({ db, env, cfg, log, alerts, broadcast, telehist, driving = () =
     const t = get(); if (!t.clientId) throw new Error('먼저 Client ID 와 Secret 을 저장하세요');
     const state = crypto.randomBytes(24).toString('base64url');
     db.kv.set('teslaState', { state, user, exp: now() + 900 });
-    return AUTH + '/authorize?' + new URLSearchParams({ response_type: 'code', client_id: t.clientId, redirect_uri: urls().redirect, scope: SCOPES.join(' '), state, locale: 'ko-KR', prompt: 'login', prompt_missing_scopes: 'true' });
+    return AUTH + '/authorize?' + new URLSearchParams({ response_type: 'code', client_id: t.clientId, redirect_uri: urls().redirect, scope: scopes().join(' '), state, locale: 'ko-KR', prompt: 'login', prompt_missing_scopes: 'true' });
   }
   async function callback(q, user) {
     const s = db.kv.get('teslaState'); db.kv.set('teslaState', null);
@@ -241,7 +241,7 @@ function create({ db, env, cfg, log, alerts, broadcast, telehist, driving = () =
     if (q.get('error')) throw new Error(q.get('error') === 'access_denied' ? '테슬라 화면에서 허용하지 않았습니다' : '테슬라가 로그인을 거절했습니다: ' + String(q.get('error')).slice(0, 80));
     const t = get();
     saveTokens(await post(TOKEN, { grant_type: 'authorization_code', client_id: t.clientId, client_secret: t.clientSecret, code: String(q.get('code') || ''), audience: t.base || env.TESLA_API || NA, redirect_uri: urls().redirect }));
-    put({ noLoc: false, err: null }); backoff = 0;
+    put({ noLoc: false, err: null, cmdGranted: conf().cmd }); backoff = 0;
     log('테슬라 로그인 완료');
     await pickCar();
   }
@@ -321,6 +321,17 @@ function create({ db, env, cfg, log, alerts, broadcast, telehist, driving = () =
     })();
     return busy;
   }
+  // ---------- 차 명령 ----------
+  const scopes = () => (conf().cmd ? [...SCOPES, 'vehicle_cmds'] : SCOPES);
+  const cmds = require('./tesla-cmd'), cmd = cmds.create({ call, log, vin: () => get().vin, privateKey: () => { publicKey(); return db.kv.get('teslaKey').privateKey; } });
+  function mayCommand() { if (!linked()) throw new Error('먼저 테슬라로 로그인하세요'); if (!conf().cmd) throw new Error('관리 → 테슬라 연동에서 "차 명령"을 켜 주세요'); if (!get().cmdGranted) throw new Error('차 명령 권한이 아직 없습니다. 관리 → 테슬라 연동에서 다시 로그인하세요'); }
+  async function command(id, arg, confirmed) {
+    const c = cmds.CMDS[id]; if (id !== 'wake' && !c) throw new Error('모르는 명령입니다'); mayCommand();
+    const s = mem || store().sum; if (c?.park && (driving() || (s && ['D', 'R', 'N'].includes(s.shift) && now() - s.ts < 900))) throw new Error('달리는 중에는 할 수 없습니다');
+    if (c?.risk && !confirmed) throw new Error('한 번 더 확인이 필요합니다'); await registerDomain();
+    if (id === 'wake') await cmd.wake(); else await cmd.run(id, arg); log('테슬라 명령', id); if (!stream.active()) setTimeout(() => read(true), 4000).unref?.(); return { name: c?.name || '깨우기' };
+  }
+  async function navigate(lat, lon) { mayCommand(); if (!(lat > 32 && lat < 39.5 && lon > 124 && lon < 132)) throw new Error('목적지 좌표가 올바르지 않습니다'); await registerDomain(); await cmd.navigate(lat, lon); }
   // ---------- 스트리밍에서 온 값 ----------
   let mem = null, memAt = 0, histAt = 0, sentAt = 0;
   const push = (nowait) => { if (!nowait && Date.now() - sentAt < 3000) return; sentAt = Date.now(); broadcast({ t: 'tesla' }); };
@@ -395,7 +406,7 @@ function create({ db, env, cfg, log, alerts, broadcast, telehist, driving = () =
   function view() {
     const t = get(), s = store();
     return { ...urls(), configured: !!t.clientId, clientId: t.clientId || '', linked: linked(), needLogin: !!t.needLogin, cars: t.cars || [], vin: t.vin || null, noLoc: !!t.noLoc, err: t.err || null, registered: t.registered || null,
-      sum: mem || s.sum || null, src: s.src || null, state: s.state || null, cfg: conf(), use: { ...usage(), max: dayMax(), usd: cost().usd }, stream: stream.view(), nextSec: linked() && conf().on ? Math.max(0, lastTry + interval() - now()) : null, scopes: SCOPES };
+      sum: mem || s.sum || null, src: s.src || null, state: s.state || null, cfg: conf(), use: { ...usage(), max: dayMax(), usd: cost().usd }, stream: stream.view(), nextSec: linked() && conf().on ? Math.max(0, lastTry + interval() - now()) : null, scopes: scopes(), cmdReady: linked() && conf().cmd && !!t.cmdGranted, cmds: Object.entries(cmds.CMDS).map(([id, c]) => ({ id, name: c.name, risk: !!c.risk, arg: c.arg || null })) };
   }
   async function all(force) {
     let ex = null, error = null;
@@ -406,17 +417,18 @@ function create({ db, env, cfg, log, alerts, broadcast, telehist, driving = () =
   const hist = (days) => db.prepare('SELECT ts, soc, range_km, odo_km, in_c, out_c, tires FROM tesla_hist WHERE ts >= ? ORDER BY ts LIMIT 20000').all(now() - days * D);
   function setCfg(o) {
     const c = conf(), n = (v, lo, hi, d) => { const x = Math.round(+v); return Number.isFinite(x) && x >= lo && x <= hi ? x : d; };
-    db.kv.set('teslaCfg', { on: o.on === undefined ? c.on : !!o.on, alert: o.alert === undefined ? c.alert : !!o.alert, driveSec: n(o.driveSec, 60, 1800, c.driveSec), dailyMax: n(o.dailyMax, 20, 2000, c.dailyMax), capUsd: Math.min(10, Math.max(1, Math.round((+o.capUsd || c.capUsd) * 10) / 10)) });
+    db.kv.set('teslaCfg', { on: o.on === undefined ? c.on : !!o.on, alert: o.alert === undefined ? c.alert : !!o.alert, cmd: o.cmd === undefined ? c.cmd : !!o.cmd, driveSec: n(o.driveSec, 60, 1800, c.driveSec), dailyMax: n(o.dailyMax, 20, 2000, c.dailyMax), capUsd: Math.min(10, Math.max(1, Math.round((+o.capUsd || c.capUsd) * 10) / 10)) });
   }
   function prune() { const t = now() - (cfg().retainDaysGps || 730) * D; db.prepare('DELETE FROM tesla_hist WHERE ts < ?').run(t); stream.prune(Math.max(t, now() - 365 * D)); db.prepare('DELETE FROM tesla_sig WHERE ts < ? AND (k, ts) NOT IN (SELECT k, MAX(ts) FROM tesla_sig GROUP BY k)').run(t); }
   function analysis(days) {
     const from = now() - days * D;
     const S = db.prepare('SELECT j FROM tesla_hist WHERE ts >= ? AND j IS NOT NULL ORDER BY ts LIMIT 100000').all(from).map((r) => JSON.parse(r.j));
+    const homes = db.prepare('SELECT name, lat, lon, radius_m FROM geofences').all().filter((g) => /집|home/i.test(g.name));
     const gps = db.prepare('SELECT ts, kmh, alt FROM gps WHERE fix = 1 AND ts BETWEEN ? AND ? ORDER BY ts');
-    return require('./tesla-an').analyze({ S, now: now(), trips: S.length ? db.prepare('SELECT * FROM trips WHERE start_ts >= ? AND dist_m >= 1000 ORDER BY start_ts DESC LIMIT 300').all(Math.max(from, S[0].ts - 3600)).reverse() : [], gps: (a, b) => gps.all(a, b), sec: (a, b) => stream.range(a, b) });
+    return require('./tesla-an').analyze({ S, now: now(), trips: S.length ? db.prepare('SELECT * FROM trips WHERE start_ts >= ? AND dist_m >= 1000 ORDER BY start_ts DESC LIMIT 300').all(Math.max(from, S[0].ts - 3600)).reverse() : [], gps: (a, b) => gps.all(a, b), sec: (a, b) => stream.range(a, b), price: { fast: cfg().priceFast || 0, slow: cfg().priceSlow || 0, home: cfg().priceHome || 0, isHome: (c) => c.lat != null && homes.some((g) => haversine(g, c) <= g.radius_m) } });
   }
   const signal = (k, days) => db.prepare('SELECT ts, v FROM (SELECT ts, v FROM tesla_sig WHERE k = ? AND ts >= ? ORDER BY ts DESC LIMIT 3000) ORDER BY ts').all(k, now() - days * D).map((r) => [r.ts, r.v]);
-  return { publicKey, setApp, loginUrl, callback, selectCar, unlink, read, tick, view, all, hist, setCfg, prune, analysis, signal, stream, call, PUBKEY_PATH };
+  return { publicKey, setApp, loginUrl, callback, selectCar, unlink, read, tick, view, all, hist, setCfg, prune, analysis, signal, stream, command, navigate, call, PUBKEY_PATH };
 }
 
 module.exports = { create, summarize, scrub, PUBKEY_PATH };

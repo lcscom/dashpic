@@ -136,6 +136,11 @@ A810은 Novatek NT98529 기반이고, 공개 자료만으로는 아래 항목이
 | `GET /api/near?lat&lon&r&days` | 세션 | 그 장소를 지난 시간과 당시 클립 |
 | `GET /api/push/key` · `POST /api/push/subscribe` `/api/push/unsubscribe` `/api/push/test` · `GET /sw.js` | 세션(sw.js는 없음) | 브라우저 웹 푸시 |
 | `GET /hls/{cam,cam2}/index.m3u8` · `POST/PATCH/DELETE /webrtc/{cam,cam2}/whep` | 세션 | 라이브(저지연 HLS · WebRTC 신호) |
+| `GET /car` · `GET /teslacam` | 세션 | 차 화면(속도·단속·구간 평균·경로·카메라·비서·HUD) · 테슬라캠 분석(영상은 브라우저 안에서만 읽음) |
+| `GET /api/road` `/api/road/search` `/api/road/passes` `/api/road/charge` · `POST /api/road/{go,cancel,send,refresh,import,spot,hide,say}` | 세션(바꾸기는 관리자) | 주행 안내 |
+| `GET/POST /api/assist` · `POST /api/assist/buttons` · `POST /api/tesla/cmd` | 관리자 | 비서 · 테슬라 차 명령 |
+
+**주행 안내(테슬라픽 기능)**: 서버가 폰·대시캠 GPS로 단속·구간단속·경로를 한 번 계산해 차 화면·웹·폰 소리가 같은 안내를 씁니다. 단속 자료는 관리 → 주행 안내에 공공데이터포털 인증키를 넣거나 CSV를 넣고, 목적지 찾기는 TMAP 앱 키를 넣습니다. 키가 없으면 OpenStreetMap 단속만 씁니다. 엔진은 `src/road.js`, 서비스는 `src/drive.js`, 차 명령 서명은 `src/tesla-cmd.js`입니다.
 
 ## 4-1. 외부 앱 연동 (내부망) — 다른 앱이 전방·후방 라이브를 가져가기
 

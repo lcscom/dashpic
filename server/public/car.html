@@ -2,77 +2,175 @@
 <html lang="ko" data-theme="dark">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#0a0d12">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d10">
 <meta name="color-scheme" content="dark light">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg">
-<title>대시픽 · 차량 화면</title>
-<script>try{var p=localStorage.getItem('dp.theme');var l=p==='light'||(p!=='dark'&&window.matchMedia&&matchMedia('(prefers-color-scheme: light)').matches);document.documentElement.setAttribute('data-theme',l?'light':'dark');}catch(e){}</script>
+<link rel="stylesheet" href="/vendor/leaflet.css">
+<title>대시픽 · 차 화면</title>
 <style>
-  :root { color-scheme:dark; --bg:#0a0d12; --s1:#11151c; --s2:#0d1117; --line:#20262f; --line-2:#2c3441; --tx:#e9eef5; --mut:#8691a2; --acc:#3b8bff; --bad:#ff6470; --warn:#f6b94a; }
-  :root[data-theme=light] { color-scheme:light; --bg:#f2f4f8; --s1:#fff; --s2:#f7f9fc; --line:#e1e6ed; --line-2:#cfd7e2; --tx:#0f1722; --mut:#5c687a; --acc:#1d6bf5; --bad:#d02c39; --warn:#a76800; }
-  * { box-sizing:border-box; }
-  body { margin:0; min-height:100vh; display:grid; place-items:center; padding:20px; background:radial-gradient(ellipse at top, rgba(59,139,255,.10), transparent 60%), var(--bg); color:var(--tx);
-         font:15px/1.55 system-ui, -apple-system, "Segoe UI", "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif; }
-  .card { width:min(400px, 100%); background:var(--s1); border:1px solid var(--line); padding:32px 28px; border-radius:20px; display:grid; gap:14px; box-shadow:0 20px 60px rgba(0,0,0,.18); }
-  h1 { margin:0 0 4px; font-size:22px; font-weight:750; letter-spacing:-.02em; display:flex; gap:11px; align-items:center; }
-  h1 img { border-radius:9px; }
-  p, .mut { margin:0; color:var(--mut); font-size:13.5px; }
-  label { font-size:13px; font-weight:600; color:var(--tx); margin-bottom:-6px; }
-  input { width:100%; min-height:48px; background:var(--s2); color:var(--tx); border:1px solid var(--line-2); border-radius:12px; padding:0 14px; font:inherit; }
-  input:focus-visible { outline:none; border-color:var(--acc); box-shadow:0 0 0 3px rgba(59,139,255,.35); }
-  input.code { letter-spacing:8px; font-size:22px; text-align:center; font-variant-numeric:tabular-nums; }
-  button, a.btn { display:block; width:100%; min-height:50px; background:var(--acc); color:#fff; border:0; border-radius:12px; padding:0 14px; font:inherit; font-weight:700; font-size:15.5px; cursor:pointer; text-align:center; text-decoration:none; line-height:50px; }
-  button:focus-visible, a.btn:focus-visible { outline:none; box-shadow:0 0 0 3px rgba(59,139,255,.5); }
-  .err { color:var(--bad); font-size:13px; font-weight:600; min-height:1em; }
-  .err:empty { display:none; }
-  code { font-family:ui-monospace, Menlo, Consolas, monospace; background:var(--s2); border:1px solid var(--line); padding:1px 6px; border-radius:6px; font-size:12.5px; }
-  @media (prefers-reduced-motion:reduce) { * { transition:none !important; } }
-</style>
-<style>
-  body { place-items:stretch; padding:24px; } main { display:grid; gap:18px; max-width:1400px; margin:0 auto; width:100%; }
-  .st { display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:14px; }
-  .s { background:var(--s1); border:1px solid var(--line); border-radius:20px; padding:20px 22px; font-size:22px; font-weight:700; display:flex; gap:14px; align-items:center; }
-  .s i { width:20px; height:20px; border-radius:50%; background:var(--mut); flex:none; } .s i.ok { background:#3ddc97; } .s i.bad { background:var(--bad); } .s i.warn { background:var(--warn); }
-  .s small { display:block; font-size:15px; color:var(--mut); font-weight:500; }
-  .big { display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:18px; }
-  .big button { min-height:150px; font-size:32px; border-radius:24px; line-height:1.2; }
-  .big button.red { background:#e5484d; } .big button.gray { background:var(--s1); color:var(--tx); border:1px solid var(--line-2); }
-  #msg { font-size:20px; min-height:1.5em; text-align:center; color:var(--mut); }
+  :root { --bg:#0b0d10; --s1:#15181d; --s2:#1e2228; --line:#2a2f37; --tx:#f1f3f6; --mut:#98a1ae; --acc:#4a94ff; --ok:#35cf8b; --warn:#ffb83d; --bad:#ff5a62; --map:#1a1d22; }
+  :root[data-theme=light] { --bg:#eef0f3; --s1:#fff; --s2:#f1f3f6; --line:#dde1e7; --tx:#12161c; --mut:#5d6674; --acc:#1766e0; --ok:#0d8a55; --warn:#a56300; --bad:#cf2630; --map:#dfe3e8; }
+  * { box-sizing:border-box; } [hidden] { display:none !important; }
+  html, body { height:100%; margin:0; }
+  body { background:var(--bg); color:var(--tx); font:17px/1.4 system-ui, -apple-system, "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif; font-variant-numeric:tabular-nums; -webkit-tap-highlight-color:transparent; }
+  button, input, select, a.b { font:inherit; color:inherit; } button, a.b { min-height:56px; border:0; border-radius:14px; background:var(--s2); padding:0 18px; font-weight:650; cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; justify-content:center; gap:8px; }
+  button:focus-visible, a.b:focus-visible, input:focus-visible { outline:3px solid var(--acc); outline-offset:2px; } button:disabled { opacity:.45; } button.pri { background:var(--acc); color:#fff; } button.red { background:var(--bad); color:#fff; } button.on { background:var(--acc); color:#fff; }
+  input { width:100%; min-height:56px; border-radius:14px; border:1px solid var(--line); background:var(--s2); padding:0 16px; }
+  .mut { color:var(--mut); } small { font-size:15px; }
+  #app { height:100%; display:grid; gap:12px; padding:12px; padding-bottom:max(12px, env(safe-area-inset-bottom)); grid-template:"l m" minmax(0, 1fr) "b b" auto / minmax(300px, 36%) minmax(0, 1fr); }
+  .box { background:var(--s1); border-radius:20px; }
+  #left { grid-area:l; display:flex; flex-direction:column; gap:12px; min-height:0; overflow:auto; }
+  #drive { padding:16px 20px 18px; display:grid; grid-template-columns:1fr auto; align-items:center; }
+  #spd { font-size:clamp(96px, 13vw, 168px); line-height:.92; font-weight:700; letter-spacing:-.05em; } #spd.over { color:var(--bad); } #drive .u { font-size:18px; color:var(--mut); }
+  #lim { width:104px; height:104px; border-radius:50%; background:#fff; border:11px solid #d9232e; color:#111; display:grid; place-items:center; font-size:42px; font-weight:750; letter-spacing:-.03em; } .limw { display:grid; justify-items:center; gap:6px; }
+  #next, #sec, #info2 { padding:16px 20px; } #next { display:grid; grid-template-columns:1fr auto; gap:2px 12px; align-items:baseline; } #next b { font-size:21px; } #next .d { font-size:34px; font-weight:700; } #next .bar { grid-column:1/-1; height:8px; border-radius:4px; background:var(--s2); margin-top:8px; overflow:hidden; } #next .bar i { display:block; height:100%; background:var(--acc); border-radius:4px; }
+  #next.near { background:var(--warn); color:#1b1300; } #next.near .mut { color:#4c3800; } #next.near .bar { background:rgba(0,0,0,.18); } #next.near .bar i { background:#1b1300; } #next.hot { background:var(--bad); color:#fff; } #next.hot .mut { color:#ffe1e2; } #next.hot .bar i { background:#fff; }
+  .tri { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; } .tri span { display:block; color:var(--mut); font-size:15px; } .tri b { font-size:32px; font-weight:700; } .tri b.bad { color:var(--bad); }
+  .rows { display:grid; grid-template-columns:auto 1fr; gap:8px 16px; } .rows span { color:var(--mut); } .rows b { font-weight:620; text-align:right; }
+  #mid { grid-area:m; position:relative; min-height:0; overflow:hidden; background:var(--map); }
+  #map { position:absolute; inset:0; background:var(--map); z-index:0; } .leaflet-tile-pane { filter:invert(1) grayscale(1) brightness(.85) contrast(.88); } [data-theme=light] .leaflet-tile-pane { filter:grayscale(1) contrast(.9) brightness(1.04); }
+  .leaflet-control-attribution { background:transparent !important; color:var(--mut) !important; font-size:10px !important; } .leaflet-control-attribution a { color:var(--mut) !important; }
+  #nav { position:absolute; left:12px; right:12px; top:12px; z-index:2; padding:14px 18px; display:flex; align-items:center; gap:16px; } #nav svg { width:54px; height:54px; flex:none; } #nav .t { flex:1; min-width:0; } #nav .t b { display:block; font-size:24px; line-height:1.25; } #nav .d { font-size:30px; font-weight:700; white-space:nowrap; }
+  #eta { position:absolute; left:12px; bottom:12px; z-index:2; padding:12px 18px; display:flex; gap:20px; align-items:center; } #eta b { font-size:22px; display:block; line-height:1.2; } #eta span { color:var(--mut); font-size:15px; }
+  #follow { position:absolute; right:12px; bottom:28px; z-index:2; background:var(--s1); }
+  #ev { position:absolute; left:12px; right:12px; bottom:100px; z-index:2; padding:12px 18px; background:var(--warn); color:#1b1300; font-weight:600; }
+  .me { width:30px; height:30px; } .me svg { display:block; } .cam { width:34px; height:34px; border-radius:50%; background:#fff; border:4px solid #d9232e; color:#111; display:grid; place-items:center; font:700 13px/1 system-ui; }
+  #bar { grid-area:b; display:flex; gap:10px; overflow-x:auto; scrollbar-width:none; } #bar button { flex:1 0 auto; min-height:64px; padding:0 16px; background:var(--s1); } #bar button.red { background:var(--bad); } #bar::-webkit-scrollbar { display:none; }
+  #sheet { position:fixed; inset:0; z-index:20; background:rgba(0,0,0,.55); display:grid; place-items:center; padding:12px; } #sheet > div { width:min(980px, 100%); max-height:100%; overflow:auto; padding:18px 20px 22px; display:grid; gap:14px; } #sheet header { display:flex; align-items:center; gap:12px; } #sheet h2 { margin:0; flex:1; font-size:24px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:10px; } .grid button, .grid a.b { min-height:68px; } .li { display:grid; grid-template-columns:1fr auto; gap:4px 12px; align-items:center; width:100%; text-align:left; padding:12px 16px; min-height:68px; justify-content:stretch; } .li b, .li small { display:block; } .li small { color:var(--mut); font-weight:450; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; } .row > input { flex:1 1 150px; min-width:0; width:auto; } .ans { font-size:21px; line-height:1.55; margin:0; white-space:pre-line; } h3 { margin:6px 0 0; font-size:16px; color:var(--mut); font-weight:600; }
+  video { width:100%; aspect-ratio:16/9; background:#000; border-radius:14px; display:block; } video.flip { transform:rotate(180deg); }
+  #toast { position:fixed; left:50%; top:20px; transform:translateX(-50%); z-index:30; background:var(--tx); color:var(--bg); padding:14px 22px; border-radius:16px; font-weight:650; font-size:19px; max-width:92vw; }
+  body.hud #app > *:not(#left), body.hud #info2, body.hud .u, body.hud #left > .off { display:none !important; } body.hud, body.hud .box { background:#000 !important; color:#fff; } body.hud #app { display:block; transform:scaleX(-1); } body.hud #left { height:100%; justify-content:center; overflow:hidden; } body.hud #spd { font-size:min(46vw, 62vh); } body.hud #lim { width:22vw; height:22vw; max-width:240px; max-height:240px; font-size:min(9vw, 96px); } body.hud #next.hot { color:var(--bad); }
+  @media (max-width:760px) { body { font-size:16px; } #app { height:auto; min-height:100%; grid-template:"l" auto "m" 58vh / minmax(0, 1fr); padding-bottom:150px; } #left { overflow:visible; } #bar { position:fixed; left:0; right:0; bottom:0; z-index:5; padding:10px 12px max(10px, env(safe-area-inset-bottom)); background:var(--bg); display:grid; grid-template-columns:repeat(4, 1fr); gap:8px; } #bar button { min-height:52px; padding:0 4px; font-size:15px; } #nav svg { width:40px; height:40px; } #nav .t b { font-size:20px; } #nav .d { font-size:24px; } #eta { right:12px; gap:16px; justify-content:space-between; } #follow { bottom:92px; } #ev { bottom:156px; } #sheet { place-items:end stretch; padding:0; } #sheet > div { border-radius:20px 20px 0 0; max-height:92%; } }
+  @media (max-height:700px) and (min-width:761px) { #spd { font-size:104px; } #lim { width:86px; height:86px; font-size:34px; border-width:9px; } #next, #sec, #info2 { padding:12px 18px; } }
 </style>
 </head>
 <body>
-<main>
-  <div class="st" id="st"></div>
-  <div class="big">
-    <button class="red" data-op="preserve">지금 보존<br><small style="font-size:18px;font-weight:500">앞 2분·뒤 1분</small></button>
-    <button data-op="snapshot">스냅샷</button>
-    <button class="gray" onclick="location.href='/'">전체 화면 열기</button>
-  </div>
-  <div id="msg" aria-live="polite"></div>
-</main>
+<div id="app">
+  <section id="left">
+    <div class="box" id="drive"><div><div id="spd">--</div><div class="u">km/h <span id="src"></span></div></div><div class="limw"><div id="lim" hidden></div><small class="mut" id="limS"></small></div></div>
+    <div class="box" id="sec" hidden></div>
+    <div class="box" id="next" hidden></div>
+    <div class="box off" id="info2"><div class="rows" id="rows"></div></div>
+  </section>
+  <section id="mid" class="box">
+    <div id="map" aria-label="지도"></div>
+    <div id="nav" class="box" hidden></div><div id="ev" class="box" hidden></div><div id="eta" class="box" hidden></div>
+    <button id="follow" hidden>내 위치로</button>
+  </section>
+  <nav id="bar" aria-label="메뉴">
+    <button id="bDest" data-adm>목적지</button><button id="bCam">카메라</button><button id="bAsk" data-adm>비서</button><button id="bCar" data-adm>내 차</button><button id="bApps">앱</button><button id="bHud">HUD</button><button id="bSound" aria-pressed="false">소리 켜기</button><button id="bSave" class="red" data-adm>지금 보존</button>
+  </nav>
+</div>
+<div id="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="sheetT"><div class="box"><header><h2 id="sheetT"></h2><button id="sheetX">닫기</button></header><div id="sheetB" style="display:grid;gap:14px"></div></div></div>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+<script src="/vendor/leaflet.js"></script>
+<script src="/vendor/hls.min.js"></script>
 <script>
 (() => {
-  const $ = (id) => document.getElementById(id);
-  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
-  async function load() {
-    const s = await fetch('/api/state').then((r) => r.ok ? r.json() : null).catch(() => null);
-    if (!s) { $('st').innerHTML = '<div class="s"><i class="bad"></i>서버 연결 안 됨</div>'; return; }
-    const f = s.feat || {}, age = s.lastSeen ? (Date.now() - s.lastSeen) / 1000 : 1e9;
-    const box = (c, t, sub) => `<div class="s"><i class="${c}"></i><div>${esc(t)}${sub ? `<small>${esc(sub)}</small>` : ''}</div></div>`;
-    $('st').innerHTML = box(s.online ? 'ok' : 'bad', s.online ? '폰 연결됨' : '폰 끊김', s.online ? '' : `${Math.round(age / 60)}분 전`)
-      + box(s.camOnline ? 'ok' : 'bad', s.camOnline ? '대시캠 연결' : '대시캠 꺼짐')
-      + box(f.recWarn ? 'bad' : f.rec ? 'ok' : '', f.recWarn ? '녹화 확인 필요' : '녹화', f.rec || '')
-      + box(f.parked ? 'warn' : 'ok', f.parked ? '주차 중' : '주행/대기', f.volt ? '전원 ' + f.volt : '');
+  const $ = (id) => document.getElementById(id), esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+  const mem = { get(k, d) { try { return localStorage.getItem('dp.car.' + k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('dp.car.' + k, v); } catch {} } };
+  const get = (p) => fetch(p).then((r) => { if (r.status === 401) location.href = '/login'; return r.json(); }).catch(() => ({ error:'서버에 닿지 않습니다' }));
+  const post = (p, o) => fetch(p, { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify(o || {}) }).then((r) => r.json()).catch(() => ({ error:'서버에 닿지 않습니다' }));
+  const fresh = () => !!R.pos && Date.now() - seen < 15000;   // 서버가 위치를 받은 지 얼마나 됐는지(차 시계와 무관)
+  const km = (m) => (m >= 1000 ? (m / 1000).toFixed(m < 10000 ? 1 : 0) + 'km' : Math.round(m / 10) * 10 + 'm'), hm = (t) => new Date(t).toLocaleTimeString('ko-KR', { hour:'2-digit', minute:'2-digit', hour12:false });
+  let R = {}, ts = null, wx = null, seen = 0, admin = true, tt; const toast = (t, ms = 4000) => { $('toast').textContent = t; $('toast').hidden = false; clearTimeout(tt); tt = setTimeout(() => { $('toast').hidden = true; }, ms); };
+
+  // ---- 밝기: 해가 떠 있는 시간엔 밝게, 밤엔 어둡게(고르면 고정) ----
+  const theme = () => { const p = mem.get('theme', 'auto'), h = new Date().getHours(); document.documentElement.dataset.theme = p !== 'auto' ? p : h >= 7 && h < 18 ? 'light' : 'dark'; }; theme(); setInterval(theme, 60000);
+  // ---- 지도 ----
+  const map = L.map('map', { zoomControl:false, attributionControl:true, zoomAnimation:false }).setView([37.5665, 126.978], 15); map.attributionControl.setPrefix(false);
+  L.tileLayer('/tiles/{z}/{x}/{y}.png', { maxZoom:19, attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(map);
+  const me = L.marker([0, 0], { opacity:0, interactive:false, zIndexOffset:1000, icon:L.divIcon({ className:'me', iconSize:[30, 30], iconAnchor:[15, 15], html:'<svg viewBox="0 0 30 30"><path d="M15 2 26 27 15 21 4 27Z" fill="#4a94ff" stroke="#fff" stroke-width="2.5" stroke-linejoin="round"/></svg>' }) }).addTo(map);
+  const route = L.polyline([], { color:'#4a94ff', weight:9, opacity:.85, interactive:false }).addTo(map), marks = L.layerGroup().addTo(map); let follow = true;
+  map.on('dragstart', () => { follow = false; $('follow').hidden = false; }); $('follow').onclick = () => { follow = true; $('follow').hidden = true; if (R.pos) map.setView([R.pos.lat, R.pos.lon], 16); };
+  addEventListener('resize', () => map.invalidateSize());
+  const rotate = (d) => ({ straight:0, 'slight right':40, right:90, 'sharp right':135, uturn:180, 'sharp left':-135, left:-90, 'slight left':-40 }[d] ?? 0);
+  const arrow = (d) => `<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="rotate(${rotate(d)} 24 24)"><path d="M24 41V9M11 21 24 8l13 13"/></g></svg>`;
+
+  function draw() {
+    const live = fresh(), v = live ? R.kmh ?? Math.round(R.pos.kmh || 0) : null, over = v != null && R.limit && v > R.limit + 5;
+    $('spd').textContent = v ?? '--'; $('spd').classList.toggle('over', !!over); $('src').textContent = live ? '' : R.pos ? '· 위치 끊김' : '· 위치 기다리는 중';
+    $('lim').hidden = !R.limit; $('lim').textContent = R.limit || ''; $('limS').textContent = R.limit ? R.limitSrc || '' : '';
+    const s = R.section; $('sec').hidden = !s; if (s) $('sec').innerHTML = `<div class="tri"><div><span>구간 평균</span><b class="${s.over ? 'bad' : ''}">${s.avg}</b></div><div><span>${s.over ? '이하로 가세요' : '제한'}</span><b>${s.over ? s.target : s.lim ?? '-'}</b></div><div><span>남은 구간</span><b>${km(s.rem)}</b></div></div>`;
+    const n = R.next && R.next.d < 3000 ? R.next : null; $('next').hidden = !n;
+    if (n) { $('next').className = 'box' + (n.over > 5 && n.d < 700 ? ' hot' : n.d < 500 ? ' near' : ''); $('next').innerHTML = `<div><b>${n.child ? '어린이보호구역 ' : ''}${n.rear ? '후면 ' : ''}${esc(n.label)}</b><div class="mut">${[n.lim ? `제한 ${n.lim}` : '', n.fine ? `지금 속도면 과태료 약 ${n.fine / 10000}만원` : n.name ? esc(n.name) : ''].filter(Boolean).join(' · ')}</div></div><div class="d">${km(n.d)}</div><div class="bar"><i style="width:${Math.max(3, 100 - n.d / 15)}%"></i></div>`; }
+    const N = R.nav; $('nav').hidden = !N?.step; $('eta').hidden = !N;
+    if (N) { if (N.step) $('nav').innerHTML = `${arrow(N.step.turn)}<div class="t"><b>${esc(N.step.text)}</b>${N.then ? `<span class="mut">그다음 ${km(N.then.d)} 뒤 ${esc(N.then.text)}</span>` : ''}</div><div class="d">${km(N.step.d)}</div>`; $('eta').innerHTML = `<div><b>${hm(Date.now() + N.etaMin * 60000)}</b><span>도착 · ${N.etaMin}분</span></div><div><b>${km(N.rem)}</b><span>남은 거리</span></div>${N.soc != null ? `<div><b style="${N.soc < 10 ? 'color:var(--bad)' : ''}">${N.soc}%</b><span>도착 배터리</span></div>` : ''}`; }
+    const e = R.event; $('ev').hidden = !e; if (e) $('ev').textContent = `${km(e.d)} 앞 ${e.kind}${e.text ? ' · ' + e.text : ''}`;
+    const rows = []; if (ts?.soc != null) rows.push(['배터리', `${Math.round(ts.soc)}%${ts.rangeKm ? ` · ${Math.round(ts.rangeKm)}km` : ''}`]); if (ts?.inC != null) rows.push(['실내', `${Math.round(ts.inC)}°`]); if (wx) rows.push(['날씨', `${esc(wx.text)} ${Math.round(wx.temp)}°${wx.pm ? ` · 미세먼지 ${esc(wx.pm)}` : ''}`]); if (R.rest) rows.push([esc(R.rest.name), km(R.rest.d)]); if (cam) rows.push(['블랙박스', cam]);
+    $('rows').innerHTML = rows.map(([a, b]) => `<span>${a}</span><b>${b}</b>`).join('') || '<span>폰이 위치를 보내면 안내가 시작됩니다</span>';
+    if (R.pos) { me.setLatLng([R.pos.lat, R.pos.lon]).setOpacity(live ? 1 : .5); const g = me.getElement()?.querySelector('svg'); if (g) g.style.transform = `rotate(${R.head || 0}deg)`; if (follow) map.setView([R.pos.lat, R.pos.lon], map.getZoom(), { animate:false }); }
   }
-  document.querySelectorAll('[data-op]').forEach((b) => b.onclick = async () => {
-    b.disabled = true; $('msg').textContent = '요청 중…';
-    const r = await fetch('/api/feature', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ op:b.dataset.op }) }).then((x) => x.json()).catch(() => ({ ok:false, error:'연결 실패' }));
-    $('msg').textContent = r.ok ? (typeof r.result === 'string' ? r.result : '완료') : '실패: ' + (r.error || '');
-    b.disabled = false;
-  });
-  load(); setInterval(load, 5000);
+  async function full() {
+    const r = await get('/api/road'); if (r.error) return; R = r; seen = Date.now() - r.age * 1000; wx = r.wx; route.setLatLngs(r.line || []);
+    marks.clearLayers(); for (const c of r.cams || []) if (c.type !== 'section_end') L.marker([c.lat, c.lon], { interactive:false, icon:L.divIcon({ className:'', iconSize:[34, 34], iconAnchor:[17, 17], html:`<div class="cam">${c.lim || '●'}</div>` }) }).addTo(marks);
+    draw();
+  }
+  let cam = ''; const state = async () => { const s = await get('/api/state'); if (s.error) { cam = '서버 연결 안 됨'; return draw(); } cam = !s.online ? '폰 끊김' : !s.camOnline ? '대시캠 꺼짐' : s.feat?.recWarn ? '녹화 확인 필요' : '정상'; if (admin) { const t = await get('/api/tesla'); if (!t.error) { ts = t.sum; TS = t; } } draw(); };
+  let TS = null; full(); state(); setInterval(full, 10000); setInterval(state, 30000); setInterval(draw, 5000);
+  const es = new EventSource('/api/stream'); es.onmessage = (e) => { let o; try { o = JSON.parse(e.data); } catch { return; } if (o.t === 'road') { const had = !!R.nav; R = { ...R, ...o }; seen = Date.now() - o.age * 1000; draw(); if (had !== !!o.nav) full(); } else if (o.t === 'say') speak(o); };
+  get('/api/me').then((m) => { admin = (m.role || 'admin') === 'admin'; if (!admin) document.querySelectorAll('[data-adm]').forEach((b) => { b.hidden = true; }); });
+
+  // ---- 소리: 브라우저는 한 번 눌러야 소리를 낼 수 있다. 한국어 음성이 없으면 신호음 + 글자 ----
+  let ac = null, sound = false; const voice = () => (window.speechSynthesis?.getVoices() || []).find((v) => /^ko/i.test(v.lang));
+  const beep = (n) => { if (!ac) return; for (let i = 0; i < n; i++) { const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime + i * .22; o.frequency.value = n > 1 ? 1046 : 784; g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.35, t + .02); g.gain.exponentialRampToValueAtTime(.0001, t + .16); o.connect(g).connect(ac.destination); o.start(t); o.stop(t + .18); } };
+  function speak(o) { toast(o.text, 6000); if (!sound) return; if (o.urgent) beep(2); else if (!voice()) beep(1); if (voice()) { if (o.urgent) speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(o.text); u.lang = 'ko-KR'; u.voice = voice(); u.rate = 1.08; speechSynthesis.speak(u); } }
+  $('bSound').onclick = () => { sound = !sound; if (sound) { try { ac ||= new (window.AudioContext || window.webkitAudioContext)(); ac.resume(); } catch {} beep(1); } else window.speechSynthesis?.cancel(); $('bSound').textContent = sound ? '소리 끄기' : '소리 켜기'; $('bSound').setAttribute('aria-pressed', sound); $('bSound').classList.toggle('on', sound); if (sound) setTimeout(() => toast(voice() ? '안내를 소리로 읽습니다' : '이 브라우저엔 한국어 음성이 없어 신호음으로 알립니다. 말소리는 관리에서 폰 음성을 켜세요', 6000), 300); };
+  $('bHud').onclick = (e) => { e.stopPropagation(); document.body.classList.add('hud'); document.documentElement.requestFullscreen?.().catch(() => {}); toast('앞유리에 비춰 보세요. 아무 데나 누르면 돌아옵니다'); };
+  document.addEventListener('click', () => { if (document.body.classList.contains('hud')) { document.body.classList.remove('hud'); if (document.fullscreenElement) document.exitFullscreen(); map.invalidateSize(); } });
+  navigator.wakeLock?.request('screen').catch(() => {}); document.addEventListener('visibilitychange', () => { if (!document.hidden) { navigator.wakeLock?.request('screen').catch(() => {}); full(); } });
+  $('bSave').onclick = async () => { $('bSave').disabled = true; toast('보존하는 중'); const r = await post('/api/feature', { op:'preserve' }); toast(r.ok ? '앞 2분·뒤 1분을 보존했습니다' : '보존하지 못했습니다: ' + (r.error || '')); $('bSave').disabled = false; };
+
+  // ---- 아래 메뉴 판 ----
+  let onClose = null; const open = (t, html) => { onClose?.(); onClose = null; $('sheetT').textContent = t; $('sheetB').innerHTML = html; $('sheet').hidden = false; $('sheetX').focus({ preventScroll:true }); }; const close = () => { onClose?.(); onClose = null; $('sheet').hidden = true; $('sheetB').innerHTML = ''; };
+  $('sheetX').onclick = close; $('sheet').onclick = (e) => { if (e.target === $('sheet')) close(); }; addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+  const moving = () => (R.kmh || 0) > 10 && fresh();
+
+  // 목적지
+  let found = []; const listDest = (r, el) => { found = r.list || []; el.innerHTML = r.error ? `<p>${esc(r.error)}</p>` : found.map((x, i) => `<button class="li" data-i="${i}"><span><b>${esc(x.name)}</b><small>${esc(x.addr || '')}</small></span><small>${x.d != null ? km(x.d) : ''}</small></button>`).join('') || '<p class="mut">찾은 곳이 없습니다</p>'; };
+  $('bDest').onclick = async () => {
+    open('목적지', `${R.nav ? `<div class="row"><b style="flex:1">${esc(R.nav.dest.name)} 안내 중</b><button id="dChg">가는 길 충전소</button>${TS?.cmdReady ? '<button id="dSend">차 내비로 보내기</button>' : ''}<button id="dStop" class="red">안내 끝내기</button></div>` : ''}<form class="row" id="dF"><input id="dQ" placeholder="장소나 주소" aria-label="장소나 주소" autocomplete="off" enterkeyhint="search"><button class="pri">찾기</button></form><div id="dL" style="display:grid;gap:8px"></div>`);
+    listDest(await get('/api/road/search'), $('dL')); if (!found.length) $('dL').innerHTML = '<p class="mut">찾은 곳을 누르면 경로와 단속, 도착 배터리를 안내합니다</p>';
+    $('dF').onsubmit = async (e) => { e.preventDefault(); $('dL').innerHTML = '<p class="mut">찾는 중</p>'; listDest(await get('/api/road/search?q=' + encodeURIComponent($('dQ').value)), $('dL')); };
+    $('dL').onclick = async (e) => { const b = e.target.closest('[data-i]'); if (!b) return; b.disabled = true; const x = found[+b.dataset.i], r = await post('/api/road/go', x); if (r.error) { b.disabled = false; return toast(r.error, 6000); } if (x.charge && TS?.cmdReady) post('/api/road/send', x); close(); follow = true; $('follow').hidden = true; full(); };
+    if ($('dStop')) $('dStop').onclick = async () => { await post('/api/road/cancel'); close(); full(); };
+    if ($('dSend')) $('dSend').onclick = async () => { const r = await post('/api/road/send', R.nav.dest); toast(r.ok ? '차 내비로 보냈습니다' : r.error, 6000); };
+    if ($('dChg')) $('dChg').onclick = async () => { const r = await get('/api/road/charge'); listDest({ list:(r.list || []).map((x) => ({ ...x, charge:1, addr:[x.tesla ? '테슬라' : '', x.kw ? x.kw + 'kW' : '', x.soc != null ? `도착하면 ${x.soc}%` : '', x.need ? `목적지까지 ${x.need}%p 더 충전` : '', `경로에서 ${km(x.off)}`].filter(Boolean).join(' · ') })) }, $('dL')); if (!found.length) $('dL').innerHTML = '<p class="mut">경로 2km 안에 갈 수 있는 충전소가 없습니다</p>'; };
+  };
+  // 단속 지점 고치기: 철거된 곳은 숨기고, 자료에 없는 곳은 더한다
+  $('next').onclick = () => { const n = R.next; if (!n || !admin) return; open(n.label, `<p style="margin:0">${n.lim ? `제한 ${n.lim} · ` : ''}${esc(n.name || '')} <span class="mut">${esc(n.src)}</span></p><div class="row"><button class="red" id="nH">이 지점 숨기기</button></div><p class="mut" style="margin:0">철거됐거나 반대 방향 단속이면 숨기세요. 관리 → 주행 안내에서 되돌릴 수 있습니다.</p>`); $('nH').onclick = async () => { const r = await post('/api/road/hide', { id:n.id }); toast(r.ok ? '숨겼습니다' : r.error); close(); full(); }; };
+  const spot = async () => { const v = prompt('지금 위치의 단속 제한속도 (모르면 비워 두세요)', String(R.limit || 60)); if (v == null) return; const r = await post('/api/road/spot', { lim:+v || null }); toast(r.ok ? '단속 지점을 더했습니다' : r.error); full(); };
+  // 비서
+  const ask = async (o) => { $('aT').textContent = '확인하는 중'; const r = await post('/api/assist', o); if (!$('aT')) return; $('aT').textContent = r.text || r.error; if (r.text) { const s = sound; if (s) speak({ text:r.text }); } };
+  $('bAsk').onclick = async () => { open('비서', '<div class="grid" id="aB"></div><form class="row" id="aF"><input id="aQ" placeholder="물어보기 (예: 집까지 배터리 괜찮아?)" aria-label="물어보기" autocomplete="off"><button class="pri">묻기</button></form><p class="ans" id="aT" aria-live="polite"></p>'); $('aF').onsubmit = (e) => { e.preventDefault(); ask({ q:$('aQ').value }); }; const r = await get('/api/assist'); if (!$('aB')) return; $('aB').innerHTML = (r.buttons || []).map((b) => `<button data-a="${esc(b.id)}">${esc(b.name)}</button>`).join(''); $('aB').onclick = (e) => { const b = e.target.closest('[data-a]'); if (b) ask({ id:b.dataset.a }); }; };
+  // 내 차
+  const N = (v, u = '') => (v == null ? '-' : Math.round(v * 10) / 10 + u);
+  $('bCar').onclick = () => {
+    const s = ts; open('내 차', !s ? '<p>테슬라를 연결하면 배터리·타이어·문 상태를 여기서 봅니다.</p><a class="b" href="/#tesla-setup">테슬라 연결하기</a>' : `<div class="rows"><span>배터리</span><b>${N(s.soc, '%')} · ${N(s.rangeKm && Math.round(s.rangeKm), 'km')}</b><span>충전</span><b>${s.charging === 'Charging' ? `${N(s.chargeKw, 'kW')} · ${s.fullMin || '-'}분 남음` : '안 함'}</b><span>문·창문</span><b>${s.open?.length ? esc(s.open.join(', ')) + ' 열림' : '모두 닫힘'}${s.locked === false ? ' · 잠기지 않음' : ''}</b><span>실내 / 바깥</span><b>${N(s.inC, '°')} / ${N(s.outC, '°')}</b><span>타이어 (psi)</span><b>${s.tires ? ['fl', 'fr', 'rl', 'rr'].map((k) => N(s.tires[k])).join(' · ') : '-'}</b></div>
+      ${TS?.cmdReady ? `<h3>차 명령</h3><div class="grid" id="cB">${TS.cmds.map((c) => `<button data-c="${c.id}" ${c.risk ? 'data-risk="1"' : ''} ${c.arg ? `data-arg="${c.arg.join()}"` : ''}>${esc(c.name)}</button>`).join('')}</div>` : '<p class="mut">잠금·공조·충전 같은 차 명령은 관리 → 테슬라 연동에서 켤 수 있습니다.</p>'}`);
+    if ($('cB')) $('cB').onclick = async (e) => { const b = e.target.closest('[data-c]'); if (!b) return; const o = { cmd:b.dataset.c }; if (b.dataset.arg) { const [lo, hi] = b.dataset.arg.split(','); const v = prompt(`${b.textContent} (${lo}~${hi})`, o.cmd === 'temp' ? '22' : '80'); if (v == null) return; o.arg = +v; } if (b.dataset.risk) { if (!confirm(`${b.textContent}: 지금 할까요?`)) return; o.confirm = true; } b.disabled = true; toast('차에 보내는 중', 20000); const r = await post('/api/tesla/cmd', o); b.disabled = false; toast(r.ok ? `${r.name} 완료` : r.error, 7000); };
+  };
+  // 카메라
+  $('bCam').onclick = () => {
+    open('블랙박스 라이브', '<div class="row"><button data-r="0">전방</button><button data-r="1">후방</button><span class="mut" id="vS" style="flex:1"></span></div><video id="vV" muted playsinline autoplay></video>'); let h = null, keep = null, gen = 0; onClose = () => { gen++; h?.destroy(); clearInterval(keep); };
+    const play = async (rear) => { const g = ++gen; h?.destroy(); h = null; clearInterval(keep); $('sheetB').querySelectorAll('[data-r]').forEach((b) => b.classList.toggle('on', b.dataset.r === (rear ? '1' : '0'))); $('vS').textContent = '화면을 여는 중'; const v = $('vV'); v.classList.toggle('flip', !!rear); if (admin) { await post('/api/live/view', { rear:!!rear, keep:false }); if (g !== gen) return; keep = setInterval(() => post('/api/live/view', { rear:!!rear, keep:true }), 15000); }
+      const src = '/hls/cam/index.m3u8', again = () => { if (g === gen) { $('vS').textContent = '대시캠을 기다리는 중'; setTimeout(() => { if (g === gen) play(rear); }, 5000); } }; v.onplaying = () => { if ($('vS')) $('vS').textContent = '라이브'; };
+      if (window.Hls && Hls.isSupported()) { h = new Hls({ lowLatencyMode:true, liveSyncDurationCount:2, manifestLoadingTimeOut:26000, backBufferLength:10 }); h.on(Hls.Events.MANIFEST_PARSED, () => v.play().catch(() => {})); h.on(Hls.Events.ERROR, (_, d) => { if (d.fatal) { h?.destroy(); h = null; again(); } }); h.loadSource(src); h.attachMedia(v); } else { v.onerror = again; v.src = src; v.play().catch(() => {}); } };
+    $('sheetB').onclick = (e) => { const b = e.target.closest('[data-r]'); if (b) play(b.dataset.r === '1'); }; play(false);
+  };
+  // 앱: 테슬라 브라우저에서 유튜브를 거쳐 열면 전체 화면이 된다. 달리는 중에는 영상 앱을 숨긴다
+  const APPS = { '지도·교통':[['카카오맵', 'https://map.kakao.com'], ['네이버지도', 'https://map.naver.com'], ['국가교통정보센터', 'https://www.its.go.kr'], ['로드플러스', 'https://www.roadplus.co.kr'], ['서울 TOPIS', 'https://topis.seoul.go.kr'], ['기상청', 'https://www.weather.go.kr']], '충전':[['무공해차 누리집', 'https://ev.or.kr'], ['카카오맵 충전소', 'https://map.kakao.com/link/search/전기차충전소'], ['네이버 충전소', 'https://map.naver.com/p/search/전기차충전소']],
+    '음악·라디오':[['YouTube Music', 'https://music.youtube.com'], ['Spotify', 'https://open.spotify.com'], ['멜론', 'https://www.melon.com'], ['FLO', 'https://www.music-flo.com'], ['KBS 라디오', 'https://onair.kbs.co.kr'], ['팟빵', 'https://www.podbbang.com']], '영상 (주차 중에만)':[['YouTube', 'https://www.youtube.com'], ['Netflix', 'https://www.netflix.com'], ['쿠팡플레이', 'https://www.coupangplay.com'], ['TVING', 'https://www.tving.com'], ['웨이브', 'https://www.wavve.com'], ['디즈니+', 'https://www.disneyplus.com'], ['치지직', 'https://chzzk.naver.com'], ['SOOP', 'https://www.sooplive.co.kr']] };
+  $('bApps').onclick = () => {
+    const full1 = mem.get('fs', /Tesla\//.test(navigator.userAgent) ? '1' : '0') === '1'; let mine = []; try { mine = JSON.parse(mem.get('apps', '[]')); } catch {} const url = (x) => (full1 ? 'https://www.youtube.com/redirect?q=' + encodeURIComponent(x) : x), sect = (k, l, vid) => `<h3>${k}</h3><div class="grid">${l.map(([n, u]) => `<a class="b" ${vid ? 'data-video' : ''} href="${esc(url(u))}" target="_blank" rel="noopener">${esc(n)}</a>`).join('')}</div>`;
+    open('앱', `<div class="row"><button id="apF" class="${full1 ? 'on' : ''}">전체 화면으로 열기 ${full1 ? '켬' : '끔'}</button><button id="apT">화면 밝기: ${{ auto:'자동', light:'밝게', dark:'어둡게' }[mem.get('theme', 'auto')]}</button><a class="b" href="/teslacam">테슬라캠 보기</a><a class="b" href="/">대시픽 전체</a>${admin ? '<button id="apS">여기 단속 더하기</button>' : ''}</div>${mine.length ? sect('내 앱', mine) : ''}${Object.entries(APPS).filter(([k]) => !(k.startsWith('영상') && moving())).map(([k, l]) => sect(k, l, k.startsWith('영상'))).join('')}<form class="row" id="apA"><input id="apN" placeholder="이름" aria-label="앱 이름" maxlength="16"><input id="apU" type="url" placeholder="https://주소" aria-label="앱 주소"><button>내 앱에 더하기</button></form>${mine.length ? '<button id="apC">내 앱 비우기</button>' : ''}`);
+    const re = () => $('bApps').onclick(); $('apF').onclick = () => { mem.set('fs', full1 ? '0' : '1'); re(); }; $('apT').onclick = () => { mem.set('theme', { auto:'light', light:'dark', dark:'auto' }[mem.get('theme', 'auto')]); theme(); re(); }; if ($('apS')) $('apS').onclick = spot; if ($('apC')) $('apC').onclick = () => { mem.set('apps', '[]'); re(); };
+    $('apA').onsubmit = (e) => { e.preventDefault(); const n = $('apN').value.trim(), u = $('apU').value.trim(); if (!n || !/^https?:\/\/\S+$/.test(u)) return toast('이름과 https 주소를 넣어 주세요'); mem.set('apps', JSON.stringify([...mine, [n, u]].slice(-20))); re(); };
+  };
 })();
 </script>
 </body>

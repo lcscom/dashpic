@@ -752,10 +752,22 @@ body.saving main { padding-bottom:120px; }
           <div class="mut" id="privTxt" style="font-size:13px;margin-top:6px" hidden></div>
           <div class="lplates" id="livePlates" hidden><span class="mut lpl-h">최근 인식</span><div class="lpl-row" id="livePlateRow"></div></div>
         </section>
+        <section class="card o-tesla" id="roadCard">
+          <div class="card-h"><h2><i data-ic="nav"></i>주행 안내</h2><a class="btn sm" href="/car" target="_blank" rel="noopener">차 화면 열기</a></div>
+          <div id="roadBody"></div><div class="row" id="roadNavB" style="margin-top:8px" hidden><button class="btn sm" data-rd="send" id="roadSend">차 내비로 보내기</button><button class="btn sm" data-rd="stop">안내 끝내기</button></div>
+          <form class="row" id="roadF" data-admin style="margin-top:12px"><input id="roadQ" placeholder="목적지 찾기" aria-label="목적지 찾기" autocomplete="off" enterkeyhint="search" style="flex:1;min-width:150px"><button class="btn">찾기</button></form>
+          <div id="roadList" style="display:grid;gap:6px;margin-top:8px"></div>
+          <div class="row" data-admin style="margin-top:12px" id="asBtns"></div>
+          <form class="row" id="asF" data-admin style="margin-top:8px"><input id="asQ" placeholder="차에 대해 물어보기" aria-label="차에 대해 물어보기" autocomplete="off" style="flex:1;min-width:150px"><button class="btn">묻기</button></form>
+          <p id="asT" aria-live="polite" style="margin:10px 0 0;white-space:pre-line" hidden></p>
+          <details style="margin-top:12px" id="roadPassD"><summary>단속 통과 기록(최근 30일)</summary><div id="roadPass" style="margin-top:8px"></div></details>
+          <div class="row" style="margin-top:12px"><a class="btn sm" href="/teslacam">테슬라캠 분석</a></div>
+        </section>
         <section class="card o-tesla" id="tsCard" data-admin>
           <div class="card-h"><h2><i data-ic="bolt"></i><span id="tsName">테슬라</span></h2><span class="mut num" id="tsAge"></span></div>
           <div id="tsBody"></div>
           <div class="row" style="margin-top:12px" id="tsActs" hidden><button class="btn pri" id="tsAll">모든 정보 보기</button><button class="btn" id="tsAnB">분석</button><button class="btn" id="tsRef">새로 읽기</button><span class="mut" id="tsMsg" aria-live="polite"></span></div>
+          <details id="tsCmdD" style="margin-top:12px" hidden><summary>차 명령</summary><div class="cmds" id="tsCmd" style="margin-top:8px"></div></details>
         </section>
         <section class="card o-car">
           <div class="card-h"><h2><i data-ic="car"></i>내 차</h2><span class="mut num" id="carAge"></span></div>
@@ -1090,6 +1102,14 @@ body.saving main { padding-bottom:120px; }
         <section class="card as" id="secTesla" data-ic="bolt" data-nav="테슬라 연동">
           <button class="as-h" aria-expanded="false"><span class="as-ic"><i data-ic="bolt"></i></span><span class="as-t">테슬라 연동<small>공식 API로 배터리·타이어·문·충전·정비까지 한 화면에(읽기 전용)</small></span><span class="as-chev"><i data-ic="chevDown"></i></span></button>
           <div class="as-b" id="tsSetup"></div>
+        </section>
+
+        <section class="card as" id="secRoad" data-ic="nav" data-nav="주행 안내">
+          <button class="as-h" aria-expanded="false"><span class="as-ic"><i data-ic="nav"></i></span><span class="as-t">주행 안내<small>단속·구간단속·목적지·날씨·비서·충전 단가</small></span><span class="as-chev"><i data-ic="chevDown"></i></span></button>
+          <div class="as-b"><div class="kv sub" id="roadInfo"></div>
+            <div class="row" style="margin:10px 0"><button class="btn" id="roadRef" type="button">자료 새로 받기</button><label class="btn" style="cursor:pointer">CSV 파일 넣기<input type="file" id="roadCsv" accept=".csv,text/csv" hidden></label><button class="btn" id="roadSay" type="button">소리 시험</button><button class="btn" id="roadUnhide" type="button" hidden>숨긴 지점 되돌리기</button><span class="mut" id="roadMsg" aria-live="polite"></span></div>
+            <p class="note">단속 자료: <a href="https://www.data.go.kr/tcs/dss/selectDataSetList.do?keyword=%EC%A0%84%EA%B5%AD%EB%AC%B4%EC%9D%B8%EA%B5%90%ED%86%B5%EB%8B%A8%EC%86%8D%EC%B9%B4%EB%A9%94%EB%9D%BC%ED%91%9C%EC%A4%80%EB%8D%B0%EC%9D%B4%ED%84%B0" target="_blank" rel="noopener">공공데이터포털 전국무인교통단속카메라표준데이터</a>에서 활용신청을 하고 인증키를 아래에 넣거나, 그 페이지에서 받은 CSV를 그대로 넣으세요. 넣지 않으면 OpenStreetMap에 있는 곳만 알려 줍니다. 목적지 찾기는 <a href="https://openapi.sk.com" target="_blank" rel="noopener">SK open API</a>의 TMAP 앱 키가 필요합니다.</p>
+            <div class="form"></div></div>
         </section>
 
         <section class="card as" id="secExt" data-ic="link" data-nav="외부 앱 연동">
@@ -1667,6 +1687,7 @@ function connect() {
           }
         }
         break;
+      case 'road': RD = { ...RD, ...o }; renderRoad(); break;
       case 'trip': tripsLater(); break;
       case 'phonelogs': if (!Array.isArray(o.lines)) break; pdData.logs.push(...o.lines); if (pdData.logs.length > 1000) pdData.logs.splice(0, pdData.logs.length - 1000); diagLater(); break;
       case 'featstate': st.feat = o.feat; renderFeat(); break;
@@ -2913,7 +2934,7 @@ async function findNear(lat, lon) {
 
 // ---------- 4차 ----------
 FEAT_OP.homebackup = '집 백업'; FEAT_OP.sostest = '안전 확인 시험';
-let ROLE = 'admin';
+let ROLE = 'admin', RD = {};
 api('/api/me').then((m) => { ROLE = m.role || 'admin'; if (ROLE !== 'admin') document.body.classList.add('role-video'); showBanner(m.banner); });
 function showBanner(b) {
   let el = $('opBanner'); if (!b) { if (el) el.remove(); return; }
@@ -3438,6 +3459,13 @@ const SECTIONS = {
     ['followAlert', '따라오는 차 알림', 'bool', null, '같은 번호판이 30분 안에 따로 3번 넘게, 10분 넘는 동안, 3km 넘게 떨어진 곳에서 보이면 알립니다. 내 차(운행기록부 번호)는 인식에서 뺍니다.'],
     ['recGapAlert', '서버 녹화 끊김 알림', 'bool', null, '녹화 중인데 3분 넘게 새 녹화가 없으면(폰 LTE·대시캠 라이브 문제) 알립니다.'],
   ],
+  secRoad: [
+    ['roadOn', '주행 안내 켜기', 'bool'], ['roadVoicePhone', '폰으로 소리 안내', 'bool', null, '음악은 잠깐 작아집니다. TMAP 같은 내비를 같이 쓰면 안내가 겹치므로 기본은 꺼져 있습니다. 앱 0.29.0 이상.'],
+    ['roadBrief', '출발할 때 날씨·배터리 알려 주기', 'bool'], ['roadLimitOsm', '도로 제한속도 보기(OpenStreetMap)', 'bool'],
+    ['roadAlertDist', '단속 안내 거리 (m)', 'number', null, '빠르게 달리면 저절로 더 일찍 알립니다.', { min:200, max:2000 }], ['roadMargin', '과속 여유 (km/h)', 'number', null, '제한보다 이만큼 넘을 때부터 경고하고 과태료를 어림합니다.', { min:0, max:30 }],
+    ['dataGoKey', '공공데이터포털 인증키', 'text'], ['tmapKey', 'TMAP 앱 키', 'text'], ['itsKey', '국가교통정보센터 인증키(선택)', 'text', null, '넣으면 앞쪽 사고·공사를 알려 줍니다.'], ['assistNews', '비서 뉴스 주제', 'text'],
+    ['priceHome', '집 충전 단가 (원/kWh)', 'number', null, '지오펜스 이름에 \'집\'이 있으면 그 안의 충전을 집 충전으로 봅니다. 0이면 계산 안 함.', { min:0, max:2000 }], ['priceSlow', '완속 충전 단가 (원/kWh)', 'number', null, null, { min:0, max:2000 }], ['priceFast', '급속 충전 단가 (원/kWh)', 'number', null, null, { min:0, max:2000 }],
+  ],
   secMap: [
     ['replaySpeedKmh', '시뮬레이터 과속 표시 (km/h)', 'number', null, '주행 시뮬레이터에서 이 속도를 넘은 구간을 \'과속\' 이벤트로 표시합니다. 0이면 표시 안 함.', { min:0, max:250 }],
     ['mapCacheMb', '지도 캐시 상한 (MB)', 'number', null, 'OpenStreetMap 타일(API 키 없음)을 서버가 받아 7일 이상 보관합니다. 넘으면 오래 안 본 것부터 지웁니다.', { min:50, max:100000 }],
@@ -3939,6 +3967,7 @@ async function loadTesla() { if (ROLE !== 'admin') return; const r = await api('
 function renderTesla() {
   const t = TS, s = t.sum, body = $('tsBody');
   $('tsActs').hidden = !t.linked && !s; $('tsRef').disabled = !t.linked;
+  $('tsCmdD').hidden = !t.cmdReady; if (t.cmdReady && !$('tsCmd').children.length) $('tsCmd').innerHTML = t.cmds.map((c) => `<button class="btn" data-c="${esc(c.id)}">${esc(c.name)}</button>`).join('');
   $('tsName').textContent = s?.name || '테슬라';
   $('tsAge').textContent = s ? `${t.stream?.connected ? '실시간 · ' : ''}${TS_ST[t.state] || ''}${t.state ? ' · ' : ''}${ago(s.ts)}` : '';
   tsMk.setOpacity(0);
@@ -3990,19 +4019,19 @@ function renderTsSetup() {
       <li>앱의 Client ID 와 Client Secret 을 넣고 저장합니다.${app}</li>
       <li>테슬라로 로그인해 허용합니다.<div class="row"><a class="btn pri" id="tsLogin" href="/api/tesla/login" ${t.configured ? '' : 'aria-disabled="true" style="opacity:.45;pointer-events:none"'}>테슬라로 로그인</a></div></li></ol>`;
   box.innerHTML = (t.linked ? `<div class="kv sub"><span>연결</span><span>연결됨</span>${t.cars.length > 1 ? `<span>차</span><span><select id="tsCar" aria-label="차 고르기">${t.cars.map((x) => `<option value="${esc(x.vin)}" ${x.vin === t.vin ? 'selected' : ''}>${esc(x.name)} (…${esc(x.vin.slice(-6))})</option>`).join('')}</select></span>` : ''}<span>오늘 조회</span><span>${u.today} / ${u.max}번</span><span>이번 달</span><span>조회 ${u.total}번${t.stream.sig ? ` · 신호 ${t.stream.sig.toLocaleString()}개` : ''}</span><span>이번 달 쓴 무료 할인</span><span>$${u.usd.toFixed(2)} / $${c.capUsd}</span></div>
-      <div class="row" style="margin-top:12px"><label class="chk"><input type="checkbox" class="sw" id="tsOn" ${c.on ? 'checked' : ''}> 자동으로 읽기</label><label class="chk"><input type="checkbox" class="sw" id="tsAl" ${c.alert ? 'checked' : ''}> 테슬라 알림</label></div>
+      <div class="row" style="margin-top:12px"><label class="chk"><input type="checkbox" class="sw" id="tsOn" ${c.on ? 'checked' : ''}> 자동으로 읽기</label><label class="chk"><input type="checkbox" class="sw" id="tsAl" ${c.alert ? 'checked' : ''}> 테슬라 알림</label><label class="chk"><input type="checkbox" class="sw" id="tsCm" ${c.cmd ? 'checked' : ''}> 차 명령</label></div>${c.cmd && !t.cmdReady ? '<div class="ts-err">차 명령을 쓰려면 개발자 앱의 권한에 Vehicle Commands 를 더한 뒤 <a href="/api/tesla/login">다시 로그인</a>하고, 차에 앱 키를 넣으세요.</div>' : ''}
       <div class="row" style="margin-top:8px"><label>주행 중 간격 <select id="tsDrv">${[60, 120, 300, 600].map((x) => `<option value="${x}" ${x === c.driveSec ? 'selected' : ''}>${x / 60}분</option>`).join('')}</select></label><label>하루 상한 <input type="number" id="tsMax" min="20" max="2000" value="${c.dailyMax}" style="width:96px"> 번</label></div>
       <p class="note"><b>돈이 나가지 않게 막아 둡니다.</b> 테슬라가 달마다 $10을 할인해 주고, 조회와 스트리밍을 합쳐 $${c.capUsd}에 닿으면 저절로 멈췄다가 다음 달에 다시 시작합니다. 테슬라 개발자 계정에 결제 수단을 넣지 않고 결제 한도(Billing Limit)를 0으로 두면 청구될 길이 아예 없습니다. 다른 앱도 같은 테슬라 계정을 쓰면 할인을 나눠 씁니다. 주차 중엔 한 시간에 한 번만 보고, 자는 차는 깨우지 않습니다.</p>${t.noLoc ? '<div class="ts-err">위치 권한이 빠져 있습니다. 개발자 앱에 Vehicle Location 을 더하고 다시 로그인하세요.</div>' : ''}
       ${tsStreamHtml(t)}<div class="row" style="margin-top:14px"><a class="btn" href="/api/tesla/login">다시 로그인·권한 추가</a><button class="btn" id="tsUnlink">연결 끊기</button></div><details style="margin-top:12px"><summary>앱 정보·주소</summary>${steps}</details>` : steps)
-    + '<p class="note">읽기만 합니다. 문 열기·출발 같은 차 조작 권한은 요청하지 않습니다.</p><div class="mut" id="tsSetMsg" aria-live="polite"></div>';
+    + '<p class="note">차 명령을 끄면 읽기만 하고 조작 권한을 요청하지 않습니다. 켜면 잠금·공조·충전·목적지 보내기를 쓸 수 있고, 한 번에 약 $0.001을 무료 할인에서 씁니다(자는 차를 깨우면 $0.02).</p><div class="mut" id="tsSetMsg" aria-live="polite"></div>';
   const send = async (path, o, ok) => { const r = await api('/api/tesla/' + path, { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify(o) }); document.activeElement?.blur(); if (r.error) { if (r.origin) { TS = r; renderTesla(); } $('tsSetMsg').textContent = r.error; return; } TS = r; renderTesla(); $('tsSetMsg').textContent = ok; };
   $('tsSave').onclick = () => send('app', { clientId:$('tsId').value, clientSecret:$('tsSec').value }, '저장했습니다. 이제 테슬라로 로그인하세요.');
   if (!t.linked) return;
   $('tsStOn').onchange = async () => { const on = $('tsStOn').checked; $('tsStMsg').textContent = '확인 중…'; await send('stream', { on, host:$('tsStHost').value }, on ? '켰습니다.' : '껐습니다.'); };
   $('tsStSave').onclick = async () => { $('tsStMsg').textContent = '확인 중…'; await send('stream', { host:$('tsStHost').value, on:true }, '저장했습니다.'); };
   if ($('tsStChk')) $('tsStChk').onclick = async () => { $('tsStMsg').textContent = '확인 중…'; await send('stream/check', {}, '확인했습니다.'); };
-  const cfg = () => send('cfg', { on:$('tsOn').checked, alert:$('tsAl').checked, driveSec:+$('tsDrv').value, dailyMax:+$('tsMax').value }, '저장했습니다.');
-  for (const id of ['tsOn', 'tsAl', 'tsDrv', 'tsMax']) $(id).onchange = cfg;
+  const cfg = () => send('cfg', { on:$('tsOn').checked, alert:$('tsAl').checked, cmd:$('tsCm').checked, driveSec:+$('tsDrv').value, dailyMax:+$('tsMax').value }, '저장했습니다.');
+  for (const id of ['tsOn', 'tsAl', 'tsCm', 'tsDrv', 'tsMax']) $(id).onchange = cfg;
   if ($('tsCar')) $('tsCar').onchange = () => send('car', { vin:$('tsCar').value }, '차를 바꿨습니다.');
   $('tsUnlink').onclick = () => { if (confirm('테슬라 연결을 끊고 저장된 차 정보와 이력을 지울까요?')) send('unlink', {}, '연결을 끊었습니다.'); };
 }
@@ -4097,14 +4126,48 @@ async function loadTsAn() {
   const bars = (l) => { const m = l.reduce((a, x) => Math.max(a, x.eff), 100); return l.length ? `<div class="ts-bars">${l.map((x) => `<span>${esc(x.name)}</span><i style="width:${x.eff / m * 100}%"></i><b>${x.eff}% <small class="mut">${x.n}번·${x.km}km</small></b>`).join('')}</div>` : ''; };
   const dts = (d) => Date.parse(d + 'T12:00:00+09:00') / 1000;
   box.innerHTML = `<div class="mut" style="font-size:13px">${KST(r.from, true)}부터 테슬라 기록 ${r.samples.toLocaleString()}번을 대시캠·폰 GPS와 합쳐 계산</div>`
-    + sec('요약', `${r.tips.length ? `<ul class="ts-tips">${r.tips.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '<p class="mut" style="margin:0">전비·방전을 판단하기엔 기록이 아직 적습니다.</p>'}<div class="ts-grid">${cell('달린 거리', tsN(r.totals.km, 'km'), `${r.totals.trips}번`)}${cell('전비', r.eff ? r.eff + '%' : null, '표시 거리 대비 실제 거리')}${cell('충전', r.totals.kwh ? tsN(r.totals.kwh, 'kWh', 1) : null, `${r.charges.length}번`)}${cell('오르막 합', r.totals.climb ? tsN(r.totals.climb, 'm') : null)}${cell('100%일 때 거리', r.full ? tsN(r.full, 'km') : null)}${cell(r.nominal ? '배터리 용량' : '배터리 용량(추정)', r.pack ? tsN(r.pack, 'kWh', 1) : null, r.nominal ? '차가 알려 준 값' : '충전 기록으로 계산')}</div>`)
+    + sec('요약', `${r.tips.length ? `<ul class="ts-tips">${r.tips.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '<p class="mut" style="margin:0">전비·방전을 판단하기엔 기록이 아직 적습니다.</p>'}<div class="ts-grid">${cell('달린 거리', tsN(r.totals.km, 'km'), `${r.totals.trips}번`)}${cell('전비', r.eff ? r.eff + '%' : null, '표시 거리 대비 실제 거리')}${cell('충전', r.totals.kwh ? tsN(r.totals.kwh, 'kWh', 1) : null, `${r.charges.length}번${r.totals.won ? ` · ${r.totals.won.toLocaleString()}원` : ''}`)}${cell('1km 주행비', r.totals.wonKm ? r.totals.wonKm + '원' : null, '넣은 충전 단가 기준')}${cell('오르막 합', r.totals.climb ? tsN(r.totals.climb, 'm') : null)}${cell('100%일 때 거리', r.full ? tsN(r.full, 'km') : null)}${cell(r.nominal ? '배터리 용량' : '배터리 용량(추정)', r.pack ? tsN(r.pack, 'kWh', 1) : null, r.nominal ? '차가 알려 준 값' : '충전 기록으로 계산')}</div>`)
     + sec('기온별 전비', bars(r.byTemp)) + sec('평균 속도별 전비', bars(r.bySpeed), '100%면 차가 표시한 거리만큼 달렸다는 뜻입니다.')
     + sec('주차 중 방전', r.park.sentryOn || r.park.sentryOff ? `<div class="ts-grid">${['sentryOff', 'sentryOn'].map((k) => (r.park[k] ? cell(k === 'sentryOn' ? '감시 모드 켬' : '감시 모드 끔', `하루 ${r.park[k].pctDay}%`, `약 ${r.park[k].kmDay}km · ${r.park[k].hours}시간 기준`) : '')).join('')}</div>` : '')
     + sec('타이어 공기압', r.tires.length > 2 ? tsLine(['fl', 'fr', 'rl', 'rr'].map((k) => r.tires.map((x) => [dts(x.d), x[k]])), '타이어 공기압 추이') : '', '<b style="color:#3b8bff">앞 왼쪽</b> · <b style="color:#e11d48">앞 오른쪽</b> · <b style="color:#0d9488">뒤 왼쪽</b> · <b style="color:#d97706">뒤 오른쪽</b>')
     + sec('100%일 때 표시 거리', r.health.length > 2 ? tsLine([r.health.map(([d, v]) => [dts(d), v])], '100%일 때 거리 추이') : '', r.health.length > 2 ? `${esc(r.health[0][0])} ${r.health[0][1]}km → ${esc(r.health[r.health.length - 1][0])} ${r.health[r.health.length - 1][1]}km` : '')
     + sec('주행별', r.trips.length ? `<div style="display:grid;gap:8px">${r.trips.slice(0, 60).map((t) => `<button class="ts-tr" data-a="${+t.start}" data-b="${+t.end}"><b>${KST(t.start, true)} · ${tsN(t.km, 'km', 1)}${t.eff ? ` · 전비 ${t.eff}%` : ''}</b><span>${[t.avg != null ? `평균 ${t.avg} · 최고 ${t.max}km/h` : `최고 ${t.max}km/h`, t.climb ? (t.climb.min == null ? `오르막 ${t.climb.up}m · 내리막 ${t.climb.down}m` : `고도 ${t.climb.min}~${t.climb.max}m(↑${t.climb.up} ↓${t.climb.down})`) : '', t.soc0 != null ? `배터리 ${t.soc0}→${t.soc1}%` : '', t.whkm ? `약 ${t.kwh}kWh(${t.whkm}Wh/km)` : '', t.regen ? `회생 ${t.regen}kWh` : '', t.drv ? `급가속 ${t.drv.accel} · 급제동 ${t.drv.brake} · 급회전 ${t.drv.turn}` : '', t.outC != null ? `${tsN(t.outC, '°C', 0)}` : '', t.kwMax != null ? `출력 ${t.kwMin}~${t.kwMax}kW` : ''].filter(Boolean).join(' · ')}</span></button>`).join('')}</div>` : '', r.trips.length ? '누르면 그 주행의 영상·지도·고도·속도·배터리 그래프를 같이 봅니다.' : '')
-    + sec('충전', r.charges.length ? `<div style="display:grid;gap:8px">${r.charges.slice(0, 40).map((c) => `<div class="ts-tr" style="cursor:default"><b>${KST(c.start, true)} · ${c.soc0}→${c.soc1}%${c.now ? ' · 충전 중' : ''}</b><span>${[c.kwh ? tsN(c.kwh, 'kWh', 1) : '', c.peak ? `최고 ${tsN(c.peak, 'kW')}` : '', c.fast ? '급속' : '', c.guess ? '시각은 어림' : tsDur(c.min)].filter(Boolean).join(' · ')}</span></div>`).join('')}</div>` : '');
+    + sec('충전', r.charges.length ? `<div style="display:grid;gap:8px">${r.charges.slice(0, 40).map((c) => `<div class="ts-tr" style="cursor:default"><b>${KST(c.start, true)} · ${c.soc0}→${c.soc1}%${c.now ? ' · 충전 중' : ''}</b><span>${[c.kwh ? tsN(c.kwh, 'kWh', 1) : '', c.peak ? `최고 ${tsN(c.peak, 'kW')}` : '', c.fast ? '급속' : '', c.won ? c.won.toLocaleString() + '원' : '', c.guess ? '시각은 어림' : tsDur(c.min)].filter(Boolean).join(' · ')}</span></div>`).join('')}</div>` : '');
 }
+$('tsCmd').onclick = async (e) => {
+  const b = e.target.closest('[data-c]'), c = b && TS.cmds.find((x) => x.id === b.dataset.c); if (!c) return; const o = { cmd:c.id };
+  if (c.arg) { const v = prompt(`${c.name} (${c.arg[0]}~${c.arg[1]})`, c.id === 'temp' ? '22' : '80'); if (v == null) return; o.arg = +v; } if (c.risk) { if (!confirm(`${c.name}: 지금 할까요?`)) return; o.confirm = true; }
+  b.disabled = true; $('tsMsg').textContent = '차에 보내는 중…'; const r = await rdPost('/api/tesla/cmd', o); b.disabled = false; $('tsMsg').textContent = ''; toast(r.ok ? { level:'info', title:`${r.name} 완료` } : { level:'warn', title:`${c.name} 실패`, detail:r.error });
+};
+// ---------- 주행 안내(단속·목적지·비서) ----------
+const rdPost = (p, o) => api(p, { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify(o || {}) }).catch(() => ({ error:'서버에 닿지 않습니다' }));
+const rdKm = (m) => (m >= 1000 ? (m / 1000).toFixed(1) + 'km' : Math.round(m / 10) * 10 + 'm');
+function renderRoad() {
+  const d = RD, live = d.pos && d.age < 20, c = (k, v, sub = '', warn = false) => (v == null ? '' : `<div class="ts-c${warn ? ' warn' : ''}"><span>${k}</span><b>${v}</b>${sub ? `<small>${sub}</small>` : ''}</div>`), n = live && d.next?.d < 3000 ? d.next : null, s = live ? d.section : null;
+  const cells = [live ? c('속도', `${d.kmh ?? '-'}km/h`, d.limit ? `제한 ${d.limit}` : '', d.limit && d.kmh > d.limit + 5) : '', s ? c('구간단속 평균', `${s.avg}km/h`, `${s.over ? `${s.target} 이하로` : `제한 ${s.lim ?? '-'}`} · ${rdKm(s.rem)} 남음`, s.over) : '', n ? c(esc(n.label), rdKm(n.d), n.lim ? `제한 ${n.lim}${n.fine ? ` · 과태료 약 ${n.fine / 10000}만원` : ''}` : '', n.over > 5) : '',
+    d.nav ? c(esc(d.nav.dest.name), `${d.nav.etaMin}분`, `${rdKm(d.nav.rem)}${d.nav.soc != null ? ` · 도착 배터리 ${d.nav.soc}%` : ''}`, d.nav.soc != null && d.nav.soc < 10) : '', d.event ? c(esc(d.event.kind), rdKm(d.event.d), esc(d.event.text), true) : '', d.wx ? c('날씨', `${esc(d.wx.text)} ${Math.round(d.wx.temp)}°`, d.wx.pm ? `초미세먼지 ${esc(d.wx.pm)}` : '') : ''].join('');
+  $('roadBody').innerHTML = `${cells ? `<div class="ts-grid" style="margin-top:0">${cells}</div>` : ''}${live ? '' : `<p class="mut" style="margin:${cells ? 10 : 0}px 0 0">달리면 앞쪽 단속과 구간 평균속도를 여기와 차 화면에서 함께 봅니다.</p>`}`;
+  $('roadNavB').hidden = !d.nav || ROLE !== 'admin'; $('roadSend').hidden = !TS?.cmdReady;
+}
+async function loadRoad() { const r = await api('/api/road').catch(() => ({ error:1 })); if (!r.error) { RD = r; renderRoad(); } }
+$('roadNavB').onclick = async (e) => { const b = e.target.closest('[data-rd]'); if (!b) return; if (b.dataset.rd === 'stop') { await rdPost('/api/road/cancel'); return loadRoad(); } const r = await rdPost('/api/road/send', RD.nav.dest); toast(r.ok ? { level:'info', title:'차 내비로 보냈습니다' } : { level:'warn', title:'보내지 못했습니다', detail:r.error }); };
+let rdFound = [];
+$('roadF').onsubmit = async (e) => { e.preventDefault(); $('roadList').innerHTML = '<span class="mut">찾는 중…</span>'; const r = await api('/api/road/search?q=' + encodeURIComponent($('roadQ').value)).catch(() => ({ error:'찾지 못했습니다' })); rdFound = r.list || []; $('roadList').innerHTML = r.error ? `<span class="mut">${esc(r.error)}</span>` : rdFound.map((x, i) => `<button class="ts-tr" data-i="${i}"><b>${esc(x.name)}</b><span>${esc(x.addr || '')}${x.d != null ? ` · ${rdKm(x.d)}` : ''}</span></button>`).join('') || '<span class="mut">찾은 곳이 없습니다</span>'; };
+$('roadList').onclick = async (e) => { const b = e.target.closest('[data-i]'); if (!b) return; const r = await rdPost('/api/road/go', rdFound[+b.dataset.i]); if (r.error) return toast({ level:'warn', title:'안내를 시작하지 못했습니다', detail:r.error }); $('roadList').innerHTML = ''; $('roadQ').value = ''; loadRoad(); };
+const asAsk = async (o) => { $('asT').hidden = false; $('asT').textContent = '확인하는 중…'; const r = await rdPost('/api/assist', o); $('asT').textContent = r.text || r.error; };
+$('asBtns').onclick = (e) => { const b = e.target.closest('[data-a]'); if (b) asAsk({ id:b.dataset.a }); }; $('asF').onsubmit = (e) => { e.preventDefault(); if ($('asQ').value.trim()) asAsk({ q:$('asQ').value }); };
+$('roadPassD').ontoggle = async () => {
+  if (!$('roadPassD').open) return; const r = await api('/api/road/passes?days=30').catch(() => ({ error:'읽지 못했습니다' })); if (r.error) { $('roadPass').textContent = r.error; return; }
+  $('roadPass').innerHTML = !r.n ? `<p class="mut" style="margin:0">${r.left ? `지난 주행 ${r.left}번을 계산하는 중입니다.` : '지나간 단속 지점이 없습니다.'}</p>` : `<div class="ts-grid" style="margin-top:0"><div class="ts-c"><span>지난 단속</span><b>${r.n}곳</b></div><div class="ts-c${r.over ? ' warn' : ''}"><span>${r.margin}km/h 넘게 통과</span><b>${r.over}번</b>${r.fine ? `<small>과태료라면 약 ${(r.fine / 10000).toLocaleString()}만원</small>` : ''}</div></div><div style="display:grid;gap:6px;margin-top:8px">${r.list.map((x) => `<button class="ts-tr" data-ts="${+x.ts}"><b>${x.kmh}km/h (제한 ${x.lim})</b><span>${KST(x.ts, true)} · ${esc(x.label)}${x.name ? ' · ' + esc(x.name) : ''}</span></button>`).join('')}</div><p class="note">GPS 속도로 어림한 값이라 실제 단속 여부와 다를 수 있습니다.</p>`;
+};
+$('roadPass').onclick = (e) => { const b = e.target.closest('[data-ts]'); if (b) openSim({ from:+b.dataset.ts - 60, to:+b.dataset.ts + 60, at:+b.dataset.ts - 8 }, `단속 통과 · ${KST(+b.dataset.ts, true)}`); };
+function renderRoadInfo() { const i = RD.info; if (!i) return; const d = (t) => (t ? KST(t, true) : '-'); $('roadInfo').innerHTML = `<span>쓰는 지점</span><span>${i.total.toLocaleString()}곳${i.std ? ` · 공공데이터 ${i.std.n.toLocaleString()}곳(${esc(i.std.by)}, ${d(i.std.at)})` : ''}${i.osm ? ` · OSM ${i.osm.n.toLocaleString()}곳` : ''}</span>${i.osm?.poi ? `<span>쉼터·충전소</span><span>${i.osm.poi.toLocaleString()}곳</span>` : ''}${i.stdErr ? `<span>공공데이터 오류</span><span style="color:var(--bad)">${esc(i.stdErr)}</span>` : ''}${i.osmErr ? `<span>OSM 오류</span><span>${esc(i.osmErr)}</span>` : ''}`; $('roadUnhide').hidden = !i.hidden; }
+$('roadRef').onclick = async () => { $('roadRef').disabled = true; $('roadMsg').textContent = '받는 중… 1~3분 걸립니다'; const r = await rdPost('/api/road/refresh'); $('roadRef').disabled = false; $('roadMsg').textContent = r.error || (r.info.stdErr || r.info.osmErr ? '일부를 받지 못했습니다' : '받았습니다'); if (r.info) { RD.info = r.info; renderRoadInfo(); } };
+$('roadCsv').onchange = async () => { const f = $('roadCsv').files[0]; if (!f) return; $('roadMsg').textContent = '넣는 중…'; const r = await api('/api/road/import', { method:'POST', headers:{ 'content-type':'text/csv' }, body:f }).catch(() => ({ error:'보내지 못했습니다' })); $('roadCsv').value = ''; $('roadMsg').textContent = r.error || `${r.n.toLocaleString()}곳을 넣었습니다`; if (r.info) { RD.info = r.info; renderRoadInfo(); } };
+$('roadSay').onclick = () => rdPost('/api/road/say'); $('roadUnhide').onclick = async () => { const r = await rdPost('/api/road/hide', { reset:true }); if (r.info) { RD.info = r.info; renderRoadInfo(); } };
+document.querySelectorAll('[data-tab="settings"]').forEach((b) => b.addEventListener('click', () => loadRoad().then(renderRoadInfo)));
+setTimeout(() => { loadRoad(); if (ROLE === 'admin') api('/api/assist').then((r) => { if (r.buttons) $('asBtns').innerHTML = r.buttons.map((b) => `<button class="btn sm" data-a="${esc(b.id)}">${esc(b.name)}</button>`).join(''); }).catch(() => {}); }, 300);
+setInterval(() => { if (!document.hidden && tab === 'live') loadRoad(); }, 30000);
 const tsAnClose = () => { $('tsAnDlg').classList.remove('on'); document.body.style.overflow = ''; };
 $('tsAnB').onclick = () => { $('tsAnDlg').classList.add('on'); document.body.style.overflow = 'hidden'; loadTsAn(); };
 $('tsAnD').onchange = loadTsAn; $('tsAnC').onclick = tsAnClose;
