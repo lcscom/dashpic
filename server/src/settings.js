@@ -80,7 +80,8 @@ const DEFAULTS = {
   },
   scoreSpeedKmh: 110,   // 6 운전 점수의 과속 기준
   // 외부 앱 연동(내부망 전용): 다른 앱·NVR·홈 어시스턴트가 전방·후방 라이브를 RTSP·HLS·MJPEG·JPEG 로 가져감 (src/ext.js)
-  extApi: true, extKey: '', extHost: '',   // 기본으로 켜짐(키는 처음 실행 때 저절로) extCidrs: '192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, fc00::/7', extRtsp: true, extMjpegFps: 5, extMaxWidth: 1280, extMaxClients: 8,
+  extApi: true, extKey: '', extHost: '',   // 기본으로 켜짐(키는 처음 실행 때 저절로)
+  extCidrs: '192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, fc00::/7', extRtsp: true, extMjpegFps: 5, extMaxWidth: 1280, extMaxClients: 8,
   sosNtfyUrl: '', sosNtfyToken: '', sosWebhookUrl: '',
   // 서버 운영
   backupDir: '/backup',   // compose가 호스트 /opt/dashpic/backup을 붙인다(NAS를 거기에 마운트하면 다른 디스크로). 쓸 수 없으면 데이터 폴더
@@ -311,6 +312,8 @@ function create(db, env) {
   cur = merge(DEFAULTS, cur);
   const listeners = [];
   // 외부 앱 연동은 기본으로 켬: 예전 설치(꺼진 채 저장됨)도 한 번 켜 줌. 그 뒤 관리 UI에서 끄면 그대로 둠
+  // 기본값이 빠져 있던 판에서 저장해 '허용 대역'이 빈 값(모두 거절)으로 굳은 것을 한 번 되돌림
+  if (!db.kv.get('migExtCidr')) { if (cur.extCidrs === '') { cur = { ...cur, extCidrs: DEFAULTS.extCidrs }; db.kv.set('settings', cur); } db.kv.set('migExtCidr', 1); }
   if (!db.kv.get('migExtOn')) { cur = { ...cur, extApi: true, phone: { ...cur.phone, lanShare: true } }; db.kv.set('migExtOn', 1); db.kv.set('settings', cur); }
   // 켜져 있는데 키가 없으면 만들어 둠 (관리 → 외부 앱 연동에서 보고 바꿈)
   if ((cur.extApi || cur.phone?.lanShare) && !cur.extKey) { cur = { ...cur, extKey: crypto.randomBytes(24).toString('base64url') }; db.kv.set('settings', cur); }

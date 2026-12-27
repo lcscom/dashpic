@@ -127,6 +127,18 @@
 .carrow { width:22px; height:22px; border-radius:50%; background:#3b8bff; border:2.5px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.4); position:relative; }
 .carrow i { position:absolute; left:50%; top:-9px; width:0; height:0; margin-left:-6px; border-left:6px solid transparent; border-right:6px solid transparent; border-bottom:10px solid #3b8bff; }
 @media (max-width:860px) { .simvids, .simgrid { grid-template-columns:1fr; } #sMap { height:260px; } .simvids.zoom .sv.big { height:auto; aspect-ratio:16/9; } }
+/* 테슬라 */
+.ts-top { display:flex; align-items:flex-end; gap:14px; flex-wrap:wrap; } .ts-soc { font-size:44px; font-weight:760; line-height:1; letter-spacing:-1px; font-variant-numeric:tabular-nums; } .ts-soc small { font-size:18px; font-weight:640; margin-left:2px; }
+.ts-rng { display:grid; gap:2px; font-size:13.5px; } .ts-rng b { font-size:17px; font-variant-numeric:tabular-nums; }
+.ts-bar { position:relative; height:12px; border-radius:99px; background:var(--s3); margin:14px 0 4px; overflow:hidden; } .ts-bar i { position:absolute; inset:0 auto 0 0; border-radius:99px; background:var(--ok); } .ts-bar i.low { background:var(--bad); } .ts-bar i.chg { background:var(--acc); } .ts-bar u { position:absolute; top:0; bottom:0; width:2px; background:var(--tx); opacity:.7; }
+.ts-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(138px, 1fr)); gap:8px; margin-top:12px; } .ts-c { background:var(--s2); border:1px solid var(--line); border-radius:12px; padding:9px 12px; display:grid; gap:2px; min-width:0; align-content:start; } .ts-c span { font-size:12px; color:var(--mut); } .ts-c b { font-size:15px; font-weight:660; overflow-wrap:anywhere; } .ts-c small { font-size:12px; color:var(--tx-2); overflow-wrap:anywhere; } .ts-c.warn { border-color:var(--warn); } .ts-c.warn b { color:var(--warn); }
+.ts-tire { display:grid; grid-template-columns:1fr 1fr; gap:2px 14px; font-size:14px; font-weight:640; font-variant-numeric:tabular-nums; }
+.ts-err { margin-top:10px; padding:10px 12px; border-radius:12px; background:var(--warn-s); font-size:13.5px; }
+.ts-steps { margin:0; padding-left:20px; display:grid; gap:12px; font-size:14px; line-height:1.55; } .ts-steps code { user-select:all; word-break:break-all; background:var(--s2); border:1px solid var(--line); border-radius:6px; padding:1px 6px; font-size:12.5px; }
+.ts-steps .kv > span { word-break:normal; overflow-wrap:anywhere; } .ts-steps li > .row { margin-top:8px; }
+.ts-sec { border:1px solid var(--line); border-radius:14px; background:var(--s2); } .ts-sec > summary { padding:12px 14px; cursor:pointer; font-weight:660; display:flex; justify-content:space-between; gap:10px; } .ts-sec > summary > span { flex:1; text-align:left; } .ts-sec > summary small { font-weight:500; color:var(--mut); text-align:right; }
+.ts-kv { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap:0 24px; padding:0 14px 12px; } .ts-kv div { display:flex; justify-content:space-between; gap:14px; padding:6px 0; border-top:1px solid var(--line); font-size:13px; min-width:0; } .ts-kv span { color:var(--tx-2); overflow-wrap:anywhere; } .ts-kv b { font-weight:600; text-align:right; overflow-wrap:anywhere; max-width:62%; }
+#tsHist svg { width:100%; height:74px; display:block; }
 /* 지도 바탕은 회색 — 경로·속도·충격 색이 잘 보이게 */
 .leaflet-tile-pane { filter: grayscale(1) contrast(.88) brightness(1.05); }
 [data-theme="dark"] .leaflet-tile-pane { filter: invert(1) grayscale(1) brightness(.82) contrast(.9); }
@@ -524,7 +536,7 @@ body.role-video [data-admin] { display:none !important; }
 @media (max-width:1020px) {
   .live-grid, .trip-grid { grid-template-columns:minmax(0, 1fr); }
   .live-grid > .stack { display:contents; }
-  .o-map { order:1; } .o-video { order:2; } .o-car { order:3; } .o-phone { order:4; } .o-cmd { order:5; }
+  .o-map { order:1; } .o-video { order:2; } .o-car { order:3; } .o-tesla { order:2; } .o-phone { order:4; } .o-cmd { order:5; }
   .hero { grid-template-columns:minmax(0, 1fr); gap:18px; }
   .admin { grid-template-columns:minmax(0, 1fr); }
   .anav { display:none; }
@@ -734,6 +746,11 @@ body.saving main { padding-bottom:120px; }
           </div>
           <div class="mut" id="privTxt" style="font-size:13px;margin-top:6px" hidden></div>
           <div class="lplates" id="livePlates" hidden><span class="mut lpl-h">최근 인식</span><div class="lpl-row" id="livePlateRow"></div></div>
+        </section>
+        <section class="card o-tesla" id="tsCard" data-admin>
+          <div class="card-h"><h2><i data-ic="bolt"></i><span id="tsName">테슬라</span></h2><span class="mut num" id="tsAge"></span></div>
+          <div id="tsBody"></div>
+          <div class="row" style="margin-top:12px" id="tsActs" hidden><button class="btn pri" id="tsAll">모든 정보 보기</button><button class="btn" id="tsRef">새로 읽기</button><span class="mut" id="tsMsg" aria-live="polite"></span></div>
         </section>
         <section class="card o-car">
           <div class="card-h"><h2><i data-ic="car"></i>내 차</h2><span class="mut num" id="carAge"></span></div>
@@ -1065,6 +1082,11 @@ body.saving main { padding-bottom:120px; }
           </div>
         </section>
 
+        <section class="card as" id="secTesla" data-ic="bolt" data-nav="테슬라 연동">
+          <button class="as-h" aria-expanded="false"><span class="as-ic"><i data-ic="bolt"></i></span><span class="as-t">테슬라 연동<small>공식 API로 배터리·타이어·문·충전·정비까지 한 화면에(읽기 전용)</small></span><span class="as-chev"><i data-ic="chevDown"></i></span></button>
+          <div class="as-b" id="tsSetup"></div>
+        </section>
+
         <section class="card as" id="secExt" data-ic="link" data-nav="외부 앱 연동">
           <button class="as-h" aria-expanded="false"><span class="as-ic"><i data-ic="link"></i></span><span class="as-t">외부 앱 연동 (내부망)<small>다른 앱·NVR·홈 어시스턴트·VLC 가 전방·후방 라이브를 RTSP·HLS·MJPEG·사진으로</small></span><span class="as-chev"><i data-ic="chevDown"></i></span></button>
           <div class="as-b"><div class="form"></div>
@@ -1260,6 +1282,15 @@ body.saving main { padding-bottom:120px; }
       </div>
     </div>
     <div class="kbd"><kbd>Space</kbd> 재생 · <kbd>←</kbd><kbd>→</kbd> 10초 · 영상 누르면 확대 · <kbd>Esc</kbd> 닫기</div>
+  </div>
+</div>
+<div class="modal" id="tsDlg" role="dialog" aria-modal="true" aria-labelledby="tsTitle">
+  <div class="sheet" style="max-width:1100px">
+    <div class="sheet-h"><div class="ptitle" id="tsTitle">테슬라 모든 정보</div><button class="btn icon" id="tsClose" aria-label="닫기"><i data-ic="x"></i></button></div>
+    <div class="row"><input id="tsQ" placeholder="항목 찾기 (예: 타이어, battery)" aria-label="항목 찾기" style="flex:1; min-width:160px"><button class="btn" id="tsFresh">상세 정보 모두 새로 읽기</button></div>
+    <div class="mut" id="tsUse" style="font-size:13px"></div>
+    <div id="tsHist"></div>
+    <div id="tsAllBody" style="display:grid; gap:10px"></div>
   </div>
 </div>
 <div class="modal" id="maskDlg" role="dialog" aria-modal="true" aria-labelledby="mkTitle">
@@ -1578,6 +1609,7 @@ $('follow').onchange = () => { const g = best(); if ($('follow').checked && g &&
 // 실시간 스트림
 let unread = 0;
 const badge = () => { for (const id of ['alertBadge', 'alertBadge2']) { const b = $(id); b.style.display = unread ? '' : 'none'; b.textContent = unread > 99 ? '99+' : unread; } };
+const tsLater = debounce(() => loadTesla().catch(() => {}), 500);
 const tripsLater = debounce(() => { if (tab === 'trips') loadTrips(); }, 1500);
 const diagLater = debounce(() => { if (tab === 'settings') renderPhoneDiag(); }, 250);
 function connect() {
@@ -1595,6 +1627,7 @@ function connect() {
         if (o.telemetry) { st.tele = o.telemetry.data; $('tele').textContent = JSON.stringify(o.telemetry.data, null, 1); }
         scheduleLive(); break;
       case 'online': st.online = o.online; scheduleLive(); break;
+      case 'tesla': tsLater(); break;
       case 'cam': st.camOnline = !!o.online; scheduleLive(); break;
       case 'gps': onGps(o); break;
       case 'status': st.phoneStatus = o; scheduleLive(); break;
@@ -2429,6 +2462,9 @@ const MX_DEF = [
   { id:'bat', name:'폰 배터리', unit:'%', color:'#16a34a', def:true, step:true },
   { id:'lte', name:'폰 LTE 사용', unit:'MB/분', color:'#ea580c', def:false },
   { id:'queue', name:'폰 업로드 대기', unit:'개', color:'#a855f7', def:false, step:true },
+  { id:'tsoc', name:'테슬라 배터리', unit:'%', color:'#0d9488', def:true, step:true },
+  { id:'tkw', name:'테슬라 출력(−는 회생)', unit:'kW', color:'#e11d48', def:false, zero:true },
+  { id:'tout', name:'바깥 기온', unit:'°C', color:'#0284c7', def:false, step:true },
 ];
 let MX_ON; try { MX_ON = JSON.parse(localStorage.getItem(MX_KEY) || 'null'); } catch {}
 if (!MX_ON) MX_ON = Object.fromEntries(MX_DEF.map((m) => [m.id, m.def]));
@@ -2467,7 +2503,7 @@ function mxSeries(d) {
     spd2: [(d.camSpd || []), ph.filter((p) => p[3] != null).map((p) => [p[0], p[3]])],
     sat: fromTele('signal.length'),
     gacc: ph.filter((p) => p[2] != null).map((p) => [p[0], p[2]]),
-    bat: fromTele('battery'), lte, queue: fromTele('upQueue'),
+    bat: fromTele('battery'), lte, queue: fromTele('upQueue'), tsoc: fromTele('tesla.soc'), tkw: fromTele('tesla.kw'), tout: fromTele('tesla.outC'),
   };
 }
 function mxPath(ser, X, Y, step) {
@@ -3152,7 +3188,7 @@ async function loadAlerts() {
 }
 const AL_IC = { critical:'oct', warn:'tri', info:'info' };
 const dayHead = (d) => { const l = dayLabel(d); return l === '오늘' || l === '어제' ? `${l} · ${+d.slice(5, 7)}월 ${+d.slice(8, 10)}일` : `${+d.slice(5, 7)}월 ${+d.slice(8, 10)}일 ${l.slice(-3)}`; };
-const AL_TYPE = { impact:'충격', parkimpact:'주차 충격', parkscene:'주차 중 움직임', follow:'따라오는 차', geofence:'장소', battery:'배터리', dvr:'블랙박스', camhealth:'카메라 상태', recgap:'녹화 끊김', pipeline:'서버', login:'로그인', maint:'점검', monthly:'월간', weekly:'주간', rest:'휴식', data:'데이터', plate:'번호판', sos:'SOS', test:'테스트' };
+const AL_TYPE = { tesla:'테슬라', impact:'충격', parkimpact:'주차 충격', parkscene:'주차 중 움직임', follow:'따라오는 차', geofence:'장소', battery:'배터리', dvr:'블랙박스', camhealth:'카메라 상태', recgap:'녹화 끊김', pipeline:'서버', login:'로그인', maint:'점검', monthly:'월간', weekly:'주간', rest:'휴식', data:'데이터', plate:'번호판', sos:'SOS', test:'테스트' };
 let alertType = '', alertQ = '', alertOpen = new Set(), alertMutes = {};
 const alKey = (a) => a.type + '|' + String(a.title).replace(/\d+(\.\d+)?/g, '#');
 async function loadAlertMutes() {
@@ -3870,6 +3906,139 @@ $('fAdd').onclick = async () => {
   $('fErr').textContent = ''; $('fName').value = ''; pick.setRadius(0); loadFences();
 };
 
+// ======================= 테슬라(공식 API, 읽기 전용) =======================
+let TS = null;
+const tsN = (v, u = '', d = 0) => (v == null ? '-' : (+v).toLocaleString('ko-KR', { maximumFractionDigits:d }) + u);
+const tsDur = (m) => (m == null ? '' : m >= 60 ? `${Math.floor(m / 60)}시간 ${Math.round(m % 60)}분` : `${Math.round(m)}분`);
+const TS_CHG = { Charging:'충전 중', Complete:'충전 완료', Stopped:'충전 멈춤', Disconnected:'연결 안 됨', Connected:'연결됨', NoPower:'전원 없음', Starting:'충전 시작 중', Calibrating:'보정 중' };
+const TS_SHIFT = { P:'주차', D:'주행', R:'후진', N:'중립' };
+const TS_ST = { online:'깨어 있음', asleep:'자는 중', offline:'오프라인' };
+const TS_KEEP = { dog:'애견 모드', camp:'캠핑 모드', on:'공조 유지' };
+const tsMk = L.marker([0, 0], { opacity:0, interactive:false, keyboard:false, icon:L.divIcon({ className:'park-ic', iconSize:[30, 30], iconAnchor:[15, 15], html:'<span style="background:#e11d48">T</span>' }) }).addTo(liveMap);
+async function loadTesla() { if (ROLE !== 'admin') return; const r = await api('/api/tesla'); if (r.error) return; TS = r; renderTesla(); }
+function renderTesla() {
+  const t = TS, s = t.sum, body = $('tsBody');
+  $('tsActs').hidden = !t.linked && !s; $('tsRef').disabled = !t.linked;
+  $('tsName').textContent = s?.name || '테슬라';
+  $('tsAge').textContent = s ? `${TS_ST[t.state] || ''}${t.state ? ' · ' : ''}${ago(s.ts)}` : '';
+  tsMk.setOpacity(0);
+  const err = t.needLogin ? '테슬라 로그인이 만료됐습니다. <a href="/api/tesla/login">다시 로그인</a>' : t.err ? esc(t.err.msg) : '';
+  if (!s) {
+    body.innerHTML = t.linked ? `<p class="mut">차에서 첫 정보를 기다리는 중입니다.</p>${err ? `<div class="ts-err">${err}</div>` : ''}`
+      : `<p class="mut" style="margin:0 0 12px">연결하면 배터리·주행가능 거리·타이어·문·온도·충전·정비까지 대시캠 화면과 같이 봅니다.</p><button class="btn pri" id="tsGo">테슬라 연결하기</button>${err ? `<div class="ts-err">${err}</div>` : ''}`;
+    if ($('tsGo')) $('tsGo').onclick = tsOpenSetup;
+    return renderTsSetup();
+  }
+  const cell = (k, v, sub = '', warn = false) => (v == null || v === '-' ? '' : `<div class="ts-c${warn ? ' warn' : ''}"><span>${k}</span><b>${v}</b>${sub ? `<small>${sub}</small>` : ''}</div>`);
+  const chg = s.charging === 'Charging', drv = s.shift && s.shift !== 'P', W = s.tireWarn || [];
+  const cells = [
+    cell('상태', s.shift ? TS_SHIFT[s.shift] || esc(s.shift) : null, drv ? `${tsN(s.kmh)}km/h${s.kw != null ? ` · ${tsN(s.kw)}kW` : ''}` : s.user ? '차 안에 사람 있음' : ''),
+    cell('충전', s.charging ? TS_CHG[s.charging] || esc(s.charging) : null, chg ? `${tsN(s.chargeKw)}kW · ${s.fullMin ? tsDur(s.fullMin) + ' 남음' : ''}` : s.addedKwh ? `지난 충전 ${tsN(s.addedKwh, 'kWh', 1)}` : ''),
+    cell('잠금', s.locked == null ? null : s.locked ? '잠김' : '열림', '', s.locked === false && !drv && s.user === false),
+    cell('문·창문', s.open == null ? null : s.open.length ? `${s.open.length}곳 열림` : '모두 닫힘', esc((s.open || []).join(', ')), s.open?.length > 0),
+    s.tires ? `<div class="ts-c${W.length ? ' warn' : ''}"><span>타이어 (psi)</span><div class="ts-tire"><div>${tsN(s.tires.fl, '', 1)}</div><div>${tsN(s.tires.fr, '', 1)}</div><div>${tsN(s.tires.rl, '', 1)}</div><div>${tsN(s.tires.rr, '', 1)}</div></div>${W.length ? `<small>${esc(W.join(', '))} 경고</small>` : s.tireRec ? `<small>권장 ${tsN(s.tireRec[0], '', 0)} / ${tsN(s.tireRec[1], '', 0)}</small>` : ''}</div>` : '',
+    cell('실내 / 바깥', s.inC == null && s.outC == null ? null : `${tsN(s.inC, '°', 1)} / ${tsN(s.outC, '°', 1)}`, s.keeper ? TS_KEEP[s.keeper] || esc(s.keeper) : s.climate ? `공조 켜짐 · ${tsN(s.setC, '°', 1)}` : s.climate === false ? '공조 꺼짐' : ''),
+    cell('누적 거리', s.odoKm == null ? null : tsN(s.odoKm, 'km')),
+    cell('목적지', s.dest ? esc(s.dest) : null, [s.destKm != null ? tsN(s.destKm, 'km', 1) : '', s.destMin != null ? tsDur(s.destMin) : '', s.destSoc != null ? `도착 때 ${tsN(s.destSoc)}%` : ''].filter(Boolean).join(' · ')),
+    cell('감시 모드', s.sentry == null ? null : s.sentry ? '켜짐' : '꺼짐', s.dashcam === 'Recording' ? '차 블랙박스 녹화 중' : ''),
+    cell('소프트웨어', s.sw ? esc(s.sw) : null, s.swNext ? `${esc(s.swNext)} 업데이트 있음` : ''),
+  ].join('');
+  body.innerHTML = `<div class="ts-top"><div class="ts-soc">${tsN(s.soc)}<small>%</small></div><div class="ts-rng"><b>${tsN(s.rangeKm, 'km')}</b><span class="mut">주행가능${s.estKm != null ? ` · 최근 운전 기준 ${tsN(s.estKm, 'km')}` : ''}</span></div></div>
+    <div class="ts-bar" role="img" aria-label="배터리 ${tsN(s.soc)}%, 충전 목표 ${tsN(s.limit)}%"><i class="${chg ? 'chg' : s.soc <= 15 ? 'low' : ''}" style="width:${Math.max(0, Math.min(100, +s.soc || 0))}%"></i>${s.limit != null ? `<u style="left:calc(${Math.min(100, +s.limit)}% - 2px)"></u>` : ''}</div>
+    ${s.limit != null ? `<div class="mut" style="font-size:12px;text-align:right">충전 목표 ${tsN(s.limit)}%</div>` : ''}<div class="ts-grid">${cells}</div>${err ? `<div class="ts-err">${err}</div>` : ''}`;
+  if (s.lat != null && s.lon != null) tsMk.setLatLng([s.lat, s.lon]).setOpacity(st.car?.lat != null && liveMap.distance([st.car.lat, st.car.lon], [s.lat, s.lon]) < 60 ? 0 : 1);   // 대시캠 위치와 겹치면 숨김
+  renderTsSetup();
+}
+function tsOpenSetup() { show('settings'); const c = $('secTesla'); c.classList.add('open'); c.querySelector('.as-h').setAttribute('aria-expanded', 'true'); setTimeout(() => c.scrollIntoView({ block:'start' }), 80); }
+function renderTsSetup() {
+  const box = $('tsSetup'), t = TS; if (!box || !t || box.contains(document.activeElement) && /INPUT/.test(document.activeElement.tagName)) return;
+  const u = t.use, c = t.cfg, app = `<div class="row"><input id="tsId" placeholder="Client ID" aria-label="Client ID" autocomplete="off" value="${esc(t.clientId)}" style="flex:1; min-width:180px"><input id="tsSec" type="password" placeholder="${t.configured ? 'Client Secret (저장됨)' : 'Client Secret'}" aria-label="Client Secret" autocomplete="new-password" style="flex:1; min-width:180px"><button class="btn" id="tsSave">저장</button></div>`;
+  const steps = `<ol class="ts-steps">
+      <li><a href="https://developer.tesla.com/" target="_blank" rel="noopener">developer.tesla.com</a> 에 테슬라 계정으로 로그인해 앱을 만듭니다(계정에 2단계 인증이 켜져 있어야 합니다). 이미 만든 앱이 있으면 아래 주소만 더해도 됩니다.
+        <div class="kv sub" style="margin-top:8px"><span>Allowed Origin</span><span><code>${esc(t.origin)}</code></span><span>Redirect URI</span><span><code>${esc(t.redirect)}</code></span><span>인증 방식</span><span>둘 다 쓰는 것(Authorization Code and Machine-to-Machine)</span><span>권한(Scope)</span><span>Profile Information, Vehicle Information, Vehicle Location, Vehicle Charging Management</span></div></li>
+      <li>앱의 Client ID 와 Client Secret 을 넣고 저장합니다.${app}</li>
+      <li>테슬라로 로그인해 허용합니다.<div class="row"><a class="btn pri" id="tsLogin" href="/api/tesla/login" ${t.configured ? '' : 'aria-disabled="true" style="opacity:.45;pointer-events:none"'}>테슬라로 로그인</a></div></li></ol>`;
+  box.innerHTML = (t.linked ? `<div class="kv sub"><span>연결</span><span>연결됨</span>${t.cars.length > 1 ? `<span>차</span><span><select id="tsCar" aria-label="차 고르기">${t.cars.map((x) => `<option value="${esc(x.vin)}" ${x.vin === t.vin ? 'selected' : ''}>${esc(x.name)} (…${esc(x.vin.slice(-6))})</option>`).join('')}</select></span>` : ''}<span>오늘 조회</span><span>${u.today} / ${u.max}번</span><span>이번 달</span><span>${u.total}번 · 약 $${(u.total * 0.002).toFixed(2)}</span></div>
+      <div class="row" style="margin-top:12px"><label class="chk"><input type="checkbox" class="sw" id="tsOn" ${c.on ? 'checked' : ''}> 자동으로 읽기</label><label class="chk"><input type="checkbox" class="sw" id="tsAl" ${c.alert ? 'checked' : ''}> 테슬라 알림</label></div>
+      <div class="row" style="margin-top:8px"><label>주행 중 간격 <select id="tsDrv">${[60, 120, 300, 600].map((x) => `<option value="${x}" ${x === c.driveSec ? 'selected' : ''}>${x / 60}분</option>`).join('')}</select></label><label>하루 상한 <input type="number" id="tsMax" min="20" max="2000" value="${c.dailyMax}" style="width:96px"> 번</label></div>
+      <p class="note">조회 한 번에 약 $0.002, 테슬라가 달마다 $10을 할인합니다. 150번이면 한 달 약 $9입니다. 주차 중엔 한 시간에 한 번만 보고, 자는 차는 깨우지 않습니다.</p>${t.noLoc ? '<div class="ts-err">위치 권한이 빠져 있습니다. 개발자 앱에 Vehicle Location 을 더하고 다시 로그인하세요.</div>' : ''}
+      <div class="row" style="margin-top:10px"><a class="btn" href="/api/tesla/login">다시 로그인·권한 추가</a><button class="btn" id="tsUnlink">연결 끊기</button></div><details style="margin-top:12px"><summary>앱 정보·주소</summary>${steps}</details>` : steps)
+    + '<p class="note">읽기만 합니다. 문 열기·출발 같은 차 조작 권한은 요청하지 않습니다.</p><div class="mut" id="tsSetMsg" aria-live="polite"></div>';
+  const send = async (path, o, ok) => { const r = await api('/api/tesla/' + path, { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify(o) }); document.activeElement?.blur(); if (r.error) { if (r.origin) { TS = r; renderTesla(); } $('tsSetMsg').textContent = r.error; return; } TS = r; renderTesla(); $('tsSetMsg').textContent = ok; };
+  $('tsSave').onclick = () => send('app', { clientId:$('tsId').value, clientSecret:$('tsSec').value }, '저장했습니다. 이제 테슬라로 로그인하세요.');
+  if (!t.linked) return;
+  const cfg = () => send('cfg', { on:$('tsOn').checked, alert:$('tsAl').checked, driveSec:+$('tsDrv').value, dailyMax:+$('tsMax').value }, '저장했습니다.');
+  for (const id of ['tsOn', 'tsAl', 'tsDrv', 'tsMax']) $(id).onchange = cfg;
+  if ($('tsCar')) $('tsCar').onchange = () => send('car', { vin:$('tsCar').value }, '차를 바꿨습니다.');
+  $('tsUnlink').onclick = () => { if (confirm('테슬라 연결을 끊고 저장된 차 정보와 이력을 지울까요?')) send('unlink', {}, '연결을 끊었습니다.'); };
+}
+$('tsRef').onclick = async () => {
+  $('tsRef').disabled = true; $('tsMsg').textContent = '읽는 중…';
+  const r = await api('/api/tesla/refresh', { method:'POST' }); if (r.origin) { TS = r; renderTesla(); }
+  $('tsRef').disabled = false; $('tsMsg').textContent = r.ok ? (r.state === 'asleep' ? '차가 자고 있어 마지막 값을 보여 줍니다' : '') : r.error || '실패';
+};
+// --- 모든 정보 ---
+const TS_GRP = { charge_state:'충전·배터리', climate_state:'공조·온도', drive_state:'주행', location_data:'위치', vehicle_state:'차량 상태', closures_state:'문·창문', vehicle_config:'차량 사양', gui_settings:'화면 설정', charge_schedule_data:'충전 예약', preconditioning_schedule_data:'예열 예약' };
+const TS_KEY = { battery_level:'배터리', usable_battery_level:'사용 가능 배터리', battery_range:'주행가능 거리', est_battery_range:'최근 운전 기준 거리', ideal_battery_range:'이상적 거리', charge_limit_soc:'충전 목표', charging_state:'충전 상태', charger_power:'충전 출력', charger_voltage:'충전 전압', charger_actual_current:'충전 전류', charge_rate:'충전 속도', charge_energy_added:'충전한 전력량', minutes_to_full_charge:'완충까지', charge_port_door_open:'충전구 열림', charge_port_latch:'충전 커넥터 잠금', charge_current_request:'요청 전류', fast_charger_present:'급속 충전', battery_heater_on:'배터리 히터', scheduled_charging_mode:'예약 충전', inside_temp:'실내 온도', outside_temp:'바깥 온도', driver_temp_setting:'운전석 설정 온도', passenger_temp_setting:'조수석 설정 온도', is_climate_on:'공조', fan_status:'바람 세기', is_preconditioning:'예열·예냉 중', is_front_defroster_on:'앞유리 서리 제거', is_rear_defroster_on:'뒷유리 열선', seat_heater_left:'운전석 열선', seat_heater_right:'조수석 열선', seat_heater_rear_left:'뒤 왼쪽 열선', seat_heater_rear_right:'뒤 오른쪽 열선', steering_wheel_heater:'핸들 열선', cabin_overheat_protection:'실내 과열 방지', climate_keeper_mode:'공조 유지 모드', shift_state:'변속', speed:'속도', power:'출력', latitude:'위도', longitude:'경도', heading:'방향', active_route_destination:'목적지', active_route_miles_to_arrival:'남은 거리', active_route_minutes_to_arrival:'남은 시간(분)', active_route_energy_at_arrival:'도착 때 배터리', active_route_traffic_minutes_delay:'정체 지연(분)', odometer:'누적 거리', locked:'잠금', sentry_mode:'감시 모드', valet_mode:'발레 모드', is_user_present:'차 안에 사람', car_version:'소프트웨어', vehicle_name:'차 이름', dashcam_state:'차 블랙박스', center_display_state:'가운데 화면', df:'운전석 문', dr:'운전석 뒤 문', pf:'조수석 문', pr:'조수석 뒤 문', ft:'앞 트렁크', rt:'트렁크', fd_window:'운전석 창문', fp_window:'조수석 창문', rd_window:'운전석 뒤 창문', rp_window:'조수석 뒤 창문', tpms_pressure_fl:'타이어 앞 왼쪽', tpms_pressure_fr:'타이어 앞 오른쪽', tpms_pressure_rl:'타이어 뒤 왼쪽', tpms_pressure_rr:'타이어 뒤 오른쪽', car_type:'차종', exterior_color:'외장 색', wheel_type:'휠', trim_badging:'트림', timestamp:'기록 시각', gps_as_of:'위치 시각', name:'이름', email:'이메일', service_status:'정비 상태', service_etc:'정비 예정', state:'상태', vin:'차대번호', display_name:'차 이름', access_type:'권한' };
+function tsVal(k, v) {
+  if (v === null || v === '' || v === undefined) return '-';
+  if (typeof v === 'boolean') return v ? '예' : '아니요';
+  if (typeof v === 'number') {
+    if (/timestamp|_as_of|_time$|_at$/.test(k) && v > 1e9) return KST(v > 1e11 ? v / 1000 : v, true);
+    if (/^(battery_range|est_battery_range|ideal_battery_range|odometer|active_route_miles_to_arrival)$/.test(k)) return tsN(v * 1.609344, 'km', 1);
+    if (k === 'speed' || k === 'charge_rate') return tsN(v * 1.609344, 'km/h', 0);
+    if (/^tpms_(pressure|rcp)/.test(k)) return `${tsN(v * 14.5038, 'psi', 1)} (${tsN(v, 'bar', 2)})`;
+    if (/_temp(_setting)?$|_temp_/.test(k)) return tsN(v, '°C', 1);
+    if (/battery_level$|charge_limit_soc|energy_at_arrival/.test(k)) return tsN(v, '%', 1);
+    if (/^(df|dr|pf|pr|ft|rt|.*_window)$/.test(k)) return v > 0 ? '열림' : '닫힘';
+    if (k === 'charger_power' || k === 'power') return tsN(v, 'kW', 1);
+    if (k === 'charge_energy_added') return tsN(v, 'kWh', 1);
+    return String(v);
+  }
+  return esc(v);
+}
+/** 중첩된 값을 '이름 → 값' 줄로 편다 */
+function tsRows(o, pre = '', out = [], depth = 0) {
+  if (out.length > 1500 || depth > 7) return out;
+  if (o === null || typeof o !== 'object') { out.push([pre || '값', pre.split(/[ .]/).pop(), o]); return out; }
+  const es = Array.isArray(o) ? o.map((x, i) => [`${i + 1}`, x]) : Object.entries(o);
+  if (!es.length && pre) out.push([pre, '', '없음']);
+  for (const [k, v] of es) tsRows(v, pre ? `${pre} › ${TS_KEY[k] || k}` : TS_KEY[k] || k, out, depth + 1), out.length && v !== null && typeof v !== 'object' && (out[out.length - 1][1] = k);
+  return out;
+}
+let TSA = null;
+function renderTsAll() {
+  const q = $('tsQ').value.trim().toLowerCase(), open = new Set([...document.querySelectorAll('#tsAllBody details[open]')].map((d) => d.dataset.k));
+  const sec = (key, name, data, sub, def) => {
+    let rows = data == null ? [] : tsRows(data); const total = rows.length;
+    if (q) rows = name.toLowerCase().includes(q) ? rows : rows.filter(([a, k]) => a.toLowerCase().includes(q) || k.toLowerCase().includes(q));
+    if (q && !rows.length) return '';
+    return `<details class="ts-sec" data-k="${key}" ${q || open.has(key) || (def && !open.size) ? 'open' : ''}><summary><span>${esc(name)}</span><small>${sub || `${total}개`}</small></summary><div class="ts-kv">${rows.map(([a, k, v]) => `<div title="${esc(k)}"><span>${esc(a)}</span><b>${tsVal(k, v)}</b></div>`).join('') || '<div><span>내용 없음</span></div>'}</div></details>`;
+  };
+  const d = TSA?.data || {}, groups = Object.keys(d).filter((k) => d[k] && typeof d[k] === 'object'), etc = Object.fromEntries(Object.entries(d).filter(([, v]) => v === null || typeof v !== 'object'));
+  const ord = Object.keys(TS_GRP), rank = (k) => (ord.indexOf(k) < 0 ? 99 : ord.indexOf(k));
+  $('tsAllBody').innerHTML = groups.sort((a, b) => rank(a) - rank(b)).map((k) => sec('d-' + k, TS_GRP[k] || k, d[k], '', k === 'charge_state')).join('')
+    + (TSA?.extra || []).map((e) => sec('x-' + e.id, e.name, e.data, e.error ? esc(e.error) : e.ts ? `${ago(e.ts)}` : '아직 안 읽음')).join('')
+    + (Object.keys(etc).length ? sec('d-etc', '기타', etc) : '') || '<p class="mut">찾는 항목이 없습니다.</p>';
+}
+async function openTsAll(fresh) {
+  $('tsDlg').classList.add('on'); document.body.style.overflow = 'hidden';
+  $('tsUse').textContent = '정비·보증·충전 이력까지 읽는 중… 처음엔 30초쯤 걸립니다'; $('tsFresh').disabled = true;
+  try {
+    const [r, h] = await Promise.all([api('/api/tesla/all' + (fresh ? '?fresh=1' : '')), api('/api/tesla/hist?days=14')]);
+    if (r.origin) TSA = r;
+    $('tsUse').textContent = (r.error ? r.error + ' · ' : '') + (r.use ? `차 상태 ${r.sum ? KST(r.sum.ts, true) : '없음'} 기준 · 오늘 ${r.use.today}/${r.use.max}번 조회` : '');
+    renderTsAll();
+    const p = (Array.isArray(h) ? h : []).filter((x) => x.soc != null);
+    if (p.length > 2) { const a = p[0].ts, b = p[p.length - 1].ts, X = (t) => ((t - a) / Math.max(1, b - a)) * 600, Y = (v) => 70 - v * 0.66; $('tsHist').innerHTML = `<div class="mut" style="font-size:12px;display:flex;justify-content:space-between"><span>배터리 % · ${KST(a)}</span><span>${KST(b)}</span></div><svg viewBox="0 0 600 74" preserveAspectRatio="none" role="img" aria-label="최근 14일 배터리"><path d="M0 70H600M0 37H600M0 4H600" stroke="var(--line-2)" stroke-width="1" vector-effect="non-scaling-stroke"/><path d="${p.map((x, i) => `${i ? 'L' : 'M'}${X(x.ts).toFixed(1)} ${Y(x.soc).toFixed(1)}`).join('')}" fill="none" stroke="var(--ok)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`; } else $('tsHist').innerHTML = '';
+  } catch { $('tsUse').textContent = '읽지 못했습니다. 다시 시도해 주세요.'; }
+  $('tsFresh').disabled = false;
+}
+const tsCloseAll = () => { $('tsDlg').classList.remove('on'); document.body.style.overflow = ''; };
+$('tsAll').onclick = () => openTsAll(false); $('tsFresh').onclick = () => openTsAll(true); $('tsClose').onclick = tsCloseAll; $('tsQ').oninput = renderTsAll;
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('tsDlg').classList.contains('on')) tsCloseAll(); });
+setInterval(() => { if (TS?.sum && !document.hidden) $('tsAge').textContent = `${TS_ST[TS.state] || ''}${TS.state ? ' · ' : ''}${ago(TS.sum.ts)}`; }, 30000);
+
 // ---------- 시작 ----------
 applyTheme();
 connect();
@@ -3880,6 +4049,12 @@ const h = new URLSearchParams(location.hash.slice(1)).get('clip');
 if (h) openClip(h);
 const hsim = +new URLSearchParams(location.hash.slice(1)).get('sim');   // 알림을 누르면 그 장면으로
 if (hsim > 1e9) { history.replaceState(null, '', '/'); openSim({ from:hsim - 60, to:hsim + 180, at:hsim - 3 }, `알림 장면 · ${KST(hsim, true)}`); }
+{ const tsh = location.hash;   // 테슬라 로그인에서 돌아옴
+  loadTesla().then(() => {
+    if (!/^#tesla/.test(tsh)) return; history.replaceState(null, '', '/');
+    if (tsh === '#tesla') { show('live'); $('tsCard').scrollIntoView({ block:'center' }); toast({ level:'info', title:'테슬라를 연결했어요', detail:'차 정보를 읽는 중입니다' }); }
+    else { tsOpenSetup(); if (tsh.startsWith('#tesla-fail=')) { let m = ''; try { m = decodeURIComponent(tsh.slice(12)); } catch {} $('tsSetMsg').textContent = m; toast({ level:'warn', title:'테슬라 연결 실패', detail:m }); } }
+  }).catch(() => {}); }
 if (location.hash === '#admin') { history.replaceState(null, '', '/'); show('settings'); }
 else if (/^#(trips|clips|plates|alerts|settings)$/.test(location.hash)) show(location.hash.slice(1));
 </script>

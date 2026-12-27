@@ -3,6 +3,10 @@ const assert = require('assert'), http = require('http'), { PassThrough, pipelin
 const ext = require('../src/ext');
 
 const KEY = 'k'.repeat(32);
+{ // 저장한 적 없는 새 설치에서도 기본값이 살아 있어야 한다(주석에 묻혀 모두 거절되던 적이 있음)
+  const kv = (init) => { const m = new Map(Object.entries(init)); return { kv: { get: (k) => m.get(k) ?? null, set: (k, v) => m.set(k, v) } }; };
+  for (const init of [{}, { settings: { extApi: true, extCidrs: '' } }]) { const d = require('../src/settings').create(kv(init), {}).get(); if (!/192\.168/.test(d.extCidrs) || d.extRtsp !== true || d.extMjpegFps !== 5 || d.extMaxClients !== 8) throw new Error('외부 연동 기본값 빠짐'); }
+}
 let C = { extApi: true, extRtsp: true, extKey: KEY, extCidrs: '127.0.0.0/8, 192.168.0.0/16', extMjpegFps: 5, extMaxWidth: 1280, extMaxClients: 2 };
 const spawned = [];
 const jpg = (n) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from('frame' + n), Buffer.from([0xff, 0xd9])]);

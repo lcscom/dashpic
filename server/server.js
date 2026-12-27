@@ -56,6 +56,8 @@ const auth = require('./src/auth').create({ db, settings, env, log });
 const control = require('./src/control').create({ env, log });
 // 5차 8 관문(첫 차 허브만). 차 허브(BASE_PATH 있음)는 다른 차를 묶지 않는다
 const telehist = require('./src/telehist').create({ db });
+// 테슬라 연동(공식 Fleet API, 읽기 전용). '달리는 중' = 대시캠이 켜져 있고 최근 2분 안에 움직임
+const tesla = require('./src/tesla').create({ db, env, cfg, log, alerts, broadcast, telehist, driving: () => { const c = db.kv.get('car'); return !!(state.camOnline && c && c.moving && now() - c.ts < 120); } });
 const tiles = require('./src/tiles').create({ env, cfg, log, version: PKG.version });
 const garage = env.BASE_PATH ? null : require('./src/garage').create({ db, env, cfg, control, log });
 const mediamtx = require('./src/mediamtx').create({ env, log });
@@ -727,6 +729,7 @@ function familyDeny(role, method, p) {
     if (method === 'GET' && p.startsWith('/frames/') && db.kv.get('parkSpot')?.photo === 'frame:' + path.basename(p, '.jpg')) return null;   // 주차 사진이 1초 사진일 때
     return 'deny';
   }
+  if (p === '/api/tesla' || p.startsWith('/api/tesla/')) return 'deny';   // 차 위치·계정 정보 — 관리자만
   if (p.startsWith('/api/push/') || p === '/sw.js') return null;   // 내 브라우저 알림 구독은 누구나
   if (role === 'video') {
     if (p.startsWith('/webrtc/')) return null;   // 라이브 보기(WebRTC 신호)는 POST라도 허용
@@ -747,7 +750,7 @@ function accessLog(user, p) {
 
 // ---------- 라우터 ----------
 const { NEXT } = require('./src/routes/next');
-const routeCtx = () => ({ liveView, liveInfo, ent, syncRec, more, more2, highlight, guard, scene, frames, vision, telehist, track, tier, garage, PKG, accessLog, alerts, auth, body, cfg, clipGroups, control, dayParam, db, decode, env, evidence, extras, fs, handoffToken, hostOf, http, journal, json, kstDay, log, logs, media, mediamtx, now, num, ops, parseClip, path, pending, pipeline, pkgDetail, readJson, sendCmd, sendConfig, serveFile, settings, snaps, snapshot, sse, state, tunnel, uploading, wpush });
+const routeCtx = () => ({ tesla, liveView, liveInfo, ent, syncRec, more, more2, highlight, guard, scene, frames, vision, telehist, track, tier, garage, PKG, accessLog, alerts, auth, body, cfg, clipGroups, control, dayParam, db, decode, env, evidence, extras, fs, handoffToken, hostOf, http, journal, json, kstDay, log, logs, media, mediamtx, now, num, ops, parseClip, path, pending, pipeline, pkgDetail, readJson, sendCmd, sendConfig, serveFile, settings, snaps, snapshot, sse, state, tunnel, uploading, wpush });
 let routes = [];
 const STATE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const server = http.createServer(async (req, res) => {
@@ -761,6 +764,8 @@ const server = http.createServer(async (req, res) => {
     // 지도 타일(API 키 없음, OSM을 서버가 중계·캐시) — 공유 링크 화면도 쓰므로 로그인 없이
     if (p.startsWith('/tiles/') && req.method === 'GET') return await tiles.handle(req, res, p);
     if (p.startsWith('/fimg/') && req.method === 'GET') { const f = frames.verifySigned(p); return f ? serveFile(req, res, f, 'private, max-age=3600') : json(res, 404, {}); }
+    // 테슬라가 도메인 주인을 확인할 때 읽는 공개 키(공개 정보)
+    if (p === tesla.PUBKEY_PATH && req.method === 'GET') { res.writeHead(200, { 'content-type': 'application/x-pem-file', 'cache-control': 'public, max-age=300' }); return res.end(tesla.publicKey()); }
     // 외부 앱 연동: 내부망 + 공유 키 (로그인 없이 — 다른 앱·NVR 이 그대로 씀)
     if (p === '/ext' || p.startsWith('/ext/')) { if (await extApi.handle(req, res, p, u, { json, http, pipeline })) return; }
     // mediamtx 의 RTSP 인증 질문 — 서버 안의 컨테이너에서만
@@ -1139,6 +1144,8 @@ const timers = [
   setInterval(safe('AI 주행 일지', () => { scene.driveTick().catch((e) => log('주행 일지 오류', e.message)); }), 60e3),
   setInterval(safe('서버 녹화 상태', () => syncRec()), 30e3),
   setInterval(safe('가용성 기록', () => { ent.availTick().catch(() => {}); }), 60e3),
+  setInterval(safe('테슬라', () => { tesla.tick().catch((e) => log('테슬라 오류', e.message)); }), +(process.env.TESLA_TICK_MS || 30e3)),
+  setInterval(safe('테슬라 이력 정리', () => tesla.prune()), 24 * 3600e3),
   setInterval(safe('감사 로그 정리', () => ent.auditPrune()), 6 * 3600e3),
   setTimeout(safe('정리', () => { media.retention(); db.maintain(); }), 10000),
   resetTimer,
@@ -1175,7 +1182,7 @@ process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
 
 server.on('error', (e) => { logErr('listen', e); process.exit(1); });
-routes = ['admin', 'features', 'live'].map((n) => require('./src/routes/' + n).create(routeCtx()));
+routes = ['tesla', 'admin', 'features', 'live'].map((n) => require('./src/routes/' + n).create(routeCtx()));
 server.listen(+env.PORT, () => {
   log(`대시픽 서버 v${PKG.version} :${env.PORT} (${cfg().publicUrl})`);
   if (auth.needsSetup()) log(`첫 실행: 웹에서 관리자 계정을 만드세요. 설정 코드 ${auth.setupCode()}`);
