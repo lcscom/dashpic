@@ -5,13 +5,13 @@ const { haversine, num, now, kstDay } = require('./util');
 const D = 86400;
 
 function create({ db, env, cfg, log, broadcast, agentSend, track, tesla, chat, aiReady }) {
-  const URLS = { data: env.DATA_GO_BASE || 'https://api.data.go.kr/openapi/tn_pubr_public_unmanned_traffic_camera_api', over: (env.OVERPASS || 'https://overpass-api.de/api/interpreter,https://overpass.kumi.systems/api/interpreter').split(','), tmap: env.TMAP_BASE || 'https://apis.openapi.sk.com', osrm: env.OSRM_BASE || 'https://router.project-osrm.org', its: env.ITS_BASE || 'https://openapi.its.go.kr:9443',
+  const URLS = { data: env.DATA_GO_BASE || 'https://api.data.go.kr/openapi/tn_pubr_public_unmanned_traffic_camera_api', over: (env.OVERPASS || 'https://overpass-api.de/api/interpreter,https://overpass.private.coffee/api/interpreter,https://overpass.kumi.systems/api/interpreter').split(','), tmap: env.TMAP_BASE || 'https://apis.openapi.sk.com', osrm: env.OSRM_BASE || 'https://router.project-osrm.org', its: env.ITS_BASE || 'https://openapi.its.go.kr:9443',
     met: env.METEO_BASE || 'https://api.open-meteo.com', air: env.AIR_BASE || 'https://air-quality-api.open-meteo.com', news: env.NEWS_BASE || 'https://news.google.com', fx: env.FX_BASE || 'https://api.frankfurter.app', yahoo: env.YAHOO_BASE || 'https://query1.finance.yahoo.com' };
   db.exec(`CREATE TABLE IF NOT EXISTS ecams (id TEXT PRIMARY KEY, lat REAL NOT NULL, lon REAL NOT NULL, lim INTEGER, type TEXT NOT NULL, len INTEGER NOT NULL DEFAULT 0, zone TEXT, rear INTEGER NOT NULL DEFAULT 0, name TEXT, dir REAL, src TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS poi (id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT, lat REAL NOT NULL, lon REAL NOT NULL, kw REAL, tesla INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS epass (ts INTEGER NOT NULL, id TEXT NOT NULL, trip INTEGER, type TEXT, lim INTEGER, kmh INTEGER, over INTEGER, fine INTEGER NOT NULL DEFAULT 0, name TEXT, lat REAL, lon REAL, PRIMARY KEY (ts, id));
     CREATE TABLE IF NOT EXISTS etrip (trip INTEGER PRIMARY KEY, at INTEGER NOT NULL);`);
-  const get = async (url, o = {}, ms = 15000) => { let r; try { r = await fetch(url, { ...o, signal: AbortSignal.timeout(ms) }); } catch { throw new Error('서버에 닿지 않습니다'); } const t = await r.text(); if (!r.ok) throw new Error(`HTTP ${r.status}`); return t; };
+  const get = async (url, o = {}, ms = 15000) => { let r; try { r = await fetch(url, { ...o, signal: AbortSignal.timeout(ms) }); } catch (e) { const c = e.cause?.code || e.cause?.errors?.[0]?.code || ''; throw new Error(e.name === 'TimeoutError' ? `${Math.round(ms / 1000)}초 안에 답이 없습니다` : `서버에 닿지 않습니다${c ? ` (${c})` : ''}`); } const t = await r.text(); if (!r.ok) throw new Error(`HTTP ${r.status}`); return t; };
   const getJ = async (...a) => { const t = await get(...a); try { return JSON.parse(t); } catch { throw new Error(/SERVICE.?KEY|인증키|UNAUTHORIZED/i.test(t) ? '인증키가 맞지 않거나 아직 승인 전입니다' : '응답을 읽지 못했습니다'); } };
 
   // ======================= 단속·장소 자료 =======================
@@ -42,16 +42,27 @@ function create({ db, env, cfg, log, broadcast, agentSend, track, tesla, chat, a
     }
     if (!out.length) throw new Error('쓸 수 있는 단속 자료가 없습니다'); return out;
   }
-  const over = async (q, ms) => { let err; for (const u of URLS.over) { try { return (await getJ(u, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'DashPic/1 (personal dashcam)' }, body: 'data=' + encodeURIComponent(q) }, ms)).elements || []; } catch (e) { err = e; } } throw err; };
-  const osmAll = () => over('[out:json][timeout:170];area["ISO3166-1"="KR"][admin_level=2]->.k;(node["highway"="speed_camera"](area.k);nwr["highway"~"^(services|rest_area)$"](area.k);node["amenity"="charging_station"](area.k););out center;relation["enforcement"="average_speed"](area.k)->.r;.r out body;node(r.r);out body;', 180000);
+  const over = async (q, ms) => { const err = []; for (const u of URLS.over) { try { const j = await getJ(u, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json', 'user-agent': 'DashPic/1 (personal dashcam)' }, body: 'data=' + encodeURIComponent(q) }, ms); if (/error|timed out/i.test(j.remark || '')) throw new Error('서버가 바빠 끝내지 못했습니다'); return j.elements || []; } catch (e) { err.push(`${new URL(u).hostname}: ${e.message}`); } } throw new Error(err.join(' / ')); };
+  // 한 번에 다 달라고 하면 무거워 거절되기 쉽다 → 셋으로 나눠 받고, 받은 것만 바꾼다(남한 네모 범위)
+  const BB = '(33.0,124.5,38.7,130.95)', PARTS = [
+    ['단속', `(node["highway"="speed_camera"]${BB};relation["enforcement"="average_speed"]${BB};)->.a;(.a;node(r.a););out body;`],
+    ['쉼터', `nwr["highway"~"^(services|rest_area)$"]${BB};out center;`], ['충전소', `node["amenity"="charging_station"]${BB};out body;`]];
+  async function fromOsmParts(m) {
+    const bad = [], ins = db.prepare('INSERT OR REPLACE INTO poi(id, kind, name, lat, lon, kw, tesla) VALUES (?,?,?,?,?,?,?)'); let n = meta().osm?.n || 0;
+    for (const [name, q] of PARTS) try {
+      const o = R.fromOsm(await over(`[out:json][timeout:90];${q}`, 100000)), chg = name === '충전소', l = name === '단속' ? o.cams : o.poi.filter((p) => (p.kind === 'charge') === chg); if (!l.length) throw new Error('자료가 비어 있습니다');
+      if (name === '단속') { store('OSM', l); n = l.length; } else db.tx(() => { db.exec(`DELETE FROM poi WHERE kind ${chg ? '=' : '!='} 'charge'`); for (const p of l) ins.run(p.id, p.kind, p.name.slice(0, 80), p.lat, p.lon, p.kw, p.tesla); });
+    } catch (e) { bad.push(`${name} — ${e.message}`); log('OSM 자료 실패', name, e.message); }
+    reload(); if (bad.length < PARTS.length) m.osm = { n, poi: db.prepare('SELECT COUNT(*) n FROM poi').get().n, at: now() }; m.osmErr = bad.join('\n') || null;
+  }
+  const keyId = () => (cfg().dataGoKey ? require('crypto').createHash('sha256').update(cfg().dataGoKey).digest('hex').slice(0, 12) : null);
   /** 자료 새로 받기(한 번에 하나). 실패하면 있던 것을 그대로 쓴다 */
   function refresh() {
     return job || (job = (async () => {
-      const m = {};
+      const m = {}, key0 = keyId();
       if (cfg().dataGoKey) { try { const l = await fromPortal(cfg().dataGoKey); store('공공데이터', l); m.std = { n: l.length, at: now(), by: '인증키' }; log('단속 자료(공공데이터)', l.length); } catch (e) { m.stdErr = e.message; log('단속 자료 실패', e.message); } if (m.std) m.stdErr = null; }
-      try { const o = R.fromOsm(await osmAll()); if (o.cams.length + o.poi.length < 5) throw new Error('자료가 비어 있습니다'); store('OSM', o.cams); const ins = db.prepare('INSERT OR REPLACE INTO poi(id, kind, name, lat, lon, kw, tesla) VALUES (?,?,?,?,?,?,?)'); db.tx(() => { db.exec('DELETE FROM poi'); for (const p of o.poi) ins.run(p.id, p.kind, p.name.slice(0, 80), p.lat, p.lon, p.kw, p.tesla); }); reload(); m.osm = { n: o.cams.length, poi: o.poi.length, at: now() }; m.osmErr = null; }
-      catch (e) { m.osmErr = e.message; }
-      setMeta({ ...m, tried: now() }); return info();
+      await fromOsmParts(m);
+      setMeta({ ...m, tried: now(), keyId: key0 }); return info();
     })().finally(() => { job = null; }));
   }
   function importCsv(buf) {
@@ -229,7 +240,7 @@ function create({ db, env, cfg, log, broadcast, agentSend, track, tesla, chat, a
 
   let ticks = 0;
   async function tick() {
-    ticks++; if (ticks % 2 === 0) retro(3); const m = meta(); if (!job && cfg().roadOn) { const old = now() - (m.osm?.at || 0) > 7 * D || (cfg().dataGoKey && now() - (m.std?.at || 0) > 7 * D); if (old && now() - (m.tried || 0) > 6 * 3600) refresh().catch(() => {}); }
+    ticks++; if (ticks % 2 === 0) retro(3); const m = meta(); if (!job && cfg().roadOn) { const old = now() - (m.osm?.at || 0) > 7 * D || (cfg().dataGoKey && now() - (m.std?.at || 0) > 7 * D); if ((cfg().dataGoKey && m.keyId !== keyId()) || (old && now() - (m.tried || 0) > (m.osmErr || m.stdErr ? 1800 : 6 * 3600))) refresh().catch(() => {}); }
   }
   reload(); { const d = db.kv.get('roadDest'); if (d) setTimeout(() => { if (pos) go(d, true).catch(() => {}); }, 20000).unref?.(); }
   return { step, view, live, refresh, importCsv, info, search, go, cancel, chargeStops, weather, passView, retro, tick, ask, buttons, setButtons, sources: Object.keys(SRC), reload, say,

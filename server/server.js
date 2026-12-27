@@ -4,6 +4,8 @@
 //  모든 운영 설정은 관리 UI(DB)에서. 호스트 에이전트(deploy/agent.sh)가 자동 업데이트·터널을 맡는다.
 'use strict';
 const http = require('http');
+// 해외 서버(왕복 0.25초 이상)에 붙을 때 node 기본값(주소마다 0.25초)이면 연결도 되기 전에 포기한다 → 3초로
+require('net').setDefaultAutoSelectFamilyAttemptTimeout(3000);
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
