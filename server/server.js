@@ -1156,6 +1156,7 @@ let stopping = false;
 function shutdown(sig) {
   try { frames.stop(); } catch {}
   try { extApi.close(); } catch {}
+  try { tesla.stream.close(); } catch {}
   if (stopping) return;
   stopping = true;
   log('종료 신호', sig, '— 연결 정리 후 종료');

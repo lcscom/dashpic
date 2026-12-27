@@ -5,7 +5,7 @@
 #    (서비스가 멈추는 것보다 낫다). 강제로 root 실행: 환경변수 DASHPIC_RUN_AS_ROOT=1
 FROM node:22-alpine
 
-RUN apk add --no-cache ffmpeg tzdata su-exec font-dejavu \
+RUN apk add --no-cache ffmpeg tzdata su-exec font-dejavu openssl \
  && printf '%s\n' \
     '#!/bin/sh' \
     'set -e' \
@@ -28,7 +28,7 @@ COPY src ./src
 COPY public ./public
 
 ENV DATA_DIR=/data TZ=Asia/Seoul NODE_ENV=production
-EXPOSE 8080
+EXPOSE 8080 8449
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
   CMD wget -q -O /dev/null -T 4 http://127.0.0.1:8080/healthz || exit 1
 ENTRYPOINT ["/usr/local/bin/dashpic-entrypoint"]

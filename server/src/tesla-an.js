@@ -32,12 +32,23 @@ function charges(S) {
   return out;
 }
 
-function analyze({ S, trips, gps, now }) {
+/** 초 단위 기록 → 급가속·급제동·급회전 횟수, 페달, 경사로 계산한 오르막 */
+function drive(rows) {
+  if (rows.length < 60) return null;
+  const ev = (f) => { let n = 0, last = -99; for (const r of rows) if (f(r) && r.ts - last > 5) { n++; last = r.ts; } else if (f(r)) last = r.ts; return n; };
+  let up = 0, down = 0, v = null, g = null, prev = null;
+  for (const r of rows) { if (prev != null && v != null && g != null && r.ts - prev <= 10) { const m = v / 3.6 * (r.ts - prev) * g / 100; if (m > 0) up += m; else down -= m; } if (r.v != null) v = r.v; if (r.g != null) g = r.g; prev = r.ts; }
+  const p = rows.map((r) => r.p).filter((x) => x != null);
+  return { accel: ev((r) => r.la >= 3), brake: ev((r) => r.la <= -3), turn: ev((r) => Math.abs(r.lo) >= 4), pedal: p.length ? Math.round(p.reduce((a, x) => a + x, 0) / p.length) : null, grade: rows.some((r) => r.g != null) ? { up: Math.round(up), down: Math.round(down) } : null, secs: rows.length };
+}
+
+function analyze({ S, trips, gps, sec = () => [], now }) {
   S = S.filter((s) => s.ts && s.soc != null).sort((a, b) => a.ts - b.ts);
   const chg = charges(S);
   // 배터리 용량(kWh): 한 번 충전에서 15% 넘게 오른 구간의 (넣은 전력량 ÷ 오른 비율)
   const packs = chg.map((c) => { const p = c.pts.filter((x) => x[1] != null); if (p.length < 2) return null; const a = p[0], b = p[p.length - 1]; return b[0] - a[0] >= 15 && b[1] > a[1] ? (b[1] - a[1]) / (b[0] - a[0]) * 100 : null; }).filter((x) => x && x > 30 && x < 130);
-  const pack = r1(med(packs));
+  const nominal = [...S].reverse().find((s) => s.packKwh)?.packKwh;   // 스트리밍이면 차가 알려 준 값
+  const pack = nominal || r1(med(packs));
   // 가득 찼을 때 거리(배터리 상태): 40% 넘을 때만(낮으면 반올림 오차가 큼)
   const byDay = new Map();
   for (const s of S) { const k = day(s.ts), o = byDay.get(k) || { full: [], tires: { fl: [], fr: [], rl: [], rr: [] }, out: [] }; if (s.soc >= 40 && s.rangeKm) o.full.push(s.rangeKm / s.soc * 100); if (s.tires) for (const w of Object.keys(o.tires)) if (s.tires[w] != null) o.tires[w].push(s.tires[w]); if (s.outC != null) o.out.push(s.outC); byDay.set(k, o); }
@@ -57,10 +68,13 @@ function analyze({ S, trips, gps, now }) {
       o.soc0 = a.soc; o.soc1 = b.soc;
       if (a.odoKm != null && b.odoKm != null) o.odoKm = r1(b.odoKm - a.odoKm);
       const used = a.rangeKm != null && b.rangeKm != null ? a.rangeKm - b.rangeKm : null, km = o.odoKm > 0 ? o.odoKm : o.km;
+      if (a.kwhLeft != null && b.kwhLeft != null && a.kwhLeft > b.kwhLeft) { o.kwh = r1(a.kwhLeft - b.kwhLeft); if (km >= 3) o.whkm = Math.round((a.kwhLeft - b.kwhLeft) * 1000 / km); if (a.regenKwh != null && b.regenKwh != null) o.regen = r1(b.regenKwh - a.regenKwh); }
       o.used = r1(used);
       // 짧은 주행은 반올림 오차가 커서 전비를 내지 않는다. 계기판 거리와 GPS 거리가 크게 다르면(다른 주행이 섞임) 뺀다
-      if (used >= 3 && km >= 5 && (o.odoKm == null || Math.abs(o.odoKm - o.km) <= Math.max(3, o.km * 0.2))) { o.eff = Math.round(km / used * 100); if (pack && full) { o.kwh = r1(used / full * pack); o.whkm = Math.round(used / full * pack * 1000 / km); } }
+      if (used >= 3 && km >= 5 && (o.odoKm == null || Math.abs(o.odoKm - o.km) <= Math.max(3, o.km * 0.2))) { o.eff = Math.round(km / used * 100); if (o.kwh == null && pack && full) { o.kwh = r1(used / full * pack); o.whkm = Math.round(used / full * pack * 1000 / km); } }
     }
+    o.drv = drive(sec(t.start_ts, t.end_ts));
+    if (!o.climb && o.drv?.grade) o.climb = { ...o.drv.grade, min: null, max: null };
     list.push(o);
   }
   const E = list.filter((x) => x.eff), sum = (l, f) => l.reduce((a, x) => a + f(x), 0);
@@ -92,9 +106,11 @@ function analyze({ S, trips, gps, now }) {
   span(tb, '기온이'); span(sb, '평균 속도가');
   if (park.sentryOn && park.sentryOff && park.sentryOn.pctDay > park.sentryOff.pctDay) tips.push(`감시 모드를 켜고 주차하면 하루 ${park.sentryOn.pctDay}%, 끄면 ${park.sentryOff.pctDay}% 줄었습니다.`);
   if (health.length >= 14) { const a = med(health.slice(0, 5).map((x) => x[1])), b = med(health.slice(-5).map((x) => x[1])); tips.push(`가득 찼을 때 표시 거리: ${a}km → ${b}km.`); }
+  const reg = list.filter((x) => x.regen > 0 && x.kwh > 0); if (reg.length >= 3) { const a = sum(reg, (x) => x.regen), b = sum(reg, (x) => x.kwh); tips.push(`회생 제동으로 ${r1(a)}kWh를 되찾았습니다(쓴 전기의 ${Math.round(a / (a + b) * 100)}%).`); }
+  const dv = list.filter((x) => x.drv), dkm = sum(dv, (x) => x.km); if (dkm >= 50) tips.push(`100km에 급가속 ${r1(sum(dv, (x) => x.drv.accel) / dkm * 100)}번, 급제동 ${r1(sum(dv, (x) => x.drv.brake) / dkm * 100)}번.`);
   for (const x of slow) tips.push(`${x.name} 타이어가 다른 바퀴보다 ${Math.abs(x.psi)}psi 더 빠졌습니다. 펑크나 밸브를 확인해 보세요.`);
   const hist = chg.map(({ pts, ...c }) => ({ ...c, min: Math.round((c.end - c.start) / 60) })).reverse();
-  return { samples: S.length, from: S[0]?.ts || null, to: S[S.length - 1]?.ts || null, pack, full, eff, tips, trips: list.reverse(), byTemp: tb, bySpeed: sb, park, charges: hist, health, tires: td, slow,
+  return { samples: S.length, from: S[0]?.ts || null, to: S[S.length - 1]?.ts || null, pack, full, eff, tips, trips: list.reverse(), byTemp: tb, bySpeed: sb, park, charges: hist, health, nominal: nominal || null, tires: td, slow,
     totals: { km: Math.round(sum(list, (x) => x.km)), trips: list.length, kwh: r1(sum(hist, (c) => c.kwh || 0)), climb: sum(list, (x) => x.climb?.up || 0) }, now };
 }
 module.exports = { analyze, climb, charges };

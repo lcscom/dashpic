@@ -1,0 +1,13 @@
+// 테슬라 스트리밍 규격: 공식 라이브러리(파이썬 flatbuffers·protobuf)로 만든 메시지를 읽고, 서명은 teslamotors/vehicle-command 의 시험 값과 같은지
+const assert = require('assert'), w = require('../src/tesla-wire'), { toSum, FIELDS } = require('../src/tesla-stream');
+const MSG = Buffer.from('1400000000000e001800140010000f00080004000e000000140000003c000000000000041000000014000000030000006d69640001000000560000000600000074782d313233000000000e001800100014000c00080004000e0000001400000028000000380000000068316be0000000110000004c5257594743454b3052433030303030310000000e00000076656869636c655f6465766963650000a80000000a0d08041209290000000000404f400a18081512143a12090000000000c04240110000000000d05f400a06080a120248050a0b080812070a0537312e32350a06080d120230000a0d0862120929000000000000f8bf0a0b083a1207aa0104080130010a06086d120250010a0f0865120b10fdffffffffffffffff010a0a088802120525000020c0120c0880d0c5d9061080cab5ee011a114c5257594743454b305243303030303031000000002000000076656869636c655f6465766963652e4c5257594743454b30524330303030303100000000', 'hex');
+const e = w.readEnvelope(MSG); assert.deepStrictEqual([e.topic, e.txid.toString(), e.deviceId, e.createdAt, e.type], ['V', 'tx-123', 'LRWYGCEK0RC000001', 1798400000, 4]);
+const p = w.readPayload(e.payload);
+assert.deepStrictEqual(p, { ts: 1798400000500, n: 10, resend: false, values: { VehicleSpeed: 62.5, Location: { lat: 37.5, lon: 127.25 }, Gear: 'D', Soc: 71.25, BrakePedal: false, LateralAcceleration: -1.5, DoorState: ['DriverFront', 'TrunkRear'], MilesToArrival: null, CruiseSetSpeed: -3, GradeEstimatePercent: -2.5 } });
+const s = toSum(p.values, { open: ['조수석 창문'] }); assert.deepStrictEqual([s.kmh, s.shift, s.lat, s.usable, s.dest, s.open], [100.6, 'D', 37.5, 71.3, null, ['조수석 창문', '운전석 문', '트렁크']]);
+const a = w.readEnvelope(w.writeAck(e.txid, 'V', e.messageId)); assert.deepStrictEqual([a.type, a.topic, a.txid.toString(), a.messageId.toString()], [5, 'V', 'tx-123', 'mid']);
+const k = Buffer.alloc(32); k[0] = 3;   // vehicle-command internal/schnorr 시험 값
+assert.strictEqual(w.schnorr(k, Buffer.from('hello world')).toString('hex'), '7cfdbeb5baa730540401550bdefa20976453e8539ae4b2f26ce33125801a08f90ed20c3d846497ff82cc9772e3db4703982f47bd0b0b89dfb9a49cd2e524054602b1e05fbf95f5686faea7a5809eb92f5ecc22eae74ceccc5e2a65dd67ff20fc');
+for (const n of Object.keys(FIELDS)) assert(w.FIELD_ID.has(n), '없는 신호 이름: ' + n);
+for (let i = 0; i < MSG.length; i += 7) { const b = Buffer.from(MSG); b[i] ^= 255; try { const x = w.readEnvelope(b.subarray(0, MSG.length - (i % 9))); if (x.payload) w.readPayload(x.payload); } catch (er) { assert(er instanceof RangeError || er.code === 'ERR_OUT_OF_RANGE' || er instanceof TypeError, String(er)); } }
+console.log('tesla-wire-unit 통과');

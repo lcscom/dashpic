@@ -30,6 +30,7 @@ mkdir -p "$T/su" && run scene-unit node --no-warnings test/scene-unit.js "$T/su"
 run guard-unit node --no-warnings test/guard-unit.js   # 안정화: 디스크 비상 정리·파이프라인 점검 알림
 mkdir -p "$T/hu" && run highlight-unit node --no-warnings test/highlight-unit.js "$T/hu"   # 하이라이트: 순간 모으기·조각 이어 붙이기
 mkdir -p "$T/mu" && run more-unit node --no-warnings test/more-unit.js "$T/mu"   # 추가 기능 10종
+run tesla-wire-unit node --no-warnings test/tesla-wire-unit.js   # 테슬라 스트리밍 규격·서명(공식 값과 대조)
 run btsnoop-unit node --no-warnings test/btsnoop-unit.js   # 블루투스 켜는 명령 학습기
 mkdir -p "$T/m2u" && run more2-unit node --no-warnings test/more2-unit.js "$T/m2u"   # 추가 기능 10종(2)
 run ext-unit node --no-warnings test/ext-unit.js   # 외부 앱 연동(내부망): 키·대역·RTSP 인증·사진·MJPEG 공유

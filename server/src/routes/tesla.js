@@ -13,6 +13,7 @@ function create({ tesla, json, readJson, log }) {
     if (p === '/api/tesla/hist' && m === 'GET') return json(res, 200, tesla.hist(Math.min(730, Math.max(1, +u.searchParams.get('days') || 7))));
     if (p === '/api/tesla/analysis' && m === 'GET') return json(res, 200, tesla.analysis(Math.min(730, Math.max(1, +u.searchParams.get('days') || 30))));
     if (p === '/api/tesla/signal' && m === 'GET') return json(res, 200, tesla.signal(String(u.searchParams.get('k') || '').slice(0, 200), 90));
+    if (p === '/api/tesla/sec' && m === 'GET') { const a = +u.searchParams.get('from') || 0, b = +u.searchParams.get('to') || 0; return json(res, 200, b > a && b - a <= 86400 ? tesla.stream.range(a, b) : []); }
     if (p === '/api/tesla/login' && m === 'GET') {
       let url; try { url = tesla.loginUrl(sess.user); } catch { return go('#tesla-setup'); }
       res.writeHead(303, { location: url, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' }); return res.end();
@@ -27,10 +28,12 @@ function create({ tesla, json, readJson, log }) {
       if (p === '/api/tesla/app') tesla.setApp(o.clientId, o.clientSecret);
       else if (p === '/api/tesla/cfg') tesla.setCfg(o);
       else if (p === '/api/tesla/car') { tesla.selectCar(String(o.vin || '')); await tesla.read(true); }
-      else if (p === '/api/tesla/unlink') tesla.unlink();
+      else if (p === '/api/tesla/unlink') await tesla.unlink();
+      else if (p === '/api/tesla/stream') await tesla.stream.set(o);
+      else if (p === '/api/tesla/stream/check') await tesla.stream.sync(true);
       else if (p === '/api/tesla/refresh') { const r = await tesla.read(true); return json(res, 200, { ...tesla.view(), ...r }); }
       else return json(res, 404, { error: 'not found' });
-    } catch (e) { return json(res, 400, { error: e.message }); }
+    } catch (e) { return json(res, 400, { ...tesla.view(), error: e.message }); }
     return json(res, 200, { ok: true, ...tesla.view() });
   };
 }
