@@ -1130,7 +1130,7 @@ auth.onLogin = (d) => more2.onLogin(d);
 scene.setHealthHook((ts, h) => more.onHealth(ts, h));
 Object.assign(guard, require('./src/guard').create({ cfg, log, alerts, frames, vision, scene, mediamtx, state, freeBytes: () => media.freeBytes() }));
 // 3D 복원(주차·주행 영상 분석)
-scan = require('./src/scan').create({ db, env, cfg, log, vision, media, track, broadcast, teslaSec: (a, b) => tesla.secRange(a, b), notify: (s) => alerts.raise({ ts: Math.round(s.ts), type: 'scan', level: 'info', title: `주차 자리 복원${s.sub ? ': ' + s.sub : ''}`, detail: `세워 둔 차 ${s.cars}대 · 지나온 길 약 ${Math.round(s.m)}m`, silent: !s.sub }) });
+scan = require('./src/scan').create({ db, env, cfg, log, vision, media, track, broadcast, teslaSec: (a, b) => tesla.secRange(a, b), notify: (s) => alerts.raise({ ts: Math.round(s.ts), type: 'scan', level: 'info', title: s.event ? '충격 순간을 3D로 복원했습니다' : `주차 자리 복원${s.sub ? ': ' + s.sub : ''}`, detail: s.event ? `최고 ${s.vmax}km/h · 상황 보고서를 볼 수 있습니다` : `세워 둔 차 ${s.cars}대 · 지나온 길 약 ${Math.round(s.m)}m`, silent: !s.event && !s.sub }) });
 // 주행 안내·목적지·비서(테슬라픽 기능)
 drive = require('./src/drive').create({ db, env, cfg, log, broadcast, agentSend, track, tesla, chat: (...a) => scene.chat(...a), aiReady: () => !!(cfg().aiBaseUrl && cfg().aiModel) });
 // ---------- 주기 작업 ----------

@@ -12,6 +12,9 @@ function create({ db, env, cfg, log, vision, media, track, teslaSec = () => [], 
       why TEXT NOT NULL DEFAULT 'manual', trip INTEGER, parked INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0, err TEXT, at INTEGER NOT NULL, upd INTEGER NOT NULL, seg TEXT, sum TEXT, keep INTEGER NOT NULL DEFAULT 0, size INTEGER NOT NULL DEFAULT 0);
     CREATE INDEX IF NOT EXISTS scans_a ON scans(a); CREATE TABLE IF NOT EXISTS scantrip (trip INTEGER PRIMARY KEY, at INTEGER NOT NULL);`);
   const f = (id, ext) => path.join(dir, `${+id}.${ext}`), row = (id) => db.prepare('SELECT * FROM scans WHERE id = ?').get(+id);
+  const garages = require('./garages').create({ db, track, log });
+  /** 카메라 높이: 속도계로 크기를 맞춘 복원들에서 거꾸로 잰 값의 가운데(3번 이상 모이면 설정값 대신 씀) */
+  const camHs = () => db.kv.get('scanCamHs') || {}, autoH = (ck) => { const l = [...(camHs()[ck] || [])].sort((a, b) => a - b); return l.length >= 3 ? l[l.length >> 1] : null; };
   const FF = env.FFMPEG || 'ffmpeg', sh = (bin, args, s) => new Promise((ok) => { let o = '', e = ''; const p = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'] }), t = setTimeout(() => p.kill('SIGKILL'), s * 1000); p.stdout.on('data', (d) => { if (o.length < 1e5) o += d; }); p.stderr.on('data', (d) => { if (e.length < 3000) e += d; }); p.on('error', () => { clearTimeout(t); ok({ ok: false, o, e: '실행 실패' }); }); p.on('close', (c) => { clearTimeout(t); ok({ ok: c === 0, o, e }); }); });
   const probe = async (file) => { const r = await sh('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file], 20); return parseFloat(r.o) || 0; };
   const set = (id, o) => { const k = Object.keys(o); db.prepare(`UPDATE scans SET ${k.map((x) => x + ' = ?').join(', ')}, upd = ? WHERE id = ?`).run(...k.map((x) => o[x]), now(), id); const r = row(id); if (r) broadcast({ t: 'scan', id, state: r.state, p: r.p, w: r.w }); };
@@ -43,16 +46,39 @@ function create({ db, env, cfg, log, vision, media, track, teslaSec = () => [], 
   }
   /** 속도계(테슬라 초 단위 → 대시캠·폰 GPS): [[영상 초, km/h]] */
   function speed(seg) {
-    const o = []; for (const [vt, ts, len] of seg.l) { const t = teslaSec(ts, ts + len).filter((x) => x.kmh != null), g = t.length > 5 ? t.map((x) => [x.ts, x.kmh]) : track(ts, ts + len + 1, 1e6).filter((x) => x[3] != null).map((x) => [x[0], x[3]]); for (const [s, k] of g) o.push([+(vt + s - ts).toFixed(1), +(+k).toFixed(1)]); } return o;
+    const o = []; for (const [vt, ts, len] of seg.l) { const t = teslaSec(ts, ts + len).map((x) => ({ ts: x.ts, kmh: x.v ?? x.kmh })).filter((x) => x.kmh != null), g = t.length > 5 ? t.map((x) => [x.ts, x.kmh]) : track(ts, ts + len + 1, 1e6).filter((x) => x[3] != null).map((x) => [x[0], x[3]]); for (const [s, k] of g) o.push([+(vt + s - ts).toFixed(1), +(+k).toFixed(1)]); } return o;
+  }
+
+  /** 영상 앞뒤 20초까지의 기록(작업자가 화면 시각으로 어긋남을 맞춘 뒤 고른다): 테슬라 초 단위·대시캠 GPS·폰 GPS */
+  const gearAt = (a, b) => { try { const g = (v) => (['D', 'R', 'N', 'P'].includes(v) ? v : 'P'), f = db.prepare("SELECT ts, v FROM tesla_sig WHERE k = 'stream.Gear' AND ts < ? ORDER BY ts DESC LIMIT 1").get(a); return [...(f && a - f.ts < 86400 ? [{ ts: a, v: g(f.v) }] : []), ...db.prepare("SELECT ts, v FROM tesla_sig WHERE k = 'stream.Gear' AND ts BETWEEN ? AND ? ORDER BY ts").all(a, b).map((x) => ({ ts: x.ts, v: g(x.v) }))]; } catch { return []; } };
+  function rowsOf(seg) {
+    const o = [], seen = new Set(), R2 = (v) => (Number.isFinite(v) ? +(+v).toFixed(2) : undefined);
+    for (const [, ts, len] of seg.l) {
+      const a = Math.floor(ts - 20), b = Math.ceil(ts + len + 20), G = gearAt(a, b);
+      for (const x of teslaSec(a, b)) { const k = 't' + x.ts; if (seen.has(k)) continue; seen.add(k); let g; for (const y of G) if (y.ts <= x.ts) g = y.v; o.push({ src: 'tesla', ts: x.ts, kmh: R2(x.v ?? x.kmh), brk: R2(x.b), pow: R2(x.kw), lat: x.lat, lon: x.lon, gear: g }); }
+      for (const y of G) o.push({ src: 'tesla', ts: y.ts, gear: y.v });
+      for (const x of db.prepare("SELECT ts, src, lat, lon, kmh, alt FROM gps WHERE fix = 1 AND src IN ('cam', 'phone') AND ts BETWEEN ? AND ? ORDER BY ts LIMIT 4000").all(a, b)) { const k = x.src[0] + x.ts; if (seen.has(k)) continue; seen.add(k); o.push({ src: x.src, ts: x.ts, kmh: R2(x.kmh), alt: R2(x.alt), lat: x.lat, lon: x.lon }); }
+    }
+    return o.slice(0, 12000);
+  }
+  /** 구간 끝 이후에 실제로 어떻게 됐나: 주차 / 잠깐 멈춤 / 가던 중. 증거가 없으면 null(작업자가 화면을 보고 정한다) */
+  function endOf(b) {
+    const T = teslaSec(b - 5, b + 900).filter((x) => (x.v ?? x.kmh) != null).map((x) => [x.ts, x.v ?? x.kmh]), P = db.prepare("SELECT ts, kmh FROM gps WHERE fix = 1 AND kmh IS NOT NULL AND ts BETWEEN ? AND ? ORDER BY ts LIMIT 4000").all(b - 5, b + 900).map((x) => [x.ts, x.kmh]);
+    const all = [...T, ...P].sort((x, y) => x[0] - y[0]), last = all.filter((x) => x[0] <= b + 1).pop(), go = all.find((x) => x[0] > b + 1 && x[1] >= 8), park = gearAt(b - 20, b + 120).filter((x) => x.v === 'P' && x.ts >= b - 20).pop();
+    if (last && last[1] > 6 && b - last[0] < 4) return { state: 'drive', why: '달리는 중에 구간이 끝남' };
+    if (park && !(go && go[0] - park.ts < 60)) return { state: 'parked', why: '기어 P' };
+    if (go && go[0] - b < 240) return { state: 'wait', why: '곧 다시 움직임', next: Math.round(go[0] - b) };
+    const rest = all.filter((x) => x[0] > b + 1 && x[0] < b + 420); if (!go && rest.length >= 5 && rest[rest.length - 1][0] - b > 240 && rest.every((x) => x[1] < 5)) return { state: 'parked', why: '4분 넘게 그대로' };
+    return null;
   }
 
   // ======================= 작업자와 주고받기 =======================
   function next() {
     if (!cfg().vision) return null; const t = now();
     db.prepare('UPDATE scans SET state = CASE WHEN tries >= 3 THEN 5 ELSE 2 END, err = CASE WHEN tries >= 3 THEN ? ELSE err END WHERE state = 3 AND upd < ?').run('분석이 여러 번 멈췄습니다', t - 1800);
-    const r = db.prepare("SELECT * FROM scans WHERE state = 2 ORDER BY why = 'auto', at LIMIT 1").get(); if (!r) return null; const seg = JSON.parse(r.seg);
+    const r = db.prepare("SELECT * FROM scans WHERE state = 2 ORDER BY why = 'auto', at DESC LIMIT 1").get(); if (!r) return null; const seg = JSON.parse(r.seg);
     set(r.id, { state: ST.run, p: 0.05, w: '분석 시작', tries: r.tries + 1 }); const up = seg.kind === 'upload', ck = `${seg.kind}:${r.side}`;
-    return { kind: 'scan', id: 'scan:' + r.id, file: `scans/${r.id}.mp4`, side: r.side, parked: !!r.parked, speed: up ? null : speed(seg), camH: cfg().scanCamH / 100, osdBand: up ? 0 : cfg().plateOsdBand / 100, bandTop: r.side === 'rear' && !!cfg().rearRotate180, calib: up ? null : (db.kv.get('scanCalib') || {})[ck] || null };
+    return { kind: 'scan', id: 'scan:' + r.id, file: `scans/${r.id}.mp4`, side: r.side, parked: !!r.parked, dur: +seg.l.reduce((n, x) => n + x[2], 0).toFixed(1), seg: up ? null : seg.l, rows: up ? null : rowsOf(seg), end: up ? null : endOf(r.b), speed: up ? null : speed(seg), camH: (!up && cfg().scanCamAuto && autoH(ck)) || cfg().scanCamH / 100, osdBand: up ? 0 : cfg().plateOsdBand / 100, bandTop: r.side === 'rear' && !!cfg().rearRotate180, calib: up ? null : (db.kv.get('scanCalib') || {})[ck] || null };
   }
   function progress(o) { const id = +String(o.id || '').slice(5), r = row(id); if (!r || r.state !== ST.run) return { ok: false, stop: true }; set(id, { p: Math.max(0, Math.min(0.99, +o.p || 0)), w: String(o.w || '').slice(0, 40) }); return { ok: true }; }
   function done(o) {
@@ -60,10 +86,14 @@ function create({ db, env, cfg, log, vision, media, track, teslaSec = () => [], 
     if (o.error) { const e = String(o.error).slice(0, 300); set(id, { state: r.tries >= 3 || /움직이지|복원하지|짧습니다/.test(e) ? ST.fail : ST.ready, err: e, w: null }); log('3D 복원 실패', id, e); return { ok: true }; }
     const d = o.data; if (!d || !Array.isArray(d.poses) || !Array.isArray(d.events)) { set(id, { state: ST.fail, err: '결과를 읽지 못했습니다' }); return { ok: false }; }
     const seg = JSON.parse(r.seg); if (d.calib && seg.kind !== 'upload') { const c = db.kv.get('scanCalib') || {}; c[`${seg.kind}:${r.side}`] = d.calib; db.kv.set('scanCalib', c); } delete d.calib;
+    if (d.camH > 0.8 && d.camH < 2.6 && d.scale === 'speed' && seg.kind !== 'upload') { const h = camHs(), k = `${seg.kind}:${r.side}`; h[k] = [...(h[k] || []), d.camH].slice(-15); db.kv.set('scanCamHs', h); }
     d.seg = seg.l; d.kind = seg.kind; d.side = r.side; fs.writeFileSync(f(id, 'json.gz~'), zlib.gzipSync(JSON.stringify(d))); fs.renameSync(f(id, 'json.gz~'), f(id, 'json.gz'));
-    const end = d.events[d.events.length - 1] || {}, sum = { dur: d.dur, m: d.path.length ? d.path[d.path.length - 1][5] : 0, cars: d.cars.length, pts: d.pts.n, signs: [...new Set(d.signs.map((s) => s.name))].slice(0, 12), end: end.title, sub: end.sub, scale: d.scale, est: d.est, took: d.took };
+    const n = (k, re) => d.events.filter((e) => e.kind === k && (!re || re.test(e.title))).length, vm = (d.tl?.kmh || []).reduce((m, x) => Math.max(m, x || 0), 0) || d.path.reduce((m, x) => Math.max(m, Math.abs(x[4])), 0);
+    const end = d.events[d.events.length - 1] || {}, sum = { v: d.v || 1, parked: !!d.parked, place: d.place, why: d.end?.why || null, red: n('stop', /신호/), stops: n('stop'), hard: n('hard'), vmax: Math.round(vm), src: d.tl?.src || null, dur: d.dur, m: d.path.length ? d.path[d.path.length - 1][5] : 0, cars: d.cars.length, pts: d.pts.n, free: (d.free || []).length, signs: [...new Set(d.signs.map((s) => s.name))].slice(0, 12), end: end.title, sub: end.sub, scale: d.scale, est: d.est, took: d.took };
+    if (d.v >= 2) db.prepare('UPDATE scans SET parked = ? WHERE id = ?').run(d.parked ? 1 : 0, id);
+    try { if (d.parked) garages.add(r, d, end.sub); else garages.remove(id); } catch (e) { log('주차장 지도 오류', e.message); } const gc = garages.compare(id); if (gc) sum.garage = gc;
     if (typeof o.jpg === 'string') fs.writeFileSync(f(id, 'jpg'), Buffer.from(o.jpg, 'base64'));
-    set(id, { state: ST.done, p: 1, w: null, err: null, sum: JSON.stringify(sum), size: fs.statSync(f(id, 'mp4')).size + fs.statSync(f(id, 'json.gz')).size }); log('3D 복원 완료', id, `${sum.cars}대 ${sum.pts}점 ${sum.took}초`); if (r.why === 'auto') notify({ ...sum, id, ts: r.b }); return { ok: true };
+    set(id, { state: ST.done, p: 1, w: null, err: null, sum: JSON.stringify(sum), size: fs.statSync(f(id, 'mp4')).size + fs.statSync(f(id, 'json.gz')).size }); log('3D 복원 완료', id, `${sum.cars}대 ${sum.pts}점 ${sum.took}초`); if ((r.why === 'auto' && d.parked) || r.why === 'event') notify({ ...sum, id, ts: r.b, event: r.why === 'event' }); return { ok: true };
   }
 
   // ======================= 만들기 =======================
@@ -88,15 +118,26 @@ function create({ db, env, cfg, log, vision, media, track, teslaSec = () => [], 
       mark(); try { add({ a: end - 150, b: end, parked: true, why: 'auto', trip: x.id }); } catch (e) { log('3D 복원 자동 추가 실패', e.message); }
     }
   }
+  /** 달리다가 난 충격: 앞 15초~뒤 45초를 자동으로 복원하고 계속 보관한다 */
+  function events() {
+    if (!cfg().scanEvent) return; const t = now(), from = Math.max(db.kv.get('scanEvTs') || 0, t - 12 * 3600);
+    for (const c of db.prepare("SELECT name, ts FROM clips WHERE kind = 'EV' AND cam = 'F' AND ts > ? ORDER BY ts LIMIT 5").all(from)) {
+      const a = c.ts - 15, b = c.ts + 45; if (t - b < 60) break; const fast = [...teslaSec(a - 10, b).map((x) => x.v ?? x.kmh), ...track(a - 10, b, 1e4).map((x) => x[3])].some((v) => v > 10);
+      if (fast && !media.playable(c.name) && !fs.existsSync(media.liteOf(c.name) || '') && t - b < 2700) break;      // 선명한 영상이 올라올 시간
+      db.kv.set('scanEvTs', c.ts); if (fast) try { const id = add({ a, b, why: 'event', title: '충격 ' + new Date((c.ts + 9 * 3600) * 1000).toISOString().slice(5, 16).replace('T', ' ') }); set(id, { keep: 1 }); } catch (e) { log('충격 복원 추가 실패', e.message); }
+    }
+  }
+  /** 분석 방식이 바뀌면 최근 것부터 다시(원래 영상이 남아 있는 것만) */
+  if ((db.kv.get('scanV') || 1) < 2) { for (const r of db.prepare('SELECT id FROM scans WHERE state = 4 ORDER BY at DESC LIMIT 8').all()) if (fs.existsSync(f(r.id, 'mp4'))) db.prepare("UPDATE scans SET state = 2, tries = 0, p = 0.04, w = '새 방식으로 다시 분석', upd = ? WHERE id = ?").run(now(), r.id); db.kv.set('scanV', 2); }
   let busy = false;
   async function tick() {
     if (busy) return; busy = true;
-    try { auto(); const r = db.prepare("SELECT * FROM scans WHERE state = 0 OR (state = 1 AND upd < ?) ORDER BY why = 'auto', at LIMIT 1").get(now() - 1800); if (r) try { await prepare(r); } catch (e) { set(r.id, { state: ST.fail, err: e.message, w: null }); log('3D 복원 준비 실패', r.id, e.message); } } finally { busy = false; }
+    try { auto(); events(); const r = db.prepare("SELECT * FROM scans WHERE state = 0 OR (state = 1 AND upd < ?) ORDER BY why = 'auto', at LIMIT 1").get(now() - 1800); if (r) try { await prepare(r); } catch (e) { set(r.id, { state: ST.fail, err: e.message, w: null }); log('3D 복원 준비 실패', r.id, e.message); } } finally { busy = false; }
   }
   const pub = (r) => ({ id: r.id, a: r.a, b: r.b, side: r.side, state: r.state, p: r.p, w: r.w, title: r.title, why: r.why, parked: !!r.parked, err: r.err, at: r.at, keep: !!r.keep, img: fs.existsSync(f(r.id, 'jpg')), ...(r.sum ? { sum: JSON.parse(r.sum) } : {}) });
-  function remove(id) { const r = row(id); if (!r) return false; db.prepare('DELETE FROM scans WHERE id = ?').run(+id); for (const e of ['mp4', 'tmp.mp4', 'json.gz', 'json.gz~', 'jpg', 'up']) try { fs.unlinkSync(f(id, e)); } catch {} return true; }
+  function remove(id, keepMap) { const r = row(id); if (!r) return false; db.prepare('DELETE FROM scans WHERE id = ?').run(+id); if (!keepMap) garages.remove(id); for (const e of ['mp4', 'tmp.mp4', 'json.gz', 'json.gz~', 'jpg', 'up']) try { fs.unlinkSync(f(id, e)); } catch {} return true; }
   function retention() {
-    const t = now(); for (const r of db.prepare('SELECT id FROM scans WHERE keep = 0 AND at < ?').all(t - cfg().scanDays * 86400)) remove(r.id); db.prepare('DELETE FROM scantrip WHERE at < ?').run(t - 30 * 86400);
+    const t = now(); for (const r of db.prepare('SELECT id FROM scans WHERE keep = 0 AND at < ?').all(t - cfg().scanDays * 86400)) remove(r.id, true); db.prepare('DELETE FROM scantrip WHERE at < ?').run(t - 30 * 86400);
     for (const n of fs.readdirSync(dir)) { const m = /^(\d+|part-[\w-]+)\./.exec(n); if (!m) continue; const st = fs.statSync(path.join(dir, n)); if (Date.now() - st.mtimeMs > 86400e3 && (m[1].startsWith('part') || !row(m[1]))) try { fs.unlinkSync(path.join(dir, n)); } catch {} }
   }
   /** 내 영상 올리기: 조각으로 받아 이어 붙임(Cloudflare 100MB 제한) */
@@ -106,7 +147,7 @@ function create({ db, env, cfg, log, vision, media, track, teslaSec = () => [], 
     const p = partOf(key); if (!fs.existsSync(p)) throw new Error('올린 영상이 없습니다'); const d = await probe(p); if (d < 8) { fs.unlinkSync(p); throw new Error('8초 이상인 영상만 분석할 수 있습니다'); }
     const id = add({ a: now(), b: now() + Math.min(d, MAX_S), parked: !!o.parked, title: String(o.title || '올린 영상').replace(/[\u0000-\u001f<>]/g, '').slice(0, 60), upload: true }); fs.renameSync(p, f(id, 'up')); return id;
   }
-  return { next, progress, done, add, tick, retention, remove, part, finish, file: f, ST,
+  return { garages, camInfo: () => Object.fromEntries(Object.keys(camHs()).map((k) => [k, { n: camHs()[k].length, h: autoH(k) }])), next, progress, done, add, tick, retention, remove, part, finish, file: f, ST,
     list: (n = 60) => db.prepare('SELECT * FROM scans ORDER BY a DESC, id DESC LIMIT ?').all(n).map(pub), get: (id) => { const r = row(id); return r && pub(r); },
     near: (a, b) => db.prepare('SELECT * FROM scans WHERE b > ? AND a < ? ORDER BY a').all(a, b).map(pub),
     edit(id, o) { const r = row(id); if (!r) throw new Error('없는 분석입니다'); if (o.keep !== undefined) set(id, { keep: o.keep ? 1 : 0 }); if (o.title !== undefined) set(id, { title: String(o.title || '').replace(/[\u0000-\u001f<>]/g, '').slice(0, 60) || null }); if (o.redo) { if (!fs.existsSync(f(id, 'mp4'))) set(id, { state: ST.wait, tries: 0, err: null, p: 0 }); else set(id, { state: ST.ready, tries: 0, err: null, p: 0.04 }); } } };

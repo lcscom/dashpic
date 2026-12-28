@@ -753,7 +753,7 @@ body.saving main { padding-bottom:120px; }
           <div class="lplates" id="livePlates" hidden><span class="mut lpl-h">최근 인식</span><div class="lpl-row" id="livePlateRow"></div></div>
         </section>
         <section class="card o-video" id="scanCard" hidden>
-          <div class="card-h"><h2><i data-ic="video"></i>주차 3D 복원</h2><a class="btn sm" href="/scan">모두 보기</a></div>
+          <div class="card-h"><h2><i data-ic="video"></i>3D 복원</h2><a class="btn sm pri" id="scanFind" hidden>내 차 찾기</a><a class="btn sm" href="/scan">모두 보기</a></div>
           <a id="scanLink" href="/scan" style="display:grid;grid-template-columns:minmax(120px,40%) 1fr;gap:14px;align-items:center;color:inherit;text-decoration:none"><img id="scanImg" alt="" style="width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:12px;background:var(--panel2,rgba(127,127,127,.15))"><div><b id="scanT" style="font-size:18px;display:block"></b><span class="mut" id="scanS"></span></div></a>
         </section>
         <section class="card o-tesla" id="roadCard">
@@ -3471,7 +3471,7 @@ const SECTIONS = {
     ['recGapAlert', '서버 녹화 끊김 알림', 'bool', null, '녹화 중인데 3분 넘게 새 녹화가 없으면(폰 LTE·대시캠 라이브 문제) 알립니다.'],
   ],
   secScan: [
-    ['scanAuto', '주차할 때마다 자동으로 복원', 'bool'], ['scanCamH', '카메라 높이 (cm)', 'number', null, '바닥에서 대시캠 렌즈까지. 속도 기록이 없는 지하에서 거리의 기준이 되므로 줄자로 재서 넣으면 정확해집니다.', { min:60, max:300 }],
+    ['scanAuto', '주차할 때마다 자동으로 복원', 'bool'], ['scanEvent', '달리다 충격이 나면 자동으로 복원', 'bool', null, '충격 앞 15초부터 뒤 45초까지. 상황 보고서로 볼 수 있고 지우기 전까지 보관합니다.'], ['scanCamAuto', '카메라 높이 스스로 맞추기', 'bool', null, '속도 기록이 있는 주행을 세 번 이상 복원하면 높이를 거꾸로 계산해 아래 값 대신 씁니다.'], ['scanCamH', '카메라 높이 (cm)', 'number', null, '바닥에서 대시캠 렌즈까지. 스스로 맞추기 전까지, 속도 기록이 없는 지하에서 거리의 기준이 됩니다.', { min:60, max:300 }],
     ['scanDaily', '하루 자동 복원 수', 'number', null, null, { min:0, max:50 }], ['scanDays', '보관 기간 (일)', 'number', null, "'계속 보관'한 것은 지우지 않습니다.", { min:1, max:3650 }],
   ],
   secRoad: [
@@ -4157,7 +4157,7 @@ $('tsCmd').onclick = async (e) => {
 // ---------- 3D 복원 ----------
 async function loadScan() {
   const r = await api('/api/scans').catch(() => null), l = r?.list || [], s = l.find((x) => x.state === 4 && x.sum) , w = l.find((x) => x.state < 4); $('scanCard').hidden = !s && !w; if (!s && !w) return;
-  const x = s || w, m = x.sum; $('scanLink').href = '/scan?id=' + x.id; $('scanImg').hidden = !x.img; if (x.img) $('scanImg').src = `/api/scans/${x.id}.jpg`; $('scanT').textContent = x.title || (m ? (m.end === '주차 완료' && m.sub ? m.sub : m.end || '복원 완료') : '복원하는 중'); $('scanS').textContent = `${KST(x.b, true)}${m ? ` · 세워 둔 차 ${m.cars}대 · 약 ${Math.round(m.m)}m` : ''}${w && w !== x ? ` · 새 분석 ${Math.round(w.p * 100)}%` : ''}`;
+  const x = s || w, m = x.sum; $('scanLink').href = '/scan?id=' + x.id; $('scanImg').hidden = !x.img; if (x.img) $('scanImg').src = `/api/scans/${x.id}.jpg`; $('scanT').textContent = x.title || (m ? (m.end === '주차 완료' && m.sub ? m.sub : m.end || '복원 완료') : '복원하는 중'); $('scanFind').hidden = !(s && s.parked && x === s); $('scanFind').href = `/scan?id=${x.id}#find`; $('scanS').textContent = `${KST(x.b, true)}${m ? ` · 세워 둔 차 ${m.cars}대 · 약 ${Math.round(m.m)}m` : ''}${w && w !== x ? ` · 새 분석 ${Math.round(w.p * 100)}%` : ''}`;
 }
 $('sScan').onclick = async () => { if (!SIM.d) return; const a = SIM.t, b = Math.min(SIM.t1, a + 90); if (b - a < 8) return toast({ level:'warn', title:'8초 이상 남은 위치에서 눌러 주세요' }); $('sScan').disabled = true; const r = await rdPost('/api/scans', { a, b, side:'front', parked:false }); $('sScan').disabled = false; if (r.error) return toast({ level:'warn', title:'3D 복원을 시작하지 못했습니다', detail:r.error }); location.href = '/scan?id=' + r.id; };
 setTimeout(loadScan, 600);

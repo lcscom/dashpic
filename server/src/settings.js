@@ -103,7 +103,7 @@ const DEFAULTS = {
   liveMode: 'auto',       // 라이브: auto(WebRTC 시도 → 안 되면 저지연 HLS) | hls | webrtc
   webrtcHosts: '',        // WebRTC 후보 주소(쉼표): 서버의 내부망 IP, 포트 포워딩 시 공인 IP   // 4차 4 사고 후 비상 연락(받는 사람이 직접 구독하는 ntfy 주제)
   // 3D 복원(주차·주행 영상 분석) — src/scan.js, vision/scan.py
-  scanAuto: true, scanCamH: 135, scanDays: 60, scanDaily: 8,
+  scanAuto: true, scanCamAuto: true, scanEvent: true, scanCamH: 135, scanDays: 60, scanDaily: 8,
   // 주행 안내(단속·구간단속·목적지·날씨·비서) — src/drive.js
   roadOn: true, roadAlertDist: 600, roadMargin: 5, roadVoicePhone: false, roadBrief: true, roadLimitOsm: true, dataGoKey: '', tmapKey: '', itsKey: '', assistNews: '테슬라',
   priceHome: 0, priceSlow: 0, priceFast: 0,   // 충전 단가(원/kWh, 0 = 요금 계산 안 함)
@@ -303,7 +303,7 @@ function validate(s) {
     backupKeep: int(s.backupKeep, 0, 365, '백업 보관 개수'), backupHour: int(s.backupHour, 0, 23, '백업 시각'), diskAlertPct: int(s.diskAlertPct, 50, 99, '디스크 경보(%)'),
     sosNtfyUrl: url(s.sosNtfyUrl, '비상 연락 ntfy 주소'), sosNtfyToken: String(s.sosNtfyToken || '').trim(), sosWebhookUrl: url(s.sosWebhookUrl, '비상 연락 웹훅'),
     autoUpdate: !!s.autoUpdate,
-    scanAuto: s.scanAuto !== false, scanCamH: int(s.scanCamH ?? 135, 60, 300, '카메라 높이(cm)'), scanDays: int(s.scanDays ?? 60, 1, 3650, '3D 복원 보관(일)'), scanDaily: int(s.scanDaily ?? 8, 0, 50, '하루 자동 분석 수'),
+    scanAuto: s.scanAuto !== false, scanCamAuto: s.scanCamAuto !== false, scanEvent: s.scanEvent !== false, scanCamH: int(s.scanCamH ?? 135, 60, 300, '카메라 높이(cm)'), scanDays: int(s.scanDays ?? 60, 1, 3650, '3D 복원 보관(일)'), scanDaily: int(s.scanDaily ?? 8, 0, 50, '하루 자동 분석 수'),
     roadOn: s.roadOn !== false, roadVoicePhone: !!s.roadVoicePhone, roadBrief: s.roadBrief !== false, roadLimitOsm: s.roadLimitOsm !== false,
     roadAlertDist: int(s.roadAlertDist ?? 600, 200, 2000, '단속 안내 거리(m)'), roadMargin: int(s.roadMargin ?? 5, 0, 30, '과속 여유(km/h)'),
     ...Object.fromEntries([['dataGoKey', '공공데이터 인증키'], ['tmapKey', 'TMAP 앱 키'], ['itsKey', 'ITS 인증키']].map(([k, n]) => { const v = String(s[k] ?? '').trim(); if (v && !/^[\x21-\x7e]{10,300}$/.test(v)) throw new Error(n + ' 형식 오류'); return [k, v]; })),
