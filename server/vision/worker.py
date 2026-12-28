@@ -2,7 +2,7 @@
  hub ─ GET /internal/vision/next → {id, file, ts, fps, ...}  (없으면 204)
       POST /internal/vision/done ← {id, plates:[...], objs:[[ts, {car:n,...}], ...]}  (실패면 {id, error})
 녹화 파일은 데이터 폴더(읽기 전용)에서 바로 읽는다."""
-import re, base64, json, os, sys, time, traceback, urllib.request, urllib.error
+import re, base64, json, os, shutil, subprocess, sys, tempfile, threading, time, traceback, urllib.request, urllib.error
 import cv2
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -351,8 +351,39 @@ def process_crops(eng, job):
     return {'id': job['id'], 'items': out}
 
 
+def scan_loop():
+    """3D 복원은 몇 분씩 걸리므로 따로 띄운 프로세스에서(가장 낮은 순위로) — 번호판·주차 감시는 그대로 계속 돈다"""
+    here = os.path.dirname(os.path.abspath(__file__))
+    while True:
+        try:
+            job = call('/internal/vision/next?kind=scan')
+            if not job: time.sleep(20); continue
+            d = tempfile.mkdtemp(prefix='job'); jf, rf = d + '/j.json', d + '/r.json'; job['file'] = os.path.join(DATA, job['file']); t0 = time.time()
+            json.dump(job, open(jf, 'w')); log('3D 복원 시작', job['id'])
+            p = subprocess.Popen([sys.executable, '-u', here + '/scan.py', jf, rf], cwd=here, preexec_fn=lambda: os.nice(15), env={**os.environ, 'TMPDIR': d}); last = None
+            try:
+                while p.poll() is None:
+                    time.sleep(4)
+                    try: s = json.load(open(rf + '.prog'))
+                    except (OSError, ValueError): s = {'p': .05, 'w': '장면 고르기'}
+                    if s != last or int(time.time()) % 60 < 4:
+                        last = s; r = None
+                        try: r = call('/internal/vision/progress', {'id': job['id'], **s})
+                        except Exception: pass
+                        if r and r.get('stop'): p.kill(); break
+                    if time.time() - t0 > 3 * 3600: p.kill(); break
+                if os.path.exists(rf):
+                    r = json.load(open(rf)); out = {'id': job['id'], 'error': r['error']} if 'error' in r else {'id': job['id'], 'jpg': r.pop('jpg', None), 'data': r}
+                else: out = {'id': job['id'], 'error': f'분석이 중간에 멈췄습니다(코드 {p.returncode})'}
+                call('/internal/vision/done', out); log('3D 복원 끝', job['id'], out.get('error') or f"차 {len(r['cars'])}대 · 점 {r['pts']['n']} · {r['took']}초 {r['tm']}")
+            finally: shutil.rmtree(d, ignore_errors=True)
+        except urllib.error.HTTPError: time.sleep(20)
+        except Exception as e: log('3D 복원 오류', e); time.sleep(20)
+
+
 def main():
     log('인식 작업자 시작', HUB)
+    if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'models', 'seg.onnx')): threading.Thread(target=scan_loop, daemon=True).start()
     eng = None
     idle = 2
     while True:

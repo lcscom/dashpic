@@ -99,6 +99,6 @@ services:
       resources:
         limits:
           cpus: "2.0"     # 주행 중 녹화·웹이 느려지지 않게 CPU 2개까지만
-          memory: 2048M
-          pids: 256
+          memory: 4096M   # 3D 복원(따로 띄우는 프로세스)이 도는 동안만 많이 쓴다
+          pids: 512
     logging: *logging

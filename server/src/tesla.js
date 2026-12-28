@@ -428,7 +428,7 @@ function create({ db, env, cfg, log, alerts, broadcast, telehist, driving = () =
     return require('./tesla-an').analyze({ S, now: now(), trips: S.length ? db.prepare('SELECT * FROM trips WHERE start_ts >= ? AND dist_m >= 1000 ORDER BY start_ts DESC LIMIT 300').all(Math.max(from, S[0].ts - 3600)).reverse() : [], gps: (a, b) => gps.all(a, b), sec: (a, b) => stream.range(a, b), price: { fast: cfg().priceFast || 0, slow: cfg().priceSlow || 0, home: cfg().priceHome || 0, isHome: (c) => c.lat != null && homes.some((g) => haversine(g, c) <= g.radius_m) } });
   }
   const signal = (k, days) => db.prepare('SELECT ts, v FROM (SELECT ts, v FROM tesla_sig WHERE k = ? AND ts >= ? ORDER BY ts DESC LIMIT 3000) ORDER BY ts').all(k, now() - days * D).map((r) => [r.ts, r.v]);
-  return { publicKey, setApp, loginUrl, callback, selectCar, unlink, read, tick, view, all, hist, setCfg, prune, analysis, signal, stream, command, navigate, call, PUBKEY_PATH };
+  return { publicKey, setApp, loginUrl, callback, selectCar, unlink, read, tick, view, all, hist, setCfg, prune, analysis, signal, secRange: (x, y) => stream.range(x, y), stream, command, navigate, call, PUBKEY_PATH };
 }
 
 module.exports = { create, summarize, scrub, PUBKEY_PATH };

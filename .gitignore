@@ -11,3 +11,4 @@ __pycache__/
 *.pyc
 android/app/src/main/assets/*.tflite
 server/vision/models/ko_plate_syl.onnx
+server/vision/models/seg.onnx

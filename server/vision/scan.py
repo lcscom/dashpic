@@ -1,0 +1,594 @@
+"""3D 복원: 주행 영상 한 개 → 카메라가 지나간 길·주변 3D 점·세워 둔 차의 자리·기둥 번호·상황.
+ worker.py가 따로 띄우는 프로세스(python scan.py 작업.json 결과.json). 번호판·주차 감시 작업을 막지 않는다.
+ 순서: 움직인 만큼만 장면 고르기 → 특징점·이동 복원(COLMAP) → 실제 크기 맞추기(속도계 또는 카메라 높이)
+      → 차 윤곽(RF-DETR-Seg)·글자(PP-OCR + 한글) → 여러 장면에 가장 잘 맞는 차 상자 자리 찾기 → 상황 이름 붙이기"""
+import base64, gc, json, math, os, re, shutil, sys, tempfile, time
+import cv2
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TH = int(os.environ.get('VISION_THREADS', '2'))
+W0 = 960                                    # 이동 복원에 쓰는 가로 크기
+VEH = {3: 'car', 6: 'bus', 8: 'truck', 4: 'moto', 2: 'bike', 1: 'person'}
+SIZE = {'car': (4.6, 1.86, 1.55), 'truck': (5.6, 2.0, 2.2), 'bus': (10.5, 2.5, 3.1), 'moto': (2.0, 0.75, 1.2), 'bike': (1.7, 0.55, 1.05)}
+job_dbg = bool(os.environ.get('SCAN_DEBUG'))
+PLATE = re.compile(r'\d{2,3}[가-힣]\d{4}')
+
+
+# ============================== 장면 고르기 ==============================
+def sample(path, band, band_top, cap=320):
+    """직전에 고른 장면에서 화면이 충분히 움직였을 때만 고른다(서 있으면 2초에 한 장). → [(초, 원본 크기 그림)], 길이, 늘 같은 자리(보닛·글자) 가리개"""
+    c = cv2.VideoCapture(path); fps = c.get(cv2.CAP_PROP_FPS) or 15; n = int(c.get(cv2.CAP_PROP_FRAME_COUNT)); dur = n / fps
+    step = max(1, round(fps / 10)); need = 4.6
+    while True:
+        c = cv2.VideoCapture(path); out, last, lt, i = [], None, -9, 0; acc = None; m = 0; pg = None
+        while True:
+            if not c.grab(): break
+            if i % step == 0:
+                _, f = c.retrieve(); g = cv2.cvtColor(cv2.resize(f, (320, round(320 * f.shape[0] / f.shape[1])), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+                t = i / fps; h = g.shape[0]; a, b = (int(h * band), h) if band_top else (0, int(h * (1 - band)))
+                mv = 99.0
+                if last is not None:
+                    p0 = cv2.goodFeaturesToTrack(last[a:b], 200, 0.01, 7)
+                    if p0 is not None and len(p0) >= 12:
+                        p1, st, _ = cv2.calcOpticalFlowPyrLK(last[a:b], g[a:b], p0, None, winSize=(21, 21), maxLevel=3)
+                        d = np.linalg.norm((p1 - p0)[st.ravel() == 1].reshape(-1, 2), axis=1); mv = float(np.percentile(d, 65)) if len(d) >= 8 else 99.0
+                    else: mv = need if t - lt > 0.4 else 0.0        # 무늬 없는 벽만 보이면 0.4초마다
+                if last is None or mv >= need or t - lt >= 2.0:
+                    ok, buf = cv2.imencode('.jpg', f, [cv2.IMWRITE_JPEG_QUALITY, 93]); out.append((t, buf, mv)); 
+                    if pg is not None and mv >= need: acc = cv2.absdiff(g, pg).astype(np.float32) if acc is None else acc + cv2.absdiff(g, pg); m += 1
+                    pg = last = g; lt = t
+            i += 1
+        if len(out) <= cap: break
+        need *= max(1.25, len(out) / cap); gc.collect()
+    H, W = cv2.imdecode(out[0][1], 1).shape[:2]
+    mask = np.full((h, 320), 255, np.uint8)
+    if band > 0: mask[(slice(0, int(h * band) + 1) if band_top else slice(int(h * (1 - band)), h))] = 0
+    if m >= 8:      # 달리는데도 거의 안 변하는 아래쪽 = 보닛·대시보드
+        s = cv2.GaussianBlur(acc / m, (9, 9), 0); live = np.median(s[int(h * .3):int(h * .8)]); st = (s < max(1.6, live * 0.28)).astype(np.uint8)
+        cnt, lab, stat, _ = cv2.connectedComponentsWithStats(st)
+        floor = h * (1 - band) if not band_top else h
+        for k in range(1, cnt):
+            x, y, w, hh, ar = stat[k]
+            if y + hh >= floor - 3 and w > 90 and ar > 500 and y > h * .45: mask[lab == k] = 0
+    return out, dur, (W, H), cv2.resize(mask, (W, H), interpolation=cv2.INTER_NEAREST)
+
+
+# ============================== 이동 복원 ==============================
+class Cam:
+    """렌즈: 가로 W0 기준. radial(보통) / fisheye(아주 넓은 렌즈)"""
+    def __init__(self, model, params): self.fish = 'FISHEYE' in model; self.p = [float(x) for x in params] + [0.0] * (5 - len(params))
+
+    def factor(self, r):
+        k1, k2 = self.p[3], self.p[4]
+        if self.fish: th = np.arctan(r); return np.where(r > 1e-8, th * (1 + k1 * th ** 2 + k2 * th ** 4) / np.maximum(r, 1e-8), 1.0)
+        q = np.minimum(r * r, 6); return np.maximum(.1, 1 + k1 * q + k2 * q * q)
+
+    def ray(self, u, v):
+        """화면 점 → 카메라 좌표 방향(z=1)"""
+        x, y = (u - self.p[1]) / self.p[0], (v - self.p[2]) / self.p[0]; rd = math.hypot(x, y); r = rd
+        if self.fish:
+            th = rd
+            for _ in range(8): th = rd / max(.2, 1 + self.p[3] * th ** 2 + self.p[4] * th ** 4)
+            r = math.tan(min(th, 1.5))
+        else:
+            for _ in range(12): r = rd / float(self.factor(np.float64(r)))
+        g = r / rd if rd > 1e-9 else 1.0; return np.array([x * g, y * g, 1.0])
+
+
+def mapping(pc, idir, mdir, names, c, work, tag, fast=False):
+    """그림들 → 복원 조각들"""
+    db = f'{work}/db{tag}'; ro = pc.ImageReaderOptions(); ro.camera_model = c['model']; ro.camera_params = ','.join(map(str, c['params'])); ro.mask_path = mdir
+    fe = pc.FeatureExtractionOptions(); fe.num_threads = TH; fe.use_gpu = False; fe.sift.max_num_features = 2000; fe.sift.peak_threshold = 0.0045
+    pc.extract_features(db, idir, image_names=names, camera_mode=pc.CameraMode.SINGLE, reader_options=ro, extraction_options=fe)
+    mo = pc.FeatureMatchingOptions(); mo.num_threads = TH; mo.use_gpu = False
+    po = pc.SequentialPairingOptions(); po.overlap = 5; po.quadratic_overlap = True; po.loop_detection = False
+    vo = pc.TwoViewGeometryOptions(); vo.min_num_inliers = 14
+    pc.match_sequential(db, matching_options=mo, pairing_options=po, verification_options=vo)
+    o = pc.IncrementalPipelineOptions(); o.num_threads = TH; o.multiple_models = True; o.max_num_models = 12; o.min_model_size = 6; o.max_model_overlap = 8
+    o.ba_global_max_refinements = 2; o.ba_global_frames_ratio = 1.35; o.ba_global_points_ratio = 1.35; o.ba_global_max_num_iterations = 25; o.ba_local_max_num_iterations = 15; o.ba_local_max_refinements = 1
+    o.ba_refine_focal_length = o.ba_refine_extra_params = True; o.ba_refine_principal_point = False
+    q = o.mapper; q.init_min_tri_angle = 3; q.init_max_forward_motion = 1.0; q.init_min_num_inliers = 50; q.abs_pose_min_num_inliers = 15; q.abs_pose_min_inlier_ratio = 0.15; q.filter_min_tri_angle = 0.7
+    out = f'{work}/s{tag}'; os.makedirs(out); return list(pc.incremental_mapping(db, idir, out, o).values())
+
+
+def strength(ms): return max((sum(im.num_points3D for im in r.images.values()) for r in ms), default=0)
+
+
+def reconstruct(frames, size, mask, calib, work, say):
+    import pycolmap as pc
+    pc.logging.minloglevel = 2
+    W, H = size; h0 = round(H * W0 / W); idir, mdir = work + '/i', work + '/m'; os.makedirs(idir); os.makedirs(mdir)
+    small = cv2.resize(mask, (W0, h0), interpolation=cv2.INTER_NEAREST); cla = cv2.createCLAHE(2.0, (8, 8)); names = []
+    for k, (t, buf, _) in enumerate(frames):
+        f = cv2.resize(cv2.imdecode(buf, 1), (W0, h0), interpolation=cv2.INTER_AREA)
+        if f.mean() < 95: y = cv2.cvtColor(f, cv2.COLOR_BGR2YCrCb); y[:, :, 0] = cla.apply(y[:, :, 0]); f = cv2.cvtColor(y, cv2.COLOR_YCrCb2BGR)    # 어두운 주차장
+        names.append(f'{k:05d}.jpg'); cv2.imwrite(f'{idir}/{names[-1]}', f, [cv2.IMWRITE_JPEG_QUALITY, 95]); cv2.imwrite(f'{mdir}/{names[-1]}.png', small)
+    if not calib:      # 렌즈를 모르면 가장 많이 움직인 구간으로 세 가지를 견줘 본다
+        n = min(60, len(names)); mv = np.convolve([min(f[2], 40) for f in frames], np.ones(n), 'valid'); a = int(mv.argmax()); best = (0, None)
+        for i, c in enumerate(({'model': 'RADIAL', 'params': [W0 * .62, W0 / 2, h0 / 2, 0, 0]}, {'model': 'RADIAL_FISHEYE', 'params': [W0 * .46, W0 / 2, h0 / 2, 0, 0]}, {'model': 'RADIAL', 'params': [W0 * .92, W0 / 2, h0 / 2, 0, 0]})):
+            ms = mapping(pc, idir, mdir, names[a:a + n], c, work, f'c{i}'); v = strength(ms); say(.06 + .05 * (i + 1))
+            if v > best[0]: r = max(ms, key=lambda r: len(r.images)); cam = next(iter(r.cameras.values())); best = (v, {'model': c['model'], 'params': [float(x) for x in cam.params]})
+        calib = best[1] or {'model': 'RADIAL', 'params': [W0 * .62, W0 / 2, h0 / 2, 0, 0]}
+    return mapping(pc, idir, mdir, names, calib, work, 'm'), h0
+
+
+def cam_info(r):
+    c = next(iter(r.cameras.values())); return Cam(str(c.model), list(c.params))
+
+
+def up_of(R, C):
+    """차는 옆으로 기울지 않는다: 카메라 가로축들과 이동 방향이 모두 수평 → 그 둘에 수직인 쪽이 위"""
+    x = R[:, 0]; d = np.diff(C, axis=0); L = np.linalg.norm(d, axis=1); d = d[L > np.median(L) * .3]; d /= np.linalg.norm(d, axis=1, keepdims=True) + 1e-12
+    A = np.vstack([x, d * .7]); up = np.linalg.svd(A)[2][-1]
+    return up if up @ (-R[:, 1].mean(0)) > 0 else -up
+
+
+def metric(r, frames, speed, cam_h, size, h0):
+    """모델 하나 → 실제 크기(m), z=0 바닥, 위 = +z. 크기는 속도계(초당 이동)로, 없으면 바닥까지 거리 = 카메라 높이로"""
+    ims = sorted((im for im in r.images.values() if im.has_pose), key=lambda im: im.name); k = np.array([int(im.name[:5]) for im in ims]); t = np.array([frames[i][0] for i in k])
+    P = [im.cam_from_world() for im in ims]; R = np.array([p.rotation.matrix() for p in P]); T = np.array([p.translation for p in P]); C = -np.einsum('nji,nj->ni', R, T)
+    ids = np.array([i for i, p in r.points3D.items() if p.error < 2.0 and p.track.length() >= 3]); X = np.array([r.points3D[i].xyz for i in ids]).reshape(-1, 3)
+    up = up_of(R, C); at = {i: j for j, i in enumerate(ids)}
+    # 바닥: 화면 가운데 아래(바로 앞 길)에 보인 점들의 높이
+    hs = []
+    for j, im in enumerate(ims):
+        for p in im.points2D:
+            if p.has_point3D() and p.point3D_id in at:
+                u, v = p.xy
+                if .22 * W0 < u < .78 * W0 and v > .56 * h0: hs.append((C[j] - X[at[p.point3D_id]]) @ up)
+    hs = np.array([x for x in hs if x > 0]); ground = None
+    if len(hs) >= 40: hh, e = np.histogram(np.log(hs), 60); b = np.convolve(hh, [1, 2, 1], 'same').argmax(); ground = float(np.exp((e[b] + e[b + 1]) / 2))
+    s_g = cam_h / ground if ground else None; s_v = None
+    if speed:
+        a = np.array([x[:2] for x in speed], float); ratio = []
+        for i in range(len(t) - 1):
+            j = np.searchsorted(t, t[i] + 1.0)
+            if j >= len(t) or t[j] - t[i] > 2.5: continue
+            v = np.interp((t[i] + t[j]) / 2, a[:, 0], a[:, 1]); near = np.abs(a[:, 0] - (t[i] + t[j]) / 2).min()
+            if v < 8 or near > 1.6: continue
+            L = np.linalg.norm(np.diff(C[i:j + 1], axis=0), axis=1).sum(); ratio.append(v / 3.6 * (t[j] - t[i]) / max(L, 1e-9))
+        if len(ratio) >= 6: s_v = float(np.median(ratio))
+    s, src = (s_v, 'speed') if s_v and (not s_g or .6 < s_v / s_g < 1.7) else (s_g, 'height') if s_g else (s_v, 'speed') if s_v else (1.0, 'none')
+    if src == 'none': s = 2.0 / max(1e-9, np.median(np.linalg.norm(np.diff(C, axis=0), axis=1)) / max(.05, np.median(np.diff(t))))   # 아무 근거도 없으면 시속 7km로 가정
+    z = up; f = R[0][2] - (R[0][2] @ z) * z; f /= np.linalg.norm(f); B = np.array([np.cross(f, z), f, z])        # x=오른쪽 y=앞 z=위
+    gz = -(ground * s if ground else cam_h); O = C[0]
+    conv = lambda Q: (np.asarray(Q) - O) @ B.T * s
+    first = np.array([min(frames[int(r.images[e.image_id].name[:5])][0] for e in r.points3D[i].track.elements) for i in ids])
+    X2 = conv(X); C2 = conv(C); z0 = np.interp(np.arange(len(C2)), np.arange(len(C2)), C2[:, 2])
+    X2[:, 2] -= gz; C2 = C2 - [0, 0, gz]
+    obs = [[(p.xy[0], p.xy[1], at[p.point3D_id]) for p in im.points2D if p.has_point3D() and p.point3D_id in at] for im in ims]
+    return {'k': k, 't': t, 'C': C2, 'R': R @ B.T, 'X': X2, 'rgb': np.array([r.points3D[i].color for i in ids], np.uint8).reshape(-1, 3), 'first': first, 'obs': [np.array(o, float).reshape(-1, 3) for o in obs], 'src': src, 'cam': cam_info(r), 'est': False, 's': (s_v, s_g)}
+
+
+def yaw_of(R): f = R[2]; return math.atan2(f[1], f[0])
+
+
+def move(m, a, o):
+    """z축으로 a만큼 돌리고 o만큼 옮김"""
+    c, s = math.cos(a), math.sin(a); Q = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1.]])
+    m['C'] = m['C'] @ Q.T + o; m['X'] = m['X'] @ Q.T + o; m['R'] = m['R'] @ Q.T
+
+
+def chain(ms):
+    """끊긴 조각들을 시간 순서로 잇는다. 겹치는 장면이 있으면 그 자리로, 없으면 하던 속도·방향으로 갔다고 보고(추정 표시)"""
+    ms = sorted((m for m in ms if len(m['k']) >= 6), key=lambda m: -len(m['k'])); keep = []
+    for m in ms:
+        seen = set(int(x) for q in keep for x in q['k']); new = [i for i, x in enumerate(m['k']) if int(x) not in seen]
+        if len(new) >= max(5, .5 * len(m['k'])): keep.append(m)
+    keep.sort(key=lambda m: m['t'][0])
+    main = max(range(len(keep)), key=lambda i: len(keep[i]['k'])) if keep else 0
+    def join(a, b, fwd):
+        com = sorted(set(a['k'].tolist()) & set(b['k'].tolist()))
+        if com:
+            i, j = int(np.where(a['k'] == com[len(com) // 2])[0][0]), int(np.where(b['k'] == com[len(com) // 2])[0][0]); y = yaw_of(a['R'][i]); p = a['C'][i]; est = False
+        else:
+            i, j = (-1, 0) if fwd else (0, -1); e = slice(-6, None) if fwd else slice(0, 6); dt = a['t'][e][-1] - a['t'][e][0]; v = (a['C'][e][-1] - a['C'][e][0]) / max(dt, .2); gap = b['t'][j] - a['t'][i]
+            p = a['C'][i] + v * np.clip(gap, -4, 4); y = yaw_of(a['R'][i]); est = abs(gap) > .8
+        d = y - yaw_of(b['R'][j]); move(b, d, np.zeros(3)); o = p - b['C'][j]; o[2] = 0; move(b, 0, o)
+        b['est'] = a['est'] or est
+    for i in range(main + 1, len(keep)): join(keep[i - 1], keep[i], True)
+    for i in range(main - 1, -1, -1): join(keep[i + 1], keep[i], False)
+    return keep
+
+
+# ============================== 투영 ==============================
+def project(cam, R, C, X):
+    """→ (화면 좌표 N×2, 앞에 있는지). web scan.html과 같은 계산"""
+    q = (np.asarray(X) - C) @ R.T; z = q[..., 2]; ok = z > .15; z = np.where(ok, z, .15); x, y = q[..., 0] / z, q[..., 1] / z; g = cam.factor(np.hypot(x, y))
+    return np.stack([cam.p[0] * x * g + cam.p[1], cam.p[0] * y * g + cam.p[2]], -1), ok
+
+
+BOX = np.array([[a, b, c] for c in (0, 1) for a, b in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
+
+
+def corners(x, y, yaw, sz):
+    """차 상자 여덟 꼭짓점. x·y·yaw를 배열로 주면 한꺼번에"""
+    x, y, yaw = (np.asarray(a, float)[..., None] for a in (x, y, yaw)); c, s = np.cos(yaw), np.sin(yaw); p = BOX * sz
+    return np.stack([p[:, 0] * c - p[:, 1] * s + x, p[:, 0] * s + p[:, 1] * c + y, np.broadcast_to(p[:, 2], (p[:, 0] * c).shape)], -1)
+
+
+# ============================== 윤곽 ==============================
+class Seg:
+    def __init__(self):
+        import onnxruntime as ort
+        so = ort.SessionOptions(); so.intra_op_num_threads = TH; self.s = ort.InferenceSession(os.path.join(HERE, 'models', 'seg.onnx'), so, providers=['CPUExecutionProvider']); i = self.s.get_inputs()[0]; self.n, self.S = i.name, i.shape[2]
+
+    def __call__(self, f, mask, thr=.36):
+        H, W = f.shape[:2]; x = cv2.resize(f, (self.S, self.S), interpolation=cv2.INTER_AREA)[:, :, ::-1].astype(np.float32) / 255; x = ((x - [.485, .456, .406]) / [.229, .224, .225]).transpose(2, 0, 1)[None].astype(np.float32)
+        b, l, m = (a[0] for a in self.s.run(None, {self.n: x})); ks = list(VEH); p = 1 / (1 + np.exp(-l[:, ks])); sc = p.max(1); out = []
+        for i in np.argsort(-sc):
+            if sc[i] < thr: break
+            k = VEH[ks[int(p[i].argmax())]]; cx, cy, w, h = b[i]; bx = np.array([cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2]).clip(0, 1) * [W, H, W, H]
+            if (bx[2] - bx[0]) < 14 or (bx[3] - bx[1]) < 12 or any(iou(bx, o['b']) > .7 for o in out): continue
+            mk = cv2.resize(m[i], (W // 2, H // 2), interpolation=cv2.INTER_LINEAR) > 0; vis = mask[::2, ::2][:H // 2, :W // 2] > 0; tot = mk.sum()
+            if tot < 40 or (mk & vis).sum() < .5 * tot: continue                       # 내 차 보닛에 비친 것
+            cs, _ = cv2.findContours(mk.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE); c = max(cs, key=cv2.contourArea); eps = .004 * cv2.arcLength(c, True); q = cv2.approxPolyDP(c, eps, True)
+            while len(q) > 44: eps *= 1.4; q = cv2.approxPolyDP(c, eps, True)
+            if len(q) < 3: continue
+            out.append({'c': k, 's': float(sc[i]), 'b': bx, 'q': q.reshape(-1, 2) * 2.0})
+        return out
+
+
+def iou(a, b):
+    w = min(a[2], b[2]) - max(a[0], b[0]); h = min(a[3], b[3]) - max(a[1], b[1])
+    if w <= 0 or h <= 0: return 0.0
+    i = w * h; return i / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - i)
+
+
+def link(dets):
+    """프레임 순서로 같은 차 잇기: 직전 움직임만큼 옮겨 본 상자와 겹침 + 윤곽 안에 같은 3D 점이 보이는지(d['i'])"""
+    trs = []; grp = lambda c: 'v' if c in ('car', 'truck', 'bus') else c
+    for n, (t, ds) in enumerate(dets):
+        cand = []
+        for a, tr in enumerate(trs):
+            if t - tr['t'] > 1.3: continue
+            p = tr['b'] + tr['v'] * (t - tr['t'])
+            for b, d in enumerate(ds):
+                if grp(d['c']) != grp(tr['c']): continue
+                s = max(iou(p, d['b']), iou(tr['b'], d['b']) * .9); A, B = tr['i'], d.get('i', set())
+                if len(A) >= 4 and len(B) >= 4:
+                    m = len(A & B) / min(len(A), len(B)); s = max(s, .3 + .7 * m) if m >= .25 else s * .45 if m < .06 and t - tr['t'] < .6 else s
+                if s > .22: cand.append((s, a, b))
+        ua, ub = set(), set()
+        for s, a, b in sorted(cand, reverse=True):
+            if a in ua or b in ub: continue
+            ua.add(a); ub.add(b); tr, d = trs[a], ds[b]; v = (d['b'] - tr['b']) / max(.05, t - tr['t']); tr.update(v=v if tr['n'] == 1 else tr['v'] * .4 + v * .6, b=d['b'], t=t, n=tr['n'] + 1, i=d.get('i') or tr['i']); tr['o'].append((n, d)); tr['cs'][d['c']] = tr['cs'].get(d['c'], 0) + d['s']
+        for b, d in enumerate(ds):
+            if b not in ub: trs.append({'c': d['c'], 'cs': {d['c']: d['s']}, 'b': d['b'], 'v': np.zeros(4), 'i': d.get('i', set()), 't': t, 'n': 1, 'o': [(n, d)]})
+    for tr in trs: tr['c'] = max(tr['cs'], key=tr['cs'].get)
+    return trs
+
+
+# ============================== 차 자리 ==============================
+def ground(p, path, zg):
+    return zg[((p[:, None, :2] - path[None, :, :2]) ** 2).sum(2).argmin(1)] if len(p) else np.zeros(0)
+
+
+def fit(tr, pose, X, pts, size, path, zg, deep=False):
+    """여러 장면에서 본 상자에 가장 잘 맞는 바닥 위 차 상자(자리·방향)를 찾는다. 움직이는 차는 맞는 자리가 없어 탈락한다"""
+    W, H = size; sz = SIZE.get(tr['c'], SIZE['car']); ob = [(pose[n], d['b'], d['s']) for n, d in tr['o'] if pose[n] is not None]
+    full = ob
+    if len(ob) < 3: return None
+    if len(ob) > 12:
+        area = np.array([(b[2] - b[0]) * (b[3] - b[1]) for _, b, _ in ob]); ob = [ob[i] for i in sorted(set(np.linspace(0, len(ob) - 1, 7).astype(int)) | set(np.argsort(-area)[:5]))]
+    base = max(np.linalg.norm(a[0][1][:2] - b[0][1][:2]) for a in ob for b in ob)
+    if base < .9: return None
+    # 시작 자리: 윤곽 안 3D 점들의 가운데, 없으면 상자 아래 가운데를 바닥에 내린 곳들
+    seeds = []
+    if len(pts) >= 6: q = X[pts]; g = ground(q, path, zg); q = q[(q[:, 2] - g > .1) & (q[:, 2] - g < 2.6)]
+    else: q = np.zeros((0, 3))
+    if len(q) >= 5: seeds.append(np.median(q[:, :2], 0))
+    g = []
+    for (R, C, cam), b, s in ob:
+        d = R.T @ cam.ray((b[0] + b[2]) / 2 * W0 / W, b[3] * W0 / W)
+        if d[2] < -.02: p = C + d * ((zg[np.argmin(np.hypot(*(path[:, :2] - C[:2]).T))] - C[2]) / d[2]); (np.linalg.norm(p[:2] - C[:2]) < 40) and g.append(p[:2])
+    if g: seeds.append(np.median(np.array(g), 0))
+    if not seeds: return None
+    i = np.argmin(np.linalg.norm(path[:, :2] - seeds[0], axis=1)); z0 = zg[i]; a = path[max(0, i - 3)]; b_ = path[min(len(path) - 1, i + 3)]; h = math.atan2(b_[1] - a[1], b_[0] - a[0]) if np.linalg.norm(b_[:2] - a[:2]) > .3 else 0
+    B = np.array([b for _, b, _ in ob]) * (W0 / W); h0 = H * W0 / W
+    wt = np.array([math.sqrt((b[2] - b[0]) * (b[3] - b[1])) for b in B]); wt = np.minimum(wt, np.median(wt) * 2); wt /= wt.sum(); edge = [(b[0] < 4, b[1] < 4, b[2] > W0 - 4, b[3] > h0 - 4) for b in B]
+    def cost(x, y, w, sz, dz=0.0, each=False):
+        K = corners(x, y, w, sz) + [0, 0, z0 + dz]; tot = np.zeros(len(x)); part = []
+        for (R, C, cam), b, g in zip([o[0] for o in ob], B, wt):
+            p, ok = project(cam, R, C, K); hid = ok.sum(1) < 5; lo = np.where(ok[..., None], p, 1e9).min(1).clip(0, [W0, h0]); hi = np.where(ok[..., None], p, -1e9).max(1).clip(0, [W0, h0])
+            i = np.clip(np.minimum(hi, b[2:]) - np.maximum(lo, b[:2]), 0, None).prod(1); u = np.clip(hi - lo, 0, None).prod(1) + (b[2] - b[0]) * (b[3] - b[1]) - i; e = np.where(hid, 1, 1 - i / np.maximum(u, 1)); tot += g * e; part.append(float(e[0]))
+        if each: return np.array(part)
+        if len(q) >= 5:      # 3D 점들은 차 겉면 안팎에 있어야 한다
+            d = q[None, :, :2] - np.stack([x, y], 1)[:, None]; c_, s_ = np.cos(w)[:, None], np.sin(w)[:, None]; lx, ly = np.abs(d[..., 0] * c_ + d[..., 1] * s_), np.abs(d[..., 1] * c_ - d[..., 0] * s_); tot += .12 * np.clip(np.maximum(lx - sz[0] / 2 - .25, ly - sz[1] / 2 - .25), 0, 2).mean(1)
+        return tot
+    best = (9, None, sz)
+    for sd in seeds:
+        g = np.array([(sd[0] + dx, sd[1] + dy, h + w) for w in np.radians(np.arange(0, 180, 22.5)) for dx in np.arange(-3, 3.1, 1) for dy in np.arange(-3, 3.1, 1)]); v = cost(*g.T, np.array(sz)); 
+        for i in np.argsort(v)[:4]:      # 좋은 시작점 네 곳에서 각각 좁혀 간다(앞뒤·옆 방향을 헷갈리지 않게)
+            c, x, st, z = v[i], g[i], np.array([.6, .6, .2]), np.array(sz)
+            for _ in range(9):
+                n = x + st * np.array([(a_, b2, c_) for a_ in (-1, 0, 1) for b2 in (-1, 0, 1) for c_ in (-1, 0, 1)]); e = cost(*n.T, z); j = int(e.argmin())
+                if e[j] < c - 1e-4: c, x = e[j], n[j]
+                else: st = st / 2
+            for k in ((.88, 1, 1), (1.08, 1, 1), (1, 1, .93), (1, 1, 1.12), (1.04, 1.03, 1.12)):
+                e = cost(*x[:, None], np.array(sz) * k)[0]
+                if e < c - .01: c, z = e, np.array(sz) * k
+            dz = 0.0
+            for k in (-.25, -.12, .12, .25):      # 보도 위·경사
+                e = cost(*x[:, None], z, k)[0]
+                if e < c - .01: c, dz = e, k
+            if c < best[0]: best = (float(c), x, z, dz)
+    v, (x, y, w), sz, dz = best
+    if v > .2 and not deep and len(ob) >= 5:      # 가려졌거나 다른 차와 섞인 장면 몇 장을 빼고 다시
+        p = cost(*np.array(best[1])[:, None], best[2], dz, True); good = p < max(.35, np.median(p) * 1.15)
+        if len(ob) > good.sum() >= max(3, .55 * len(ob)): return fit({**tr, 'o': [o for o in tr['o'] if not any(o[1]['b'] is x_[1] for x_, g_ in zip(ob, good) if not g_)]}, pose, X, pts, size, path, zg, True)
+    sz = [round(float(a), 2) for a in sz]; L = np.linalg.norm(path[:, :2] - [x, y], axis=1).min()
+    if job_dbg: print('차', tr['o'][0][0], len(tr['o']), 'n', len(q), 'fit', round(1 - v, 2), 'L', round(L, 1), file=sys.stderr)
+    if v > .42 or L > 32: return None
+    if L < 1.2: return None                                             # 내가 지나간 길 위 = 움직이던 차
+    # 방향은 통로와 나란하거나 직각인 경우가 대부분 → 8도 안이면 맞춘다
+    r = (w - h) % (math.pi / 2); r = r - math.pi / 2 if r > math.pi / 4 else r
+    if abs(r) < math.radians(9): w -= r
+    return {'x': x, 'y': y, 'z': float(z0 + dz), 'yaw': w % math.pi, 'sz': sz, 'fit': 1 - v, 'n': len(tr['o'])}
+
+
+# ============================== 글자(기둥 번호·동·출구) ==============================
+WORDS = ['비상벨', '비상구', '비상전화', '출구', '입구', '소화전', '소화기', '계단', '엘리베이터', '승강기', '주차장', '경비실', '관리실', '방문', '전기차', '충전', '장애인', '임산부', '경차', '세차', '정산']
+FIX = str.maketrans({'별': '벨', '밸': '벨', '벧': '벨', 'O': '0', 'Ｂ': 'B'})
+
+
+def sign_name(s, c):
+    """읽은 글자 → 표시 이름. 정해 둔 꼴(동·번·층·B1·A12·낱말)만 받는다"""
+    s = s.strip().upper().translate(FIX); w = next((w for w in WORDS if w in s.replace(' ', '')), None)
+    if w and c >= .62: return w
+    if PLATE.search(s.replace(' ', '')): return None
+    for pat, thr in ((r'(?<!\d)\d{3,4}동', .62), (r'지하\s?\d층', .62), (r'(?<![\d:.])\d{1,3}번', .8), (r'(?<![\w])B\d(?!\w)', .85), (r'(?<![\w])[A-HJ-Z]-?\d{1,3}(?!\w)', .9)):
+        m = re.findall(pat, s)
+        if m and c >= thr: return max(m, key=len).replace(' ', '')
+    return s.strip() + '번' if re.fullmatch(r'\d{1,2}', s.strip()) and c >= .93 else None
+
+
+class Signs:
+    def __init__(self):
+        from rapidocr import RapidOCR
+        self.o = RapidOCR(params={'Global.log_level': 'critical', 'EngineConfig.onnxruntime.intra_op_num_threads': TH, 'Global.use_cls': False, 'Rec.model_path': os.path.join(HERE, 'models', 'ko_text_rec.onnx'), 'Rec.rec_keys_path': os.path.join(HERE, 'models', 'ko_text_dict.txt')})
+
+    def __call__(self, f):
+        r = self.o(f); out = []
+        if r is None or r.txts is None: return out
+        for q, s, c in zip(r.boxes, r.txts, r.scores):
+            q = np.array(q, np.float32); x1, y1 = q.min(0); x2, y2 = q.max(0)
+            if y2 - y1 < 11: continue
+            n = sign_name(s, float(c))
+            if n: out.append((n, (float(x1), float(y1), float(x2), float(y2)), float(c)))
+        return out
+
+
+def landmarks(reads, poses, X, obsx, size):
+    """같은 글자를 두 번 넘게 읽은 것만: 그 자리 3D 점, 없으면 시선들이 만나는 곳"""
+    W, H = size; g = {}
+    for n, name, b, c in reads:
+        if poses[n] is not None: g.setdefault(name, []).append((n, b, c))
+    out = []
+    for name, L in g.items():
+        grp = []
+        for n, b, c in L:
+            hit = next((q for q in grp if n - q[-1][0] <= 9 and iou((b[0] - 60, b[1] - 60, b[2] + 60, b[3] + 60), (q[-1][1][0] - 60, q[-1][1][1] - 60, q[-1][1][2] + 60, q[-1][1][3] + 60)) > .05), None)
+            hit.append((n, b, c)) if hit else grp.append([(n, b, c)])
+        for q in grp:
+            if len(q) < 2: continue
+            ids = []
+            for n, b, _ in q:
+                o = obsx[n]; w = b[2] - b[0]
+                if len(o): s = W / W0; ids += o[(o[:, 0] * s > b[0] - w * .3) & (o[:, 0] * s < b[2] + w * .3) & (o[:, 1] * s > b[1] - 6) & (o[:, 1] * s < b[3] + 6)][:, 2].astype(int).tolist()
+            p = None
+            if len(set(ids)) >= 3: p = np.median(X[ids], 0)
+            else:
+                A, y = np.zeros((3, 3)), np.zeros(3)
+                for n, b, _ in q: R, C, cam = poses[n]; d = R.T @ cam.ray((b[0] + b[2]) / 2 * W0 / W, (b[1] + b[3]) / 2 * W0 / W); d /= np.linalg.norm(d); Q = np.eye(3) - np.outer(d, d); A += Q; y += Q @ C
+                base = np.linalg.norm(poses[q[0][0]][1] - poses[q[-1][0]][1])
+                if base > 1 and np.linalg.cond(A) < 4000: p = np.linalg.solve(A, y); R, C, _ = poses[q[0][0]]; p = p if (R @ (p - C))[2] > .5 else None
+            if p is None or np.linalg.norm(p - poses[q[-1][0]][1]) > 45 or not -.8 < p[2] < 8: continue
+            dup = next((o for o in out if o['name'] == name and np.linalg.norm(o['p'][:2] - p[:2]) < 4), None)
+            if dup: dup['o'] += [(n, b) for n, b, _ in q]; continue
+            out.append({'name': name, 'p': p, 'o': [(n, b) for n, b, _ in q]})
+    # 같은 기둥(1.6m 안)을 두 가지로 읽었으면 더 많이 읽은 쪽만
+    num = lambda s: bool(re.search(r'\d', s)) and not re.fullmatch(r'B\d|지하\d층', s); out.sort(key=lambda o: -len(o['o'])); keep = []
+    for o in out:
+        if num(o['name']) and any(num(k['name']) and np.linalg.norm(k['p'][:2] - o['p'][:2]) < 1.6 for k in keep): continue
+        keep.append(o)
+    return sorted(keep, key=lambda o: o['o'][0][0])
+
+
+# ============================== 상황 ==============================
+def story(t, C, yaw, est, lms, dur, parked):
+    """1초에 5번으로 고른 길에서 속도·방향 변화를 보고 구간 이름을 붙인다 → [{t, title, sub, kind}], 속도, 누적 거리, 전진/후진"""
+    T = np.arange(0, dur + 1e-6, .2); P = np.stack([np.interp(T, t, C[:, i]) for i in range(2)], 1); Y = np.interp(T, t, np.unwrap(yaw)); E = np.interp(T, t, est.astype(float)) > .5; E |= (T > t[-1] + .6) | (T < t[0] - .6)
+    k = np.ones(5) / 5; Q = np.stack([np.convolve(np.pad(P[:, i], 2, 'edge'), k, 'valid') for i in range(2)], 1); d = np.gradient(Q, .2, axis=0); fwd = d[:, 0] * np.cos(Y) + d[:, 1] * np.sin(Y); v = np.hypot(d[:, 0], d[:, 1]); v[v < .12] = 0; run = np.cumsum(v) * .2
+    ev = []; add = lambda t_, title, sub='', kind='go': ev.append({'t': round(float(t_), 1), 'title': title, 'sub': sub, 'kind': kind})
+    mv = np.where(v > .35)[0]; tend = T[mv[-1]] if len(mv) else 0; tbeg = T[mv[0]] if len(mv) else 0
+    rev = (fwd < -.25); lab = np.where(v == 0, 's', np.where(rev, 'r', 'f'))
+    seg = []; i = 0
+    while i < len(T):
+        j = i
+        while j < len(T) and lab[j] == lab[i]: j += 1
+        seg.append([lab[i], i, j]); i = j
+    seg = [s for s in seg if (s[2] - s[1]) * .2 >= (.8 if s[0] == 'r' else 1.6 if s[0] == 's' else .6)]
+    for q, (l, a, b) in enumerate(seg):
+        last = T[min(b, len(T) - 1)] >= tend - 6
+        if l == 'r' and run[b - 1] - run[a] > .5: add(T[a], '후진 주차 중' if parked and last else '후진', '', 'rev')
+        elif l == 's' and T[a] < tend and T[a] > tbeg: add(T[a], '멈춤', f'{(b - a) * .2:.0f}초', 'stop')
+        elif l == 'f' and q and seg[q - 1][0] in 'rs' and T[a] < tend: add(T[a], '다시 앞으로' if seg[q - 1][0] == 'r' else '다시 출발')
+    # 회전: 4초 안에 55도 넘게(후진 중 제외)
+    i = 0; w = 20
+    while i < len(T) - w:
+        dy = Y[i + w] - Y[i]
+        if abs(dy) > math.radians(48) and not rev[i:i + w].mean() > .3:
+            j = i + int(np.argmax(np.abs(np.gradient(Y[i:i + w + 1])))); s = max(i, j - 6)
+            z = i + w
+            while z < len(T) - 1 and abs(Y[min(z + 5, len(T) - 1)] - Y[z]) > math.radians(5): z = min(z + 5, len(T) - 1)
+            add(T[s], '왼쪽으로 회전' if dy > 0 else '오른쪽으로 회전', f'{abs(math.degrees(Y[z] - Y[i])):.0f}도', 'turn'); i = z
+        else: i += 2
+    pas = []; stop = min([tend - .5] + [e['t'] - .5 for e in ev if e['kind'] == 'rev' and e['t'] > tend - 40])
+    for m in lms:      # 바로 옆을 지날 때(양쪽 기둥을 같이 지나면 한 줄로)
+        dd = np.hypot(*(P - m['p'][:2]).T); j = int(dd.argmin())
+        if dd[j] < 9 and .5 < T[j] < stop and not re.fullmatch(r'B\d|지하\d층', m['name']): pas.append((float(T[j]), m['name']))
+    pas.sort(); i = 0
+    while i < len(pas):
+        g = [n for t_, n in pas[i:] if t_ - pas[i][0] < 1.2]; w = [n for n in g if not re.fullmatch(r'[A-Z]?-?\d+번?', n)]; u = [n for n in g if n not in w]
+        add(pas[i][0], ('·'.join(u[:2]) + ' 기둥을 지남') if u and not w else ('·'.join(w[:2]) + ' 지남'), '·'.join(u[:2]) + ' 기둥 옆' if u and w else '', 'sign'); i += len(g)
+    turns = [e['t'] for e in ev if e['kind'] == 'turn' and e['t'] < tend]; park = [e['t'] for e in ev if e['kind'] == 'rev']
+    if parked and tend > 8:
+        a = max([tbeg] + [x + 2 for x in turns if x < tend - 6]); b = park[0] if park and park[-1] > tend - 40 else tend
+        i0, i1 = int(a / .2), int(b / .2)
+        if b - a > 4 and i1 > i0 and np.median(v[i0:i1]) * 3.6 < 14 and max(b - 12, a) > a - 1: add(max(b - 9, a), '빈칸을 찾는 중', '천천히 가는 중', 'seek')
+    if len(mv):
+        if T[-1] - tend > 1.5 or parked:
+            near = sorted(((float(np.hypot(P[-1][0] - 1.1 * math.cos(Y[-1]) - m['p'][0], P[-1][1] - 1.1 * math.sin(Y[-1]) - m['p'][1])), m['name'] + (' 기둥' if re.fullmatch(r'[A-Z]?-?\d+번?', m['name']) else '')) for m in lms if not re.fullmatch(r'B\d|지하\d층', m['name'])))[:2]; fl = next((m['name'] for m in lms[::-1] if re.fullmatch(r'B\d|지하\d층', m['name'])), None)
+            sub = ' · '.join([x for x in [fl, *(f'{n} 바로 옆' if x < 4.6 else f'{n}에서 약 {x:.0f}m' for x, n in near if x < 25)] if x]); add(min(T[-1], tend + .4), '주차 완료' if parked else '멈춤', sub, 'park' if parked else 'stop')
+    if not ev or ev[0]['t'] > 1: ev.append({'t': 0, 'title': '주행 시작' if tbeg < 1 else '출발 전', 'sub': '', 'kind': 'go'})
+    ev.sort(key=lambda e: e['t']); res = []
+    for e in ev:
+        if res and e['t'] - res[-1]['t'] < 1.0 and e['kind'] in ('go', 'stop') and res[-1]['kind'] not in ('go', 'stop'): continue
+        res.append(e)
+    return res, T, P, Y, v, run, fwd, E
+
+
+# ============================== 전체 ==============================
+def b64(a): return base64.b64encode(np.ascontiguousarray(a).tobytes()).decode()
+
+
+def run(job, say=lambda p, w='': None):
+    t0 = time.time(); work = tempfile.mkdtemp(prefix='scan'); tm = {}
+    try:
+        band = float(job.get('osdBand', .06)); frames, dur, size, mask = sample(job['file'], band, bool(job.get('bandTop'))); W, H = size
+        say(.05, '장면 고르기'); tm['sample'] = round(time.time() - t0, 1)
+        if len(frames) < 12: raise RuntimeError('차가 거의 움직이지 않은 영상입니다')
+        cal = job.get('calib'); cal = cal if cal and cal.get('size') == [W, H] else None
+        ck = job.get('cache')
+        if ck and os.path.exists(ck): return finish(job, say, *__import__('pickle').load(open(ck, 'rb')))
+        t1 = time.time(); ms, h0 = reconstruct(frames, size, mask, cal, work, lambda p: say(p, '3D 복원')); tm['map'] = round(time.time() - t1, 1)
+        if cal and sum(len(m.images) for m in ms) < .5 * len(frames):      # 저장된 렌즈 값이 안 맞음 → 처음부터 다시
+            shutil.rmtree(work); os.makedirs(work); ms2, h0 = reconstruct(frames, size, mask, None, work, lambda p: say(p, '3D 복원')); ms = ms2 if sum(len(m.images) for m in ms2) > sum(len(m.images) for m in ms) else ms
+        if not ms: raise RuntimeError('이동을 복원하지 못했습니다(너무 어둡거나 흔들림)')
+        cam_h = float(job.get('camH', 1.35)); M = chain([metric(m, frames, job.get('speed'), cam_h, size, h0) for m in ms])
+        if not M: raise RuntimeError('복원된 구간이 너무 짧습니다')
+        # ---- 윤곽 ----
+        t1 = time.time(); seg = Seg(); pick, lt = [], -9
+        for k, (tt, _, mv) in enumerate(frames):
+            if tt - lt >= .24: pick.append(k); lt = tt
+        dets, fk = [], []
+        for n, k in enumerate(pick):
+            dets.append((frames[k][0], seg(cv2.imdecode(frames[k][1], 1), mask))); fk.append(k)
+            if n % 5 == 0: say(.45 + .3 * n / len(pick), '차 윤곽')
+        del seg; gc.collect(); tm['seg'] = round(time.time() - t1, 1)
+        P = (frames, dur, size, mask, M, dets, fk, tm, t0)
+        if ck: __import__('pickle').dump(P, open(ck, 'wb'))
+        return finish(job, say, *P)
+    finally: shutil.rmtree(work, ignore_errors=True)
+
+
+def finish(job, say, frames, dur, size, mask, M, dets, fk, tm, t0):
+    W, H = size; big = max(M, key=lambda m: len(m['k']))
+    # 조각 합치기: 프레임마다 자세, 점은 이어 붙임
+    poses = [None] * len(frames); obsx = [np.zeros((0, 3))] * len(frames); off = 0; est = {}
+    for m in sorted(M, key=lambda m: len(m['k'])):
+        m['off'] = 0
+    for m in M:
+        for j, k in enumerate(m['k']):
+            if poses[k] is None or m is big: poses[k] = (m['R'][j], m['C'][j], m['cam']); o = m['obs'][j].copy(); o[:, 2] += off; obsx[k] = o; est[int(k)] = m['est']
+        off += len(m['X'])
+    X = np.vstack([m['X'] for m in M]); rgb = np.vstack([m['rgb'] for m in M]); first = np.concatenate([m['first'] for m in M])
+    K = np.array([k for k in range(len(frames)) if poses[k] is not None]); t = np.array([frames[k][0] for k in K]); C = np.array([poses[k][1] for k in K]); yaw = np.unwrap([yaw_of(poses[k][0]) for k in K]); eflag = np.array([est[int(k)] for k in K])
+    # 윤곽 안 3D 점(같은 차 잇기·자리 찾기에 같이 씀)
+    s = W0 / W; zg = C[:, 2] - C[0, 2]; n = min(9, len(zg) // 2 * 2 - 1); zg = np.convolve(np.pad(zg, n // 2, 'edge'), np.ones(n) / n, 'valid')
+    for n, (_, ds) in enumerate(dets):
+        o = obsx[fk[n]]
+        for d in ds:
+            b = d['b'] * s; q = o[(o[:, 0] > b[0]) & (o[:, 0] < b[2]) & (o[:, 1] > b[1]) & (o[:, 1] < b[3])]; poly = (d['q'] * s).astype(np.float32); d['i'] = {int(i) for x, y, i in q if cv2.pointPolygonTest(poly, (float(x), float(y)), False) >= 0}
+    trs = [x for x in link(dets) if x['n'] >= 2 and max(d['s'] for _, d in x['o']) >= .5]; dp = [poses[k] for k in fk]
+    for tr in trs:
+        if tr['c'] == 'person': continue
+        ids = [i for _, d in tr['o'] for i in d['i']]; u, c = np.unique(ids, return_counts=True) if ids else (np.zeros(0, int), np.zeros(0, int)); tr['fit'] = fit(tr, dp, X, u[c >= 2], size, C, zg)
+    # 같은 자리를 두 번 본 차는 하나로
+    fits = sorted((x for x in trs if x.get('fit')), key=lambda x: -(x['fit']['fit'] + min(x['n'], 20) * .01)); kept = []
+    for x in fits:
+        f = x['fit']; q = cv2.boxPoints(((f['x'], f['y']), f['sz'][:2], math.degrees(f['yaw']))); dup = None
+        for y in kept:
+            g = y['fit']; r, p = cv2.intersectConvexConvex(q.astype(np.float32), cv2.boxPoints(((g['x'], g['y']), g['sz'][:2], math.degrees(g['yaw']))).astype(np.float32))
+            if r > .3 * min(f['sz'][0] * f['sz'][1], g['sz'][0] * g['sz'][1]): dup = y; break
+        if dup: x['same'] = dup; x['fit'] = None
+        else: kept.append(x)
+    say(.78, '글자 읽기')
+    # ---- 번호판 가리개 + 글자 ----
+    t1 = time.time(); plates, reads = [[] for _ in fk], []
+    try:
+        from open_image_models import LicensePlateDetector
+        pd = LicensePlateDetector(detection_model='yolo-v9-t-384-license-plate-end2end', providers=['CPUExecutionProvider'])
+    except Exception: pd = None
+    try: sg = Signs() if not job.get('nosign') else None
+    except Exception as e: print('글자 모델 없음', e, file=sys.stderr); sg = None
+    lt = -9
+    for n, k in enumerate(fk):
+        f = cv2.imdecode(frames[k][1], 1)
+        if pd:
+            for d in pd.predict(f): b = d.bounding_box; plates[n].append([b.x1, b.y1, b.x2, b.y2])
+        if sg and frames[k][0] - lt >= .5 and poses[k] is not None:
+            lt = frames[k][0]; g = f.copy(); g[mask == 0] = 0
+            for x1, y1, x2, y2 in plates[n]: g[max(0, y1 - 4):y2 + 4, max(0, x1 - 4):x2 + 4] = 128      # 번호판은 읽지 않는다
+            reads += [(n, a, b, c) for a, b, c in sg(g)]
+        if n % 8 == 0: say(.78 + .2 * n / len(fk), '글자 읽기')
+    tm['text'] = round(time.time() - t1, 1)
+    lms = landmarks(reads, dp, X, [obsx[k] for k in fk], size)
+    ev, T, P, Y, v, rn, fwd, E = story(t, C, yaw, eflag, lms, dur, bool(job.get('parked', True)))
+    # ---- 점 정리: 길에서 먼 것·혼자 뜬 것·바닥 아래(바닥에 비친 것) 버림 ----
+    far = np.full(len(X), 1e9)
+    for c in C[::max(1, len(C) // 150)]: far = np.minimum(far, np.hypot(X[:, 0] - c[0], X[:, 1] - c[1]))
+    ix = np.concatenate([ground(X[i:i + 4000], C, zg) for i in range(0, len(X), 4000)]); hz = X[:, 2] - ix; ok = (far < 45) & (hz > -.35) & (hz < 14); cell = np.floor(X / .7).astype(np.int64); key = cell[:, 0] * 73856093 ^ cell[:, 1] * 19349663 ^ cell[:, 2] * 83492791; u, inv, cn = np.unique(key, return_inverse=True, return_counts=True); ok &= (cn[inv] >= 2) | (far < 6)
+    ix = np.where(ok)[0]; ix = ix[np.argsort(first[ix], kind='stable')]
+    if len(ix) > 60000: ix = np.sort(np.random.default_rng(1).choice(ix, 60000, False)); ix = ix[np.argsort(first[ix], kind='stable')]
+    # ---- 결과 ----
+    num, no = {}, 0
+    for x in sorted(trs, key=lambda x: x['o'][0][0]):
+        if x.get('same'): continue
+        no += 1; num[id(x)] = no
+    idn = lambda x: num[id(x['same'])] if x.get('same') else num[id(x)]
+    q = lambda a, sx=1000 / W, sy=1000 / H: [int(round(a[i] * (sx if i % 2 == 0 else sy))) for i in range(len(a))]
+    fr = [{'t': round(dt, 2), 'd': [], 'p': [q(b) for b in plates[n]], 'l': [], 'k': []} for n, (dt, _) in enumerate(dets)]
+    for x in trs:
+        f = (x.get('same') or x).get('fit')
+        for n, d in x['o']:
+            e = [idn(x), q(d['b']), q(d['q'].ravel())]
+            if f and dp[n] is not None: e.append(round(max(0, float(np.hypot(f['x'] - dp[n][1][0], f['y'] - dp[n][1][1])) - f['sz'][0] * .35), 1))
+            fr[n]['d'].append(e)
+    for i, m in enumerate(lms):
+        for n, b in m['o']: fr[n]['l'].append([i, q(b)])
+    rs = np.random.default_rng(0)
+    for n, k in enumerate(fk):
+        o = obsx[k]; o = o[rs.choice(len(o), min(90, len(o)), False)] if len(o) else o; fr[n]['k'] = q((o[:, :2] * (W / W0)).ravel()) if len(o) else []
+    cam = big['cam']; carsj = []
+    for x in kept:
+        f = x['fit']; carsj.append({'id': idn(x), 'c': x['c'], 'x': round(f['x'], 2), 'y': round(f['y'], 2), 'z': round(f['z'], 2), 'yaw': round(f['yaw'], 3), 'sz': f['sz'], 'fit': round(f['fit'], 2), 't': round(dets[x['o'][min(2, len(x['o']) - 1)][0]][0], 1)})
+    Rq = []
+    for k in K: R = poses[k][0]; Rq.append(np.round(R.ravel(), 4).tolist())
+    res = {'v': 1, 'dur': round(dur, 2), 'size': [W, H], 'parked': bool(job.get('parked', True)), 'cam': {'model': 'fisheye' if cam.fish else 'radial', 'p': [cam.p[0] / W0, cam.p[1] / W0, cam.p[2] / W0, cam.p[3], cam.p[4]]},
+           'poses': [[round(float(a), 2), *np.round(c, 3).tolist(), *r] for a, c, r in zip(t, C, Rq)],
+           'path': [[round(float(a), 1), round(float(p[0]), 2), round(float(p[1]), 2), round(float(y), 3), round(float(s_ * 3.6), 1) * (-1 if f_ < -.25 else 1), round(float(r_), 1), int(e_), round(float(z_), 2)] for a, p, y, s_, f_, r_, e_, z_ in zip(T, P, Y, v, fwd, rn, E, np.interp(T, t, zg))],
+           'pts': {'n': len(ix), 'xyz': b64(np.clip(np.round(X[ix] * 50), -32767, 32767).astype('<i2')), 'rgb': b64(rgb[ix]), 't': b64(np.clip(first[ix] * 10, 0, 65535).astype('<u2'))},
+           'cars': carsj, 'signs': [{'name': m['name'], 'p': np.round(m['p'], 2).tolist(), 't': round(dets[m['o'][0][0]][0], 1)} for m in lms], 'ids': {str(num[id(x)]): x['c'] for x in trs if id(x) in num}, 'frames': fr, 'events': ev,
+           'scale': big['src'], 'reg': round(len(K) / len(frames), 3), 'est': round(float(E.mean()), 3), 'took': round(time.time() - t0), 'tm': tm}
+    if res['reg'] > .5 and big['src'] != 'none' and len(big['k']) > 40: res['calib'] = {'model': 'RADIAL_FISHEYE' if cam.fish else 'RADIAL', 'params': cam.p, 'size': [W, H]}
+    # 목록 그림: 차가 가장 많이 보이는 장면(번호판은 가림)
+    n = max(range(len(fr)), key=lambda n: (len(fr[n]['d']) + len(fr[n]['l']) * 2, n)); g = cv2.imdecode(frames[fk[n]][1], 1); o = g.copy(); pal = [(222, 140, 70), (90, 190, 240), (120, 200, 90), (200, 120, 210), (90, 120, 240), (200, 200, 80)]
+    for e in fr[n]['d']: cv2.fillPoly(o, [(np.array(e[2]).reshape(-1, 2) * [W / 1000, H / 1000]).astype(np.int32)], pal[e[0] % 6])
+    g = cv2.addWeighted(o, .5, g, .5, 0)
+    for b in plates[n]: cv2.rectangle(g, (int(b[0]), int(b[1])), (int(b[2]), int(b[3])), (240, 240, 240), -1)
+    res['jpg'] = base64.b64encode(cv2.imencode('.jpg', cv2.resize(g, (480, round(480 * H / W)), interpolation=cv2.INTER_AREA), [cv2.IMWRITE_JPEG_QUALITY, 80])[1].tobytes()).decode()
+    return res
+
+
+if __name__ == '__main__':
+    job = json.load(open(sys.argv[1])); pf = sys.argv[2] + '.prog'
+    def say(p, w=''):
+        with open(pf + '~', 'w') as f: json.dump({'p': round(p, 3), 'w': w}, f)
+        os.replace(pf + '~', pf)
+    try: r = run(job, say)
+    except Exception as e:
+        import traceback; traceback.print_exc(); r = {'error': str(e)[:300]}
+    json.dump(r, open(sys.argv[2] + '~', 'w'), ensure_ascii=False, separators=(',', ':')); os.replace(sys.argv[2] + '~', sys.argv[2])

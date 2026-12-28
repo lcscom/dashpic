@@ -15,7 +15,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -34,7 +34,7 @@ jobs:
           node --check server.js
           for f in src/*.js src/routes/*.js; do [ -f "$f" ] && node --check "$f"; done
           python3 -c "import ast,sys; ast.parse(open('../deploy/agent.py').read())"
-          python3 -m py_compile vision/engine.py vision/worker.py
+          python3 -m py_compile vision/engine.py vision/worker.py vision/scan.py
           # 배포 호환: 직접 빌드하는 서비스의 이미지 이름은 dashpic-hub: 로 시작해야 한다(옛 에이전트가 받으려다 실패하지 않게)
           python3 -c "import re,sys; imgs=re.findall(r'^\s+image:\s*(\S+)', open('docker-compose.yml').read(), re.M); bad=[m for m in imgs if '/' not in m and not m.startswith('dashpic-hub:')]; print('이미지', imgs, '오류', bad); sys.exit(1 if bad else 0)"
       - name: Integration tests
@@ -47,6 +47,7 @@ jobs:
           grep -q '"345나6789"' /tmp/vision.json   # 읽히는 번호판은 번호로
           test "$(grep -o '"ok": true' /tmp/vision.json | wc -l)" = 1   # 흐려서 못 읽은 차는 번호를 지어내지 않고 '못 읽음'으로
           docker run --rm dashpic-hub:vision-ci python test_fuse.py   # 트랙 묶기·글자 자리 투표
+          docker run --rm -v "$PWD/server/vision:/t:ro" dashpic-hub:vision-ci python test_scan.py /t/test-garage.mp4   # 3D 복원: 답을 아는 가상 주차장
       - name: Promote to server-stable
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: git push -f origin HEAD:refs/heads/server-stable

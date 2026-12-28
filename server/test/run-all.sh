@@ -34,6 +34,7 @@ run tesla-wire-unit node --no-warnings test/tesla-wire-unit.js   # 테슬라 스
 run tesla-cmd-unit node --no-warnings test/tesla-cmd-unit.js   # 테슬라 차 명령 서명(공개 라이브러리 값과 대조)·재시도·깨우기
 run road-unit node --no-warnings test/road-unit.js   # 단속·구간단속·경로 엔진
 run e2e-road env RD_PORT=8699 RD_DATA="$T/rd" node test/e2e-road.js .   # 주행 안내 전체(가짜 공공데이터·TMAP·날씨)와 차 화면
+run e2e-scan env SC_PORT=8697 SC_DATA="$T/sc" node test/e2e-scan.js .   # 3D 복원: 영상 모으기·작업자·올리기·자동·화면
 run btsnoop-unit node --no-warnings test/btsnoop-unit.js   # 블루투스 켜는 명령 학습기
 mkdir -p "$T/m2u" && run more2-unit node --no-warnings test/more2-unit.js "$T/m2u"   # 추가 기능 10종(2)
 run ext-unit node --no-warnings test/ext-unit.js   # 외부 앱 연동(내부망): 키·대역·RTSP 인증·사진·MJPEG 공유

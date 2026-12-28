@@ -16,9 +16,13 @@ COPY requirements.txt ./
 RUN pip install -r requirements.txt
 RUN python -c "from open_image_models.detection.factory import create_detector as c; c('rf-detr-nano-384-coco'); c('yolo-v9-t-384-license-plate-end2end')" \
  && chmod -R a+rX /opt/vision
-COPY engine.py worker.py test_fuse.py ./
+COPY engine.py worker.py scan.py test_fuse.py test_scan.py ./
 COPY models ./models
 COPY --from=sylmodel /ko_plate_syl.onnx ./models/ko_plate_syl.onnx
 RUN python -c "import sys; sys.path.insert(0, '.'); from engine import PlateReader, normalize; r = PlateReader(); from engine import SyllableReader; SyllableReader(); assert normalize('12가 3456') == '12가3456'; print('ok')"
+# 차 윤곽: RF-DETR-Seg(Apache-2.0) ONNX — X-AnyLabeling 릴리스에서 받아 sha256 확인
+ARG SEG_URL=https://github.com/CVHub520/X-AnyLabeling/releases/download/v3.0.0/rf-detr-seg-preview.onnx
+RUN python -c "import urllib.request,hashlib,sys; d=urllib.request.urlopen(sys.argv[1],timeout=600).read(); assert hashlib.sha256(d).hexdigest()=='1da45bfa7a0e12cab1f1c68badbc0e30fb9b40175547b3b0216f15a4f2851aa8'; open('models/seg.onnx','wb').write(d)" "$SEG_URL"
+RUN python -c "import pycolmap, scan; scan.Seg(); scan.Signs(); print('3D ok')"
 USER 1000:1000
 CMD ["python", "-u", "worker.py"]

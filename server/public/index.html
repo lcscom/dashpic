@@ -752,6 +752,10 @@ body.saving main { padding-bottom:120px; }
           <div class="mut" id="privTxt" style="font-size:13px;margin-top:6px" hidden></div>
           <div class="lplates" id="livePlates" hidden><span class="mut lpl-h">최근 인식</span><div class="lpl-row" id="livePlateRow"></div></div>
         </section>
+        <section class="card o-video" id="scanCard" hidden>
+          <div class="card-h"><h2><i data-ic="video"></i>주차 3D 복원</h2><a class="btn sm" href="/scan">모두 보기</a></div>
+          <a id="scanLink" href="/scan" style="display:grid;grid-template-columns:minmax(120px,40%) 1fr;gap:14px;align-items:center;color:inherit;text-decoration:none"><img id="scanImg" alt="" style="width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:12px;background:var(--panel2,rgba(127,127,127,.15))"><div><b id="scanT" style="font-size:18px;display:block"></b><span class="mut" id="scanS"></span></div></a>
+        </section>
         <section class="card o-tesla" id="roadCard">
           <div class="card-h"><h2><i data-ic="nav"></i>주행 안내</h2><a class="btn sm" href="/car" target="_blank" rel="noopener">차 화면 열기</a></div>
           <div id="roadBody"></div><div class="row" id="roadNavB" style="margin-top:8px" hidden><button class="btn sm" data-rd="send" id="roadSend">차 내비로 보내기</button><button class="btn sm" data-rd="stop">안내 끝내기</button></div>
@@ -761,7 +765,7 @@ body.saving main { padding-bottom:120px; }
           <form class="row" id="asF" data-admin style="margin-top:8px"><input id="asQ" placeholder="차에 대해 물어보기" aria-label="차에 대해 물어보기" autocomplete="off" style="flex:1;min-width:150px"><button class="btn">묻기</button></form>
           <p id="asT" aria-live="polite" style="margin:10px 0 0;white-space:pre-line" hidden></p>
           <details style="margin-top:12px" id="roadPassD"><summary>단속 통과 기록(최근 30일)</summary><div id="roadPass" style="margin-top:8px"></div></details>
-          <div class="row" style="margin-top:12px"><a class="btn sm" href="/teslacam">테슬라캠 분석</a></div>
+          <div class="row" style="margin-top:12px"><a class="btn sm" href="/teslacam">테슬라캠 분석</a><a class="btn sm" href="/scan">3D 복원</a></div>
         </section>
         <section class="card o-tesla" id="tsCard" data-admin>
           <div class="card-h"><h2><i data-ic="bolt"></i><span id="tsName">테슬라</span></h2><span class="mut num" id="tsAge"></span></div>
@@ -1104,6 +1108,11 @@ body.saving main { padding-bottom:120px; }
           <div class="as-b" id="tsSetup"></div>
         </section>
 
+        <section class="card as" id="secScan" data-ic="video" data-nav="3D 복원">
+          <button class="as-h" aria-expanded="false"><span class="as-ic"><i data-ic="video"></i></span><span class="as-t">3D 복원<small>주차장·길을 영상으로 복원, 내 차 자리</small></span><span class="as-chev"><i data-ic="chevDown"></i></span></button>
+          <div class="as-b"><p class="note">주행이 끝나면 주차까지의 마지막 2분 30초를 서버가 분석해 세워 둔 차, 기둥 번호, 지나온 길을 3D로 만듭니다. 한 번에 보통 10분쯤 걸리고 그동안 번호판·주차 감시는 그대로 돕니다. <a href="/scan">분석 보기</a></p><div class="form"></div></div>
+        </section>
+
         <section class="card as" id="secRoad" data-ic="nav" data-nav="주행 안내">
           <button class="as-h" aria-expanded="false"><span class="as-ic"><i data-ic="nav"></i></span><span class="as-t">주행 안내<small>단속·구간단속·목적지·날씨·비서·충전 단가</small></span><span class="as-chev"><i data-ic="chevDown"></i></span></button>
           <div class="as-b"><div class="kv sub" id="roadInfo"></div>
@@ -1276,6 +1285,7 @@ body.saving main { padding-bottom:120px; }
         <button class="btn sm" id="sExport" title="이 구간 서버 녹화를 MP4 한 파일로(최대 30분)"><i data-ic="download"></i>내보내기</button>
         <button class="btn sm" id="sIns" title="보험사·경찰 제출용: 전방 + 후방(작은 창) 한 편, 시각·속도·좌표 글자, 다른 차 번호판 가림(최대 10분)">제출용 영상</button>
         <button class="btn sm" id="sPkg" data-admin title="이 구간을 증거 패키지로 보존(녹화·1초 사진이 지워지지 않음)하고 기한 있는 공유 링크를 만들 수 있게">증거로 보존</button>
+        <button class="btn sm" id="sScan" data-admin title="지금 재생 위치부터 90초를 3D로 복원: 세워 둔 차, 기둥 번호, 지나온 길">3D 복원</button>
         <button class="btn sm" id="sFollow" aria-pressed="true">지도 따라가기</button>
         <button class="btn sm" id="sShot" title="지금 화면을 시각·속도·위치와 함께 사진으로 저장 (S)">화면 저장</button>
         <button class="btn sm" id="sPrevT" title="이전 주행">◀ 이전 주행</button><button class="btn sm" id="sNextT" title="다음 주행">다음 주행 ▶</button>
@@ -1687,6 +1697,7 @@ function connect() {
           }
         }
         break;
+      case 'scan': if (o.state >= 4) loadScan(); break;
       case 'road': RD = { ...RD, ...o }; renderRoad(); break;
       case 'trip': tripsLater(); break;
       case 'phonelogs': if (!Array.isArray(o.lines)) break; pdData.logs.push(...o.lines); if (pdData.logs.length > 1000) pdData.logs.splice(0, pdData.logs.length - 1000); diagLater(); break;
@@ -3459,6 +3470,10 @@ const SECTIONS = {
     ['followAlert', '따라오는 차 알림', 'bool', null, '같은 번호판이 30분 안에 따로 3번 넘게, 10분 넘는 동안, 3km 넘게 떨어진 곳에서 보이면 알립니다. 내 차(운행기록부 번호)는 인식에서 뺍니다.'],
     ['recGapAlert', '서버 녹화 끊김 알림', 'bool', null, '녹화 중인데 3분 넘게 새 녹화가 없으면(폰 LTE·대시캠 라이브 문제) 알립니다.'],
   ],
+  secScan: [
+    ['scanAuto', '주차할 때마다 자동으로 복원', 'bool'], ['scanCamH', '카메라 높이 (cm)', 'number', null, '바닥에서 대시캠 렌즈까지. 속도 기록이 없는 지하에서 거리의 기준이 되므로 줄자로 재서 넣으면 정확해집니다.', { min:60, max:300 }],
+    ['scanDaily', '하루 자동 복원 수', 'number', null, null, { min:0, max:50 }], ['scanDays', '보관 기간 (일)', 'number', null, "'계속 보관'한 것은 지우지 않습니다.", { min:1, max:3650 }],
+  ],
   secRoad: [
     ['roadOn', '주행 안내 켜기', 'bool'], ['roadVoicePhone', '폰으로 소리 안내', 'bool', null, '음악은 잠깐 작아집니다. TMAP 같은 내비를 같이 쓰면 안내가 겹치므로 기본은 꺼져 있습니다. 앱 0.29.0 이상.'],
     ['roadBrief', '출발할 때 날씨·배터리 알려 주기', 'bool'], ['roadLimitOsm', '도로 제한속도 보기(OpenStreetMap)', 'bool'],
@@ -4139,6 +4154,13 @@ $('tsCmd').onclick = async (e) => {
   if (c.arg) { const v = prompt(`${c.name} (${c.arg[0]}~${c.arg[1]})`, c.id === 'temp' ? '22' : '80'); if (v == null) return; o.arg = +v; } if (c.risk) { if (!confirm(`${c.name}: 지금 할까요?`)) return; o.confirm = true; }
   b.disabled = true; $('tsMsg').textContent = '차에 보내는 중…'; const r = await rdPost('/api/tesla/cmd', o); b.disabled = false; $('tsMsg').textContent = ''; toast(r.ok ? { level:'info', title:`${r.name} 완료` } : { level:'warn', title:`${c.name} 실패`, detail:r.error });
 };
+// ---------- 3D 복원 ----------
+async function loadScan() {
+  const r = await api('/api/scans').catch(() => null), l = r?.list || [], s = l.find((x) => x.state === 4 && x.sum) , w = l.find((x) => x.state < 4); $('scanCard').hidden = !s && !w; if (!s && !w) return;
+  const x = s || w, m = x.sum; $('scanLink').href = '/scan?id=' + x.id; $('scanImg').hidden = !x.img; if (x.img) $('scanImg').src = `/api/scans/${x.id}.jpg`; $('scanT').textContent = x.title || (m ? (m.end === '주차 완료' && m.sub ? m.sub : m.end || '복원 완료') : '복원하는 중'); $('scanS').textContent = `${KST(x.b, true)}${m ? ` · 세워 둔 차 ${m.cars}대 · 약 ${Math.round(m.m)}m` : ''}${w && w !== x ? ` · 새 분석 ${Math.round(w.p * 100)}%` : ''}`;
+}
+$('sScan').onclick = async () => { if (!SIM.d) return; const a = SIM.t, b = Math.min(SIM.t1, a + 90); if (b - a < 8) return toast({ level:'warn', title:'8초 이상 남은 위치에서 눌러 주세요' }); $('sScan').disabled = true; const r = await rdPost('/api/scans', { a, b, side:'front', parked:false }); $('sScan').disabled = false; if (r.error) return toast({ level:'warn', title:'3D 복원을 시작하지 못했습니다', detail:r.error }); location.href = '/scan?id=' + r.id; };
+setTimeout(loadScan, 600);
 // ---------- 주행 안내(단속·목적지·비서) ----------
 const rdPost = (p, o) => api(p, { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify(o || {}) }).catch(() => ({ error:'서버에 닿지 않습니다' }));
 const rdKm = (m) => (m >= 1000 ? (m / 1000).toFixed(1) + 'km' : Math.round(m / 10) * 10 + 'm');
