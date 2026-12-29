@@ -109,6 +109,25 @@ rd = [(n, 'G2', (700, 60, 780, 160), .98) for n in range(6)]; far_ = scan.landma
 # ---- 빠진 시간 ----
 assert tele.gaps([(0, 0, 40)], [{'t': 18., 'epoch': 1000}, {'t': 18.2, 'epoch': 1110}, {'t': 30., 'epoch': 1122}]) == [(18.1, 110.0)] and tele.gaps([(0, 100., 20), (20, 150., 20)], []) == [(20, 30.0)]
 print('OK 주차 장면·기둥 글자·빠진 시간')
+# ---- 기둥 수직선으로 기울기, 번호판 폭으로 크기 ----
+import cv2
+def draw(Rw, C, lines, quads=()):
+    f = np.full((540, 960), 60, np.uint8); T = lambda P: scan.project(cam, Rw, C, np.array(P, float)[None])[0][0]
+    for a, b in lines:
+        q = [scan.project(cam, Rw, C, (np.array(a) * (1 - w) + np.array(b) * w)[None, None])[0][0, 0] for w in np.linspace(0, 1, 9)]; cv2.polylines(f, [np.round(np.array(q) * 8).astype(np.int32)], False, 200, 3, cv2.LINE_AA, 3)
+    for q in quads: cv2.fillPoly(f, [np.round(T(q) * 8).astype(np.int32)], 235, cv2.LINE_AA, 3)
+    return cv2.cvtColor(f, cv2.COLOR_GRAY2BGR)
+jpg = lambda f: cv2.imencode('.jpg', f, [1, 95])[1]; pil = [((x, y, 0.), (x, y, 2.6)) for x, y in ((-5, 8), (-3, 12), (3, 7), (5, 12), (1, 15), (-7, 11))]; hor = [((-9, 14, 2.6), (9, 14, 2.6)), ((-8, 6, 0), (-8, 25, 0)), ((8, 6, 0), (8, 25, 0))]
+ti = math.radians(3); Q = np.array([[math.cos(ti), 0, math.sin(ti)], [0, 1, 0], [-math.sin(ti), 0, math.cos(ti)]]); cs = [np.array([.12 * k, .3 * k, 1.35]) for k in range(14)]; fr_ = [(k * .3, jpg(draw(R0, c, pil + hor))) for k, c in enumerate(cs)]
+u = scan.plumb(np.array([R0 @ Q.T] * 14), np.arange(14), fr_, cam, (960, 540), np.ones((540, 960), bool)); assert u is not None and math.degrees(math.acos(min(1, u @ Q[:, 2]))) < .35, u      # 3도 기운 세계에서 진짜 '위'를 찾는다
+assert scan.plumb(np.array([R0] * 14), np.arange(14), fr_, cam, (960, 540), np.ones((540, 960), bool)) is None      # 이미 곧으면 그대로
+pq = lambda x, y: [(x - .26, y, .62), (x + .26, y, .62), (x + .26, y, .51), (x - .26, y, .51)]; pls = [(-1.2, 5.2), (1.4, 5.2)]; cs = [np.array([.05 * k - .3, -.22 * k, 1.35]) for k in range(16)]; G_ = [draw(R0, c, [], [pq(*p) for p in pls])[:, :, 0] for c in cs]; bx = lambda q, c, g: (lambda p: [p[:, 0].min() - g, p[:, 1].min() - g, p[:, 0].max() + g, p[:, 1].max() + g])(scan.project(cam, R0, c, np.array(q)[None])[0][0])
+for k in (1.0, 1.3):      # 세계가 1.3배로 잘못 그려졌으면 0.77을 곱하라고 한다
+    ps = [(R0, c * k, cam) for c in cs]; plb = [[bx(pq(*p), c, 1.5) for p in pls] for c in cs]
+    trs = [{'c': 'car', 'fit': {'x': x * k, 'y': (y + 2.3) * k, 'yaw': face_}, 'o': [(n, {'b': np.array(bx([(x - .9, y, 1.45), (x + .9, y, 1.45), (x + .9, y, .1), (x - .9, y, .1)], c, 0))}) for n, c in enumerate(cs)]} for x, y in pls]
+    r, note = cars.plate_scale(trs, plb, lambda n: G_[n], ps, S); assert r and abs(r * k - 1) < .03 and len(note) == 2, (k, r, note)
+assert cars.plate_scale(trs[:1], [[] for _ in cs], lambda n: G_[n], ps, S) == (None, [])
+print('OK 기울기·번호판 자')
 if len(sys.argv) > 1:
     r = scan.run({'file': sys.argv[1], 'osdBand': 0, 'parked': False}, lambda p, w='': None); print({k: r[k] for k in ('dur', 'reg', 'scale', 'cam', 'took', 'tm')}, r['path'][-1], [s['name'] for s in r['signs']], [e['title'] for e in r['events']])
     a, z = r['path'][0], r['path'][-1]; assert r['reg'] > .9 and abs(z[5] - 57.4) < 3.5, '이동 거리'

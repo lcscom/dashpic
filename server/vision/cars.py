@@ -203,6 +203,66 @@ def settle(trs, path, indoor, dbg=False):
     return kept
 
 
+def plate_edges(g, b):
+    """번호판 상자 → 밝기가 꺾이는 네 변(소수점 픽셀)"""
+    H, W = g.shape; x1, y1, x2, y2 = b; w, h = x2 - x1, y2 - y1; a, c, u, v = int(max(0, x1 - w * .25)), int(min(W, x2 + w * .25)), int(max(0, y1 - h * .4)), int(min(H, y2 + h * .4))
+    q = cv2.GaussianBlur(g[u:v, a:c].astype(np.float32), (0, 0), .8)
+    if q.shape[0] < 8 or q.shape[1] < 16: return None
+    d = np.gradient(q[int(len(q) * .4):int(len(q) * .62)].mean(0)); e = np.gradient(q[:, int(q.shape[1] * .3):int(q.shape[1] * .7)].mean(1)); n, k = len(d), len(e)
+    def top(z, lo, hi): i = lo + int(np.argmax(z[lo:hi])); return i if i <= 0 or i >= len(z) - 1 else i + .5 * (z[i - 1] - z[i + 1]) / (z[i - 1] - 2 * z[i] + z[i + 1] - 1e-9)
+    r = np.array([a + top(d, 0, int(n * .42)), u + top(e, 0, k // 2), a + top(-d, int(n * .58), n), u + top(-e, k // 2, k)]); f = (r[2] - r[0]) / w; return r if .7 < f < 1.35 else None
+
+
+def plate_scale(trs, plates, gray, dp, S, true=.52):
+    """세워 둔 차의 긴 번호판(52×11cm, 한국·유럽) 폭으로 실제 크기를 맞춘다 → (곱할 값 또는 None, 잰 폭들). 두 대가 7%(아주 여러 번 쟀으면 12%, 모두 한쪽으로 크게 어긋나면 15%) 안에서 같거나 한 대를 아주 여러 자리에서 봤을 때만"""
+    s = S.W0 / S.size[0]; imgs, out = {}, []; by = {}
+    for x in trs:
+        y = x.get('same') or x
+        if y['c'] in ('car', 'truck') and y.get('fit'): by.setdefault(id(y), (y['fit'], []))[1].extend(x['o'])
+    for f, o in by.values():
+        q, seen = [], set()
+        for n, d in sorted(o, key=lambda e: e[0]):
+            if dp[n] is None or n in seen: continue
+            if q and np.linalg.norm(dp[n][1] - q[-1][1]) < .1: continue      # 서 있는 동안은 한 번만
+            b = d['b']; P = [p for p in plates[n] if b[0] < (p[0] + p[2]) / 2 < b[2] and b[1] + .3 * (b[3] - b[1]) < (p[1] + p[3]) / 2 < b[3] and p[2] - p[0] > 22 and p[2] - p[0] < .55 * (b[2] - b[0]) + 8]
+            if len(P) != 1: continue
+            if n not in imgs: imgs[n] = gray(n)
+            e = plate_edges(imgs[n], P[0])
+            if e is None: continue
+            R, C, cam = dp[n]; v = R.T @ cam.ray((e[0] + e[2]) / 2 * s, (e[1] + e[3]) / 2 * s); q.append((n, C, v / np.linalg.norm(v), e)); seen.add(n)
+        if len(q) < 5: continue
+        def tri(I):
+            A, y = np.zeros((3, 3)), np.zeros(3)
+            for i in I: Q = np.eye(3) - np.outer(q[i][2], q[i][2]); A += Q; y += Q @ q[i][1]
+            return np.linalg.solve(A, y) if np.linalg.cond(A) < 3000 else None
+        off = lambda p: np.array([math.degrees(math.acos(float(np.clip((p - C) @ d / np.linalg.norm(p - C), -1, 1)))) for _, C, d, _ in q]); best = None
+        for i in range(len(q)):
+            for j in range(i + 1, len(q)):
+                if np.linalg.norm(q[i][1] - q[j][1]) < .8: continue
+                p = tri((i, j))
+                if p is not None: k = int((off(p) < .3).sum()); best = (k, p) if best is None or k > best[0] else best
+        if best is None: continue
+        p = best[1]
+        for _ in range(3):
+            I = np.where(off(p) < .35)[0]; p2 = tri(I) if len(I) >= 5 else None
+            if p2 is None: break
+            p = p2
+        if len(I) < 5: continue
+        N = np.array([math.cos(f['yaw']), math.sin(f['yaw']), 0]); U = np.array([-N[1], N[0], 0]); w, h = [], []
+        for i in I:
+            n, C, d, e = q[i]; R, _, cam = dp[n]; c = abs((p - C) @ N) / np.linalg.norm(p - C)
+            if c < .75: continue
+            hit = lambda x, y: (lambda r: C + ((p - C) @ N) / (r @ N) * r)(R.T @ cam.ray(x * s, y * s)); mx, my = (e[0] + e[2]) / 2, (e[1] + e[3]) / 2; w.append(abs((hit(e[2], my) - hit(e[0], my)) @ U)); h.append(abs(hit(mx, e[1])[2] - hit(mx, e[3])[2]))
+        if len(w) < 5: continue
+        m = float(np.median(w)); sp = float(np.median(np.abs(np.array(w) - m))) / m
+        if sp < .06 and 3.1 < m / float(np.median(h)) < 6.6: out.append((m, len(w), sp, math.hypot(p[0] - f['x'], p[1] - f['y'])))      # 옛 짧은 번호판(33.5×17cm)은 뺀다
+    note = [(round(a, 3), b, round(c, 3), round(d, 1)) for a, b, c, d in out]
+    if not out: return None, note
+    out.sort(); g = max(([y for y in out if x[0] <= y[0] <= x[0] * (1.15 if all(z[0] > true * 1.1 for z in out) or all(z[0] < true / 1.1 for z in out) else 1.12 if min(x[1], y[1]) >= 10 else 1.07)] for x in out), key=lambda g: (len(g), sum(y[1] for y in g))); n = sum(y[1] for y in g)
+    if not (len(g) >= 2 and len(g) > len(out) / 2 or len(out) == 1 and n >= 12 and g[0][2] < .03): return None, note
+    r = true / float(np.average([y[0] for y in g], weights=[min(y[1], 15) for y in g])); return (float(r), note) if .55 < r < 1.8 else (None, note)
+
+
 def twin(trs, kept):
     """기둥에 걸친 차는 '전체'와 '한쪽만' 두 번 잡히기도 한다: 놓인 차의 상자 안에 바닥 높이까지 같게 들어 있는 조각은 그 차다"""
     for x in trs:
