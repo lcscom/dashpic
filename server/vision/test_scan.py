@@ -70,5 +70,5 @@ if len(sys.argv) > 1:
     r = scan.run({'file': sys.argv[1], 'osdBand': 0, 'parked': False}, lambda p, w='': None); print({k: r[k] for k in ('dur', 'reg', 'scale', 'cam', 'took', 'tm')}, r['path'][-1], [s['name'] for s in r['signs']], [e['title'] for e in r['events']])
     a, z = r['path'][0], r['path'][-1]; assert r['reg'] > .9 and abs(z[5] - 57.4) < 3.5, '이동 거리'
     assert abs(math.degrees(z[3] - a[3]) - 90) < 5, '왼쪽 90도'
-    assert {'6번', '103동'} <= {s['name'] for s in r['signs']} and any('왼쪽' in e['title'] for e in r['events']); go = [m for m in r['mv'].values() if m['mv']]; perp = sum(abs(math.cos(c['yaw'] - (a[3] if c['y'] < 36 else z[3]))) < .35 for c in r['cars']); assert 15 <= len(r['cars']) <= 34 and perp >= .85 * len(r['cars']) and len(go) == 1 and r['place'] == 'garage', (len(r['cars']), perp, len(go), r['place'])      # 세워 둔 차는 직각으로, 움직이는 것은 마주 오는 한 대뿐
+    assert {'6번', '103동'} <= {s['name'] for s in r['signs']} and any('왼쪽' in e['title'] for e in r['events']); go = [m for m in r['mv'].values() if m['mv']]; perp = sum(abs(math.cos(c['yaw'] - (a[3] if c['y'] < 43.5 else z[3]))) < .35 for c in r['cars']); assert 15 <= len(r['cars']) <= 34 and perp >= .85 * len(r['cars']) and len(go) == 1 and r['place'] == 'garage', (len(r['cars']), perp, len(go), r['place'])      # 세워 둔 차는 직각으로, 움직이는 것은 마주 오는 한 대뿐
     print('OK 가상 주차장 복원')

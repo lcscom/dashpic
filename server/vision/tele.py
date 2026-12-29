@@ -29,7 +29,7 @@ def read_osd(path, dur, every=1.0, top=.92):
     while c.grab():
         t = i / fps; i += 1
         if t < nx: continue
-        nx = t + every; _, f = c.retrieve(); H = f.shape[0]; r = eng(f[int(H * top):]); n += 1; o = parse_osd(r.txts) if r.txts is not None else {}
+        nx = t + (every * 4 if n >= 6 and all('kmh' not in x and 'lat' not in x for x in out[-3:]) else every); _, f = c.retrieve(); H = f.shape[0]; r = eng(f[int(H * top):]); n += 1; o = parse_osd(r.txts) if r.txts is not None else {}
         if o: out.append({'t': round(t, 2), **o})
         if n == 8 and not out: break
     return out

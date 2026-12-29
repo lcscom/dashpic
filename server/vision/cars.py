@@ -229,6 +229,65 @@ def split(tr, F, depth=0, going=None):
     return [q for p in best[1] for q in split(p, F, depth + 1)] if best else [tr]
 
 
+def seen_at(f, dets, dp, S, near=9.5):
+    """그 칸에 차가 있다면 보일 자리에, 가까이서(9.5m 안) 실제로 차가 보인 장면들 → [(장면, 윤곽, 겹침)]"""
+    W, H = S.size; k = S.W0 / W; K = S.corners(f['x'], f['y'], f['yaw'], S.SIZE['car']) + [0, 0, f['z']]; out = []
+    for n, (_, ds) in enumerate(dets):
+        if dp[n] is None or not 2.5 < math.hypot(dp[n][1][0] - f['x'], dp[n][1][1] - f['y']) < near: continue
+        p, ok = S.project(dp[n][2], dp[n][0], dp[n][1], K)
+        if ok.sum() < 8: continue
+        b = np.array([*(p.min(0) / k).clip(0, [W, H]), *(p.max(0) / k).clip(0, [W, H])])
+        if b[2] - b[0] < 30 or b[3] - b[1] < 20: continue
+        q = max(((iou(b, d['b']), i) for i, d in enumerate(ds) if d['c'] in VEH), default=(0, 0))
+        if q[0] >= .55: out.append((n, ds[q[1]], q[0]))
+    return out
+
+
+def prune(kept, trs, dets, dp, S, dbg=False):
+    """자리마다 화면에서 확인: 놓인 차들을 모두 화면에 겹쳐 보고, 가까이서 볼 기회가 있었는데 제 몫의 차가 거의 안 보인 것은 지운다"""
+    W, H = S.size; k = S.W0 / W; win = [0.0] * len(kept); ch = [0] * len(kept); Ks = [S.corners(f['x'], f['y'], f['yaw'], f['sz']) + [0, 0, f['z']] for f in (x['fit'] for x in kept)]
+    for n, (_, ds) in enumerate(dets):
+        if dp[n] is None: continue
+        R, C, cam = dp[n]; B = []
+        for j, x in enumerate(kept):
+            f = x['fit']; D = math.hypot(C[0] - f['x'], C[1] - f['y'])
+            if not 3 < D < 15: continue
+            p, ok = S.project(cam, R, C, Ks[j])
+            if ok.sum() < 8: continue
+            b = np.array([*(p.min(0) / k).clip(0, [W, H]), *(p.max(0) / k).clip(0, [W, H])])
+            if b[2] - b[0] > 30 and b[3] - b[1] > 20: B.append((D, j, b))
+        B.sort(key=lambda e: e[0]); V = [d['b'] for d in ds if d['c'] in VEH]; M = sorted(((iou(b, v), j, i) for _, j, b in B for i, v in enumerate(V)), reverse=True); uj, ui = {}, set()
+        for q, j, i in M:
+            if q < .3: break
+            if j in uj or i in ui: continue
+            uj[j] = q; ui.add(i)
+        for e, (D, j, b) in enumerate(B):
+            free = np.ones(24, bool); u = np.linspace(b[0], b[2], 24)      # 앞에 선 차에 가려지지 않은 폭
+            for _, _, a in B[:e]:
+                if a[3] > b[3]: free &= ~((u >= a[0]) & (u <= a[2]))
+            if free.mean() < .4 and j not in uj: continue
+            ch[j] += 1; win[j] += j in uj
+    for j in range(len(kept) - 1, -1, -1):
+        x = kept[j]
+        if dbg: print('확인', round(x['fit']['x'], 1), round(x['fit']['y'], 1), ch[j], round(win[j] / max(1, ch[j]), 2), x['fit']['n'])
+        if ch[j] >= 4 and win[j] < (.55 if len(x['r']['fr']) <= 3 else .3) * ch[j] and x['fit']['n'] < 10: x['fit'] = None; x['drop'] = True; kept.pop(j)
+
+
+def reclaim(slots, trs, kept, dets, dp, S):
+    """줄 사이 빈칸 후보에 차가 또렷이 보였으면(옆 차에 묻혀 이어진 것) 빈칸이 아니라 차다"""
+    add = []
+    for f in slots:
+        L = seen_at(f, dets, dp, S)
+        if not L or max(q for _, _, q in L) < .7: continue
+        ids = {id(d) for _, d, _ in L}
+        for x in trs:
+            o = [e for e in x['o'] if id(e[1]) not in ids]
+            if o: x['o'] = o
+        q = max(q for _, _, q in L); x = {'c': 'car', 'cs': {'car': 1}, 'b': L[-1][1]['b'], 'v': np.zeros(4), 'i': set(), 't': dets[L[-1][0]][0], 'n': len(L), 'o': [(n, d) for n, d, _ in L]}
+        x['fit'] = {'x': f['x'], 'y': f['y'], 'z': f['z'], 'yaw': f['yaw'] % math.pi, 'sz': list(S.SIZE['car']), 'fit': float(q) * .8, 'n': len(L), 'k': 'perp', 'h': f['yaw'] - math.pi / 2}; add.append(x)
+    trs += add; kept += add; return len(add)
+
+
 def judge(x, m, dp, indoor, path):
     """시각별 자리 m이 정말 움직인 것인지: 거리 어림이 흔들려 생긴 움직임은 내가 간 거리에 비례한다"""
     p = np.array([q[:5] for q in m['p']]); go = float(np.hypot(*(p[-1, 1:3] - p[0, 1:3]))); T = p[-1, 0] - p[0, 0]; step = np.hypot(*np.diff(p[:, 1:3], axis=0).T).sum(); my = np.array([dp[n][1][:2] for n, _ in x['o'] if dp[n] is not None]); mine = float(np.hypot(*(my[-1] - my[0]))); r = x.get('r')

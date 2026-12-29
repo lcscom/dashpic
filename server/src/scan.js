@@ -61,6 +61,8 @@ function create({ db, env, cfg, log, vision, media, track, teslaSec = () => [], 
     }
     return o.slice(0, 12000);
   }
+  /** 저장해 둔 렌즈 값: 따로 구한 두 번 이상이 같은 종류·비슷한 초점(4%)일 때만 쓴다. 한 번 잘못 고른 값이 다음 분석까지 틀리게 하지 않도록 */
+  function lensOf(k) { const L = (db.kv.get('scanLens') || {})[k] || []; let best = []; for (const x of L) { const g = L.filter((y) => y.model === x.model && String(y.size) === String(x.size) && Math.abs(y.params[0] / x.params[0] - 1) < .04); if (g.length > best.length) best = g; } if (best.length < 2 || best.length * 2 <= L.length) return null; best.sort((x, y) => x.params[0] - y.params[0]); const { id, ...c } = best[best.length >> 1]; return c; }
   /** 구간 끝 이후에 실제로 어떻게 됐나: 주차 / 잠깐 멈춤 / 가던 중. 증거가 없으면 null(작업자가 화면을 보고 정한다) */
   function endOf(b) {
     const T = teslaSec(b - 5, b + 900).filter((x) => (x.v ?? x.kmh) != null).map((x) => [x.ts, x.v ?? x.kmh]), P = db.prepare("SELECT ts, kmh FROM gps WHERE fix = 1 AND kmh IS NOT NULL AND ts BETWEEN ? AND ? ORDER BY ts LIMIT 4000").all(b - 5, b + 900).map((x) => [x.ts, x.kmh]);
@@ -78,14 +80,14 @@ function create({ db, env, cfg, log, vision, media, track, teslaSec = () => [], 
     db.prepare('UPDATE scans SET state = CASE WHEN tries >= 3 THEN 5 ELSE 2 END, err = CASE WHEN tries >= 3 THEN ? ELSE err END WHERE state = 3 AND upd < ?').run('분석이 여러 번 멈췄습니다', t - 1800);
     const r = db.prepare("SELECT * FROM scans WHERE state = 2 ORDER BY why = 'auto', at DESC LIMIT 1").get(); if (!r) return null; const seg = JSON.parse(r.seg);
     set(r.id, { state: ST.run, p: 0.05, w: '분석 시작', tries: r.tries + 1 }); const up = seg.kind === 'upload', ck = `${seg.kind}:${r.side}`;
-    return { kind: 'scan', id: 'scan:' + r.id, file: `scans/${r.id}.mp4`, side: r.side, parked: !!r.parked, dur: +seg.l.reduce((n, x) => n + x[2], 0).toFixed(1), seg: up ? null : seg.l, rows: up ? null : rowsOf(seg), end: up ? null : endOf(r.b), speed: up ? null : speed(seg), camH: (!up && cfg().scanCamAuto && autoH(ck)) || cfg().scanCamH / 100, osdBand: up ? 0 : cfg().plateOsdBand / 100, bandTop: r.side === 'rear' && !!cfg().rearRotate180, calib: up ? null : (db.kv.get('scanCalib') || {})[ck] || null };
+    return { kind: 'scan', id: 'scan:' + r.id, file: `scans/${r.id}.mp4`, side: r.side, parked: !!r.parked, dur: +seg.l.reduce((n, x) => n + x[2], 0).toFixed(1), seg: up ? null : seg.l, rows: up ? null : rowsOf(seg), end: up ? null : endOf(r.b), speed: up ? null : speed(seg), camH: (!up && cfg().scanCamAuto && autoH(ck)) || cfg().scanCamH / 100, osdBand: up ? 0 : cfg().plateOsdBand / 100, bandTop: r.side === 'rear' && !!cfg().rearRotate180, calib: up ? null : lensOf(ck) };
   }
   function progress(o) { const id = +String(o.id || '').slice(5), r = row(id); if (!r || r.state !== ST.run) return { ok: false, stop: true }; set(id, { p: Math.max(0, Math.min(0.99, +o.p || 0)), w: String(o.w || '').slice(0, 40) }); return { ok: true }; }
   function done(o) {
     const id = +String(o.id || '').slice(5), r = row(id); if (!r) return { ok: false };
     if (o.error) { const e = String(o.error).slice(0, 300); set(id, { state: r.tries >= 3 || /움직이지|복원하지|짧습니다/.test(e) ? ST.fail : ST.ready, err: e, w: null }); log('3D 복원 실패', id, e); return { ok: true }; }
     const d = o.data; if (!d || !Array.isArray(d.poses) || !Array.isArray(d.events)) { set(id, { state: ST.fail, err: '결과를 읽지 못했습니다' }); return { ok: false }; }
-    const seg = JSON.parse(r.seg); if (d.calib && seg.kind !== 'upload') { const c = db.kv.get('scanCalib') || {}; c[`${seg.kind}:${r.side}`] = d.calib; db.kv.set('scanCalib', c); } delete d.calib;
+    const seg = JSON.parse(r.seg); if (d.calib && seg.kind !== 'upload') { const c = db.kv.get('scanLens') || {}, k = `${seg.kind}:${r.side}`; c[k] = [...(c[k] || []).filter((x) => x.id !== r.id), { id: r.id, ...d.calib }].slice(-7); db.kv.set('scanLens', c); } delete d.calib;
     if (d.camH > 0.8 && d.camH < 2.6 && d.scale === 'speed' && seg.kind !== 'upload') { const h = camHs(), k = `${seg.kind}:${r.side}`; h[k] = [...(h[k] || []), d.camH].slice(-15); db.kv.set('scanCamHs', h); }
     d.seg = seg.l; d.kind = seg.kind; d.side = r.side; fs.writeFileSync(f(id, 'json.gz~'), zlib.gzipSync(JSON.stringify(d))); fs.renameSync(f(id, 'json.gz~'), f(id, 'json.gz'));
     const n = (k, re) => d.events.filter((e) => e.kind === k && (!re || re.test(e.title))).length, vm = (d.tl?.kmh || []).reduce((m, x) => Math.max(m, x || 0), 0) || d.path.reduce((m, x) => Math.max(m, Math.abs(x[4])), 0);
@@ -128,7 +130,7 @@ function create({ db, env, cfg, log, vision, media, track, teslaSec = () => [], 
     }
   }
   /** 분석 방식이 바뀌면 최근 것부터 다시(원래 영상이 남아 있는 것만) */
-  if ((db.kv.get('scanV') || 1) < 4) { for (const r of db.prepare('SELECT id FROM scans WHERE state = 4 ORDER BY at DESC LIMIT 8').all()) if (fs.existsSync(f(r.id, 'mp4'))) db.prepare("UPDATE scans SET state = 2, tries = 0, p = 0.04, w = '새 방식으로 다시 분석', upd = ? WHERE id = ?").run(now(), r.id); db.kv.set('scanV', 4); }
+  if ((db.kv.get('scanV') || 1) < 5) { for (const r of db.prepare('SELECT id FROM scans WHERE state = 4 ORDER BY at DESC LIMIT 8').all()) if (fs.existsSync(f(r.id, 'mp4'))) db.prepare("UPDATE scans SET state = 2, tries = 0, p = 0.04, w = '새 방식으로 다시 분석', upd = ? WHERE id = ?").run(now(), r.id); db.kv.set('scanV', 5); }
   let busy = false;
   async function tick() {
     if (busy) return; busy = true;
