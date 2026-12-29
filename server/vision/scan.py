@@ -335,7 +335,7 @@ def free_spots(cars, X, hz, path, end, lms):
             cand = [p * j for j in range(1, k + 1)] if not pil or min(pil) > p * k + .9 else [x - p * j for j in range(1, k + 1)]
             for v in cand:
                 f = v / x; c = A * (1 - f) + B * f
-                if any(abs(v - q) < 1.0 for q in pil) or np.hypot(*(end - c)) < 2.2 or np.hypot(*(path[:, :2] - c).T).min() > 14 or np.hypot(*(path[:, :2] - c).T).min() < 1.6: continue
+                if any(abs(v - q) < 1.0 for q in pil) or np.hypot(*(end - c)) < 2.6 or np.hypot(*(path[:, :2] - c).T).min() > 14 or np.hypot(*(path[:, :2] - c).T).min() < 1.6: continue
                 r = X[:, :2] - c; inb = (np.abs(r @ S) < .75) & (np.abs(r @ L) < 1.7) & (hz > .35) & (hz < 1.5)
                 if inb.sum() >= 6: continue
                 out.append({'x': round(float(c[0]), 2), 'y': round(float(c[1]), 2), 'yaw': round(w, 3), 'z': row[i]['z'], 't': float(np.argmin(np.hypot(*(path[:, :2] - c).T)))})
@@ -515,9 +515,10 @@ def finish(job, say, frames, nk, dur, size, mask, M, dets, fk, lights, L, tm, t0
     zgat = lambda x: float(np.interp(x, t, zg)); yawat = lambda x: float(np.interp(x, t, yaw)); S = types.SimpleNamespace(size=size, W0=W0, SIZE=SIZE, project=project, corners=corners, ground=ground); dp = [poses[k] for k in fk]
     for _, ds in dets: ds[:] = cars.clean(ds, H, W); cars.hidden(ds)
     trs = [x for x in cars.link(dets, dp, S, zgat, indoor) if x['n'] >= 2 and max(d['s'] for _, d in x['o']) >= (.42 if x['n'] >= 3 else .55) and not cars.glued(x, dets, dp)]
-    def F(tr): ids = [i for _, d in tr['o'] for i in d['i']]; u, c = np.unique(ids, return_counts=True) if ids else (np.zeros(0, int), np.zeros(0, int)); return cars.fit(tr, S, dp, X, u[c >= 2], C, zg)
+    way, _ = cars.aisle(C, yaw); wz = np.array([zg[int(np.argmin(np.hypot(*(C[:, :2] - p[:2]).T)))] for p in way])
+    def F(tr): ids = [i for _, d in tr['o'] for i in d['i']]; u, c = np.unique(ids, return_counts=True) if ids else (np.zeros(0, int), np.zeros(0, int)); return cars.fit(tr, S, dp, X, u[c >= 2], way, wz)
     gof = cars.goer(dets, dp, S, zgat, yawat, indoor, C); trs = [q for tr in trs for q in ([tr] if tr['c'] == 'person' else cars.split(tr, F, 0, gof))]
-    kept = cars.settle(trs, C, indoor, job_dbg); mv = cars.moving(trs, dets, dp, S, zgat, yawat, indoor, C)
+    kept = cars.settle(trs, way, indoor, job_dbg); mv = cars.moving(trs, dets, dp, S, zgat, yawat, indoor, C)
     say(.78, '글자 읽기')
     # ---- 번호판 가리개 + 글자 ----
     t1 = time.time(); plates, reads = [[] for _ in fk], []
@@ -573,7 +574,7 @@ def finish(job, say, frames, nk, dur, size, mask, M, dets, fk, lights, L, tm, t0
         f = x['fit']; carsj.append({'id': idn(x), 'c': x['c'], 'x': round(f['x'], 2), 'y': round(f['y'], 2), 'z': round(f['z'], 2), 'yaw': round(f['yaw'], 3), 'sz': f['sz'], 'fit': round(f['fit'], 2), 't': round(dets[x['o'][min(2, len(x['o']) - 1)][0]][0], 1)})
     Rq = []
     for k in K: R = poses[k][0]; Rq.append(np.round(R.ravel(), 4).tolist())
-    res = {'v': 3, 'dur': round(dur, 2), 'size': [W, H], 'parked': parked, 'end': end, 'place': 'garage' if indoor else 'road', 'cam': {'model': 'fisheye' if cam.fish else 'radial', 'p': [cam.p[0] / W0, cam.p[1] / W0, cam.p[2] / W0, cam.p[3], cam.p[4]]},
+    res = {'v': 4, 'dur': round(dur, 2), 'size': [W, H], 'parked': parked, 'end': end, 'place': 'garage' if indoor else 'road', 'cam': {'model': 'fisheye' if cam.fish else 'radial', 'p': [cam.p[0] / W0, cam.p[1] / W0, cam.p[2] / W0, cam.p[3], cam.p[4]]},
            'poses': [[round(float(a), 2), *np.round(c, 3).tolist(), *r] for a, c, r in zip(t, C, Rq)],
            'path': [[round(float(a), 1), round(float(p[0]), 2), round(float(p[1]), 2), round(float(y), 3), round(float(s_ * 3.6), 1) * (-1 if f_ < -.25 else 1), round(float(r_), 1), int(e_), round(float(z_), 2)] for a, p, y, s_, f_, r_, e_, z_ in zip(T, P, Y, v, fwd, rn, E, np.interp(T, t, zg))],
            'pts': {'n': len(ix), 'xyz': b64(np.clip(np.round(X[ix] * 50), -32767, 32767).astype('<i2')), 'rgb': b64(rgb[ix]), 't': b64(np.clip(first[ix] * 10, 0, 65535).astype('<u2'))},

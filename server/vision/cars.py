@@ -37,6 +37,12 @@ def hidden(ds):
             if n[0] < b[0] and n[2] > b[0] - .06 * w - 3 and n[2] < b[2]: o[0] = True
             if n[2] > b[2] and n[0] < b[2] + .06 * w + 3 and n[0] > b[0]: o[2] = True
             if n[3] > b[3] + .03 * h and min(b[2], n[2]) - max(b[0], n[0]) > .45 * w: o[3] = True
+        # 기둥·벽에 가린 변: 차 옆선은 둥근데 윤곽이 위아래로 곧게 잘려 있다
+        q = np.asarray(d['q'], float); n_ = np.roll(q, -1, 0); L_ = np.abs(n_[:, 1] - q[:, 1]); up = np.abs(n_[:, 0] - q[:, 0]) < .16 * L_ + 1.5
+        if len(q) > 4:
+            for i, x in ((0, b[0]), (2, b[2])):
+                near = up & (np.abs(q[:, 0] - x) < .035 * w + 3) & (np.abs(n_[:, 0] - x) < .035 * w + 3)
+                if L_[near].sum() > .62 * h: o[i] = True
         d['oc'] = tuple(o)
 
 
@@ -176,7 +182,8 @@ def settle(trs, path, indoor, dbg=False):
         f = x['fit']; same = None
         for y in kept:
             g = y['fit']; r, _ = cv2.intersectConvexConvex(Q(f), Q(g)); d = math.hypot(f['x'] - g['x'], f['y'] - g['y']); both = len(x['r']['fr'] & y['fr'])
-            if r > .3 * min(area(f), area(g)) or d < 1.3:
+            along = abs((f['x'] - g['x']) * math.cos(f['h']) + (f['y'] - g['y']) * math.sin(f['h'])); split_ = not both and f['k'] == 'perp' == g['k'] and d < 2.4 and along < 1.5 and f['n'] <= 8      # 기둥에 끊겨 따로 이어진 같은 차
+            if r > .3 * min(area(f), area(g)) or d < 1.3 or split_:
                 if both >= 2 and d > 1.1 and f['k'] == 'perp' == g['k']: continue
                 same = y; break
         if same: x['same'] = same; x['fit'] = None; same['fr'] |= x['r']['fr']
@@ -191,6 +198,22 @@ def settle(trs, path, indoor, dbg=False):
                 q = np.array([g['x'] - f['x'], g['y'] - f['y']]); u = float(q @ D); v = abs(float(q @ [-D[1], D[0]]))
                 if abs(u) < 2.3 and v < 3.5: m = D * (2.3 - abs(u)) / 2 * (1 if u >= 0 else -1); f['x'] -= float(m[0]); f['y'] -= float(m[1]); g['x'] += float(m[0]); g['y'] += float(m[1])
     return kept
+
+
+def aisle(C, yaw):
+    """통로를 따라간 부분만: 후진 구간을 빼고, 양 끝은 가던 방향으로 14m 늘인다(지나가지 않은 앞쪽 줄도 방향을 알 수 있게)"""
+    d = np.gradient(C[:, :2], axis=0); f = d[:, 0] * np.cos(yaw) + d[:, 1] * np.sin(yaw); L = np.hypot(*d.T); s = np.cumsum(L); back = np.where(f < -.5 * np.maximum(L, 1e-9))[0]; back = back[L[back] > .03]
+    n = len(C)
+    if len(back):      # 후진을 시작하기 전, 가장 멀리 간 곳까지
+        a = int(back[0]); n = a + 1 if s[a] > 6 else n
+    P = C[:n]
+    if n < 6: return C , None
+    def end(i, sg):
+        j = i
+        while 0 <= j - sg < n and np.hypot(*(P[j, :2] - P[i, :2])) < 5: j -= sg
+        v = P[i, :2] - P[j, :2]; l = np.hypot(*v); return v / l if l > 1.5 else None
+    A, B = end(0, -1), end(n - 1, 1); pre = [np.array([*(P[0, :2] + A * k), P[0, 2]]) for k in np.arange(14, 0, -1)] if A is not None else []; post = [np.array([*(P[-1, :2] + B * k), P[-1, 2]]) for k in np.arange(1, 15)] if B is not None else []
+    return np.vstack([*pre, P, *post]) if pre or post else P, None
 
 
 def split(tr, F, depth=0, going=None):

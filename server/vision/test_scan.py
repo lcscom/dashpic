@@ -1,5 +1,5 @@
 """3D 복원 확인: 답을 아는 가상 주차장 영상 15초(test-garage.mp4) → 길이·회전·렌즈·기둥 번호.
- 가상 영상이라 차 윤곽은 잡히지 않는다. 글자·자리 규칙은 아래 단위 시험으로 본다"""
+ 세워 둔 차들과 마주 오는 차 한 대가 있다"""
 import math, os, sys
 import numpy as np
 import scan
@@ -68,6 +68,7 @@ f = np.zeros((60, 60, 3), np.uint8); f[20:34, 20:34] = (40, 40, 250); assert tel
 print('OK 지표·움직이는 차·주차 판단')
 if len(sys.argv) > 1:
     r = scan.run({'file': sys.argv[1], 'osdBand': 0, 'parked': False}, lambda p, w='': None); print({k: r[k] for k in ('dur', 'reg', 'scale', 'cam', 'took', 'tm')}, r['path'][-1], [s['name'] for s in r['signs']], [e['title'] for e in r['events']])
-    a, z = r['path'][0], r['path'][-1]; assert r['reg'] > .9 and abs(z[5] - 53) < 4, '이동 거리'
+    a, z = r['path'][0], r['path'][-1]; assert r['reg'] > .9 and abs(z[5] - 57.4) < 3.5, '이동 거리'
     assert abs(math.degrees(z[3] - a[3]) - 90) < 5, '왼쪽 90도'
-    assert {'6번', '103동'} <= {s['name'] for s in r['signs']} and any('왼쪽' in e['title'] for e in r['events']); print('OK 가상 주차장 복원')
+    assert {'6번', '103동'} <= {s['name'] for s in r['signs']} and any('왼쪽' in e['title'] for e in r['events']); go = [m for m in r['mv'].values() if m['mv']]; perp = sum(abs(math.cos(c['yaw'] - (a[3] if c['y'] < 36 else z[3]))) < .35 for c in r['cars']); assert 15 <= len(r['cars']) <= 34 and perp >= .85 * len(r['cars']) and len(go) == 1 and r['place'] == 'garage', (len(r['cars']), perp, len(go), r['place'])      # 세워 둔 차는 직각으로, 움직이는 것은 마주 오는 한 대뿐
+    print('OK 가상 주차장 복원')

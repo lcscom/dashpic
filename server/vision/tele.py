@@ -164,17 +164,21 @@ def movers(trs, dets, pose, size, W0, SIZE, zgat, yawat):
         for i, x in enumerate(t):
             y = yawat(x); w = math.atan2(V[i][1], V[i][0]) if mv and v[i] > 1.6 else hd if hd is not None else y; a = P[i, :2] - P[i, 2:]; a = a / max(1e-6, np.hypot(*a)); c = abs(a[0] * math.cos(w) + a[1] * math.sin(w)); off = .5 * (c * sz[0] + math.sqrt(max(0, 1 - c * c)) * sz[1]) * .85
             p.append([round(float(x), 2), round(float(Q[i][0] + a[0] * off), 2), round(float(Q[i][1] + a[1] * off), 2), round(w, 3), round(float(v[i]) * 3.6) if mv else 0])
+        if mv and len(p) >= 6:      # 처음 멀리서 튄 자리는 버린다
+            md = max(8, float(np.median([q[4] for q in p])))
+            while len(p) > 5 and p[0][4] > 1.8 * md: p.pop(0)
+            while len(p) > 5 and p[-1][4] > 1.8 * md: p.pop()
         out[id(tr)] = {'c': tr['c'], 'sz': [round(float(z), 2) for z in sz], 'mv': bool(mv), 'p': p}
     return out
 
 
 def lead(mv, path):
-    """앞차: 내가 갈 길(±1.7m) 위, 3~60m 앞에서 가장 가까운 차. path = [t, x, y, yaw] → [[t, 거리(범퍼 기준), id]]"""
+    """앞차: 내가 갈 길(±1.7m) 위, 3~60m 앞에서 가장 가까운 차(마주 오는 차는 빼고). path = [t, x, y, yaw] → [[t, 거리(범퍼 기준), id]]"""
     o = []; pt = np.array([p[0] for p in path])
     for k, m in mv.items():
         for t, x, y, w, v in m['p']:
             i = int(np.abs(pt - t).argmin()); _, a, b, h = path[i][:4]; dx, dy = x - a, y - b; f = dx * math.cos(h) + dy * math.sin(h); s = dy * math.cos(h) - dx * math.sin(h)
-            if 3 < f < 60 and abs(s) < 1.7 + f * .012 and abs(math.sin(w - h)) < .5: o.append((round(t, 2), round(max(0.0, f - m['sz'][0] / 2 - 1.9), 1), k))      # 카메라에서 앞범퍼까지 약 1.9m
+            if 3 < f < 60 and abs(s) < 1.7 + f * .012 and abs(math.sin(w - h)) < .5 and not (m['mv'] and math.cos(w - h) < 0): o.append((round(t, 2), round(max(0.0, f - m['sz'][0] / 2 - 1.9), 1), k))      # 카메라에서 앞범퍼까지 약 1.9m
     o.sort(); r = []
     for x in o:
         if r and r[-1][0] == x[0]:
