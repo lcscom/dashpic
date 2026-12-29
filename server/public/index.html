@@ -29,7 +29,7 @@
 .lpl small { color:var(--tx-2); font-size:11px; }
 .lpl.new { border-color:var(--acc); }
 /* 파이프라인 점검 */
-.pipe { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:6px; margin-bottom:12px; }
+.pstg { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:6px; margin-bottom:12px; }
 .pst { border:1px solid var(--line); border-radius:10px; padding:6px 8px; display:grid; gap:2px; font-size:13px; }
 .pst b { font-size:14px; } .pst small { color:var(--tx-2); font-size:11px; line-height:1.3; }
 .pst.ok b { color:#22c55e; } .pst.bad { border-color:#f43f5e; } .pst.bad b { color:#f43f5e; } .pst.na { opacity:.55; }
@@ -79,8 +79,8 @@
 #cmdk input { width:100%; border:0; border-bottom:1px solid var(--line); padding:14px 16px; font-size:16px; background:transparent; color:var(--tx); outline:none; }
 #cmdk .res { max-height:52vh; overflow:auto; } #cmdk .it { display:flex; gap:10px; align-items:center; padding:9px 16px; cursor:pointer; font-size:14px; } #cmdk .it small { color:var(--tx-2); margin-left:auto; } #cmdk .it.on { background:var(--s2); }
 .grid2 { display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:12px; }
-.mt { display:flex; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid var(--line); }
-.mt:last-child { border-bottom:0; } .mt b { flex:1; } .mt .due { color:#f43f5e; } .mt .soon { color:#f59e0b; }
+.mtn { display:flex; align-items:center; gap:12px; padding:10px 0; border-bottom:1px solid var(--line); }
+.mtn:last-child { border-bottom:0; } .mtn b { flex:1; min-width:0; font-weight:650; } .mtn b small { display:block; } .mtn .due { color:var(--bad); font-weight:650; } .mtn .soon { color:var(--warn); font-weight:650; }
 .rt { padding:8px 0; border-bottom:1px solid var(--line); } .rt:last-child { border-bottom:0; }
 .rt .bars { display:flex; gap:2px; align-items:flex-end; height:28px; margin-top:4px; } .rt .bars i { flex:1; background:var(--acc); opacity:.7; border-radius:2px 2px 0 0; min-height:2px; }
 .plc .pnum.guess { opacity:.55; } .plc .pnum small { font-size:12px; font-weight:600; color:#f59e0b; vertical-align:middle; }
@@ -365,8 +365,8 @@ body.saving main { padding-bottom:120px; }
 .cmds { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px; }
 body.role-video [data-admin] { display:none !important; }
 .fchips2 { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; }
-.fchip { font-size:12px; padding:4px 9px; border-radius:999px; background:var(--card2, rgba(127,127,127,.12)); color:var(--muted, #8792a2); }
-.fchip.on { background:rgba(61,139,255,.16); color:#3d8bff; } .fchip.warn { background:rgba(242,181,74,.16); color:#f2b54a; }
+.fst { display:inline-flex; font-size:12.5px; padding:4px 10px; border-radius:999px; background:var(--card2, rgba(127,127,127,.12)); color:var(--muted, #8792a2); }
+.fst.on { background:rgba(61,139,255,.16); color:#3d8bff; } .fst.warn { background:rgba(242,181,74,.16); color:#f2b54a; }
 .snaps { display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:8px; margin-top:10px; }
 .snap { position:relative; display:block; border-radius:10px; overflow:hidden; aspect-ratio:16/9; background:rgba(127,127,127,.12); }
 .snap img { width:100%; height:100%; object-fit:cover; display:block; }
@@ -579,7 +579,7 @@ body.role-video [data-admin] { display:none !important; }
   .map, #liveMap { height:320px; } #tripMap { height:360px; }
   .vsep { display:none; }
   body.saving main { padding-bottom:180px; }
-  #liveMap { height:480px; } #tripMap { height:580px; }
+  #liveMap { height:300px; } #tripMap { height:320px; }
 .vsep { width:1px; height:26px; background:var(--line-2); flex:none; }
 body.saving main { padding-bottom:120px; }
 .cmds { grid-template-columns:repeat(2, minmax(0, 1fr)); }
@@ -610,6 +610,83 @@ body.saving main { padding-bottom:120px; }
 @media (prefers-reduced-motion:reduce) {
   *, *::before, *::after { transition:none !important; animation:none !important; scroll-behavior:auto !important; }
 }
+
+/* ================= 화면 정리 ================= */
+/* 하위 화면 */
+.subnav { display:flex; gap:4px; margin:0 0 16px; padding:4px; background:var(--s3); border-radius:14px; width:max-content; max-width:100%; }
+.subnav button { min-height:40px; padding:0 20px; border:0; border-radius:11px; background:none; color:var(--tx-2); font-weight:640; font-size:14.5px; cursor:pointer; white-space:nowrap; }
+.subnav button[aria-selected=true] { background:var(--s1); color:var(--tx); box-shadow:0 1px 3px rgba(0,0,0,.18); }
+.pane { display:none; } .pane.on { display:grid; gap:16px; grid-template-columns:minmax(0, 1fr); }
+.pane > .toolbar, .pane > .stats, .pane > .daybar, .pane > .scn, .pane > .srch, .pane > .rtl { margin:0; }
+/* 접힌 메뉴 */
+.ovf { position:relative; } .ovf > summary { list-style:none; min-height:0; } .ovf > summary::before { display:none; } .ovf > summary.btn { min-height:44px; color:var(--tx); font-size:14px; } .ovf > summary.btn.sm { min-height:36px; } .ovf > summary.btn.sm.icon { width:36px; }
+.ovf > div { position:absolute; right:0; top:calc(100% + 6px); z-index:60; min-width:200px; display:grid; padding:6px; border-radius:14px; background:var(--s1); border:1px solid var(--line-2); box-shadow:0 14px 40px rgba(0,0,0,.22); }
+.ovf > div > button, .ovf > div > a, .ovf > div > .btn { display:flex; align-items:center; justify-content:flex-start; gap:10px; width:100%; height:auto; min-height:44px; padding:0 12px; border:0; border-radius:10px; background:none; color:var(--tx); font:inherit; font-size:14px; font-weight:560; text-align:left; text-decoration:none; cursor:pointer; white-space:nowrap; }
+.ovf > div > button:hover, .ovf > div > a:hover { background:var(--s2); } .ovf > div > .danger { color:var(--bad); } .ovf > div > [aria-pressed=true] { background:var(--acc-s); color:var(--acc-2); }
+.hmore > div { min-width:180px; }
+@media (min-width:861px) { .hmore > summary { display:none; } .hmore > div { display:flex; } .hmore > div { position:static; min-width:0; padding:0; border:0; box-shadow:none; background:none; } .hmore > div > .ibtn { width:44px; padding:0; justify-content:center; } .hmore > div > .ibtn span { display:none; } }
+/* 실시간 */
+@media (min-width:1021px) { .live-grid { grid-template-columns:minmax(0, 1.55fr) minmax(340px, 1fr); } }
+.hero, .live-grid > .stack > .hero { display:grid; grid-template-columns:minmax(0, 1fr); gap:14px; padding:18px; }
+.hero-speed { flex-direction:row; align-items:center; justify-content:space-between; min-width:0; } .speed { font-size:60px; } .hero-state { justify-content:flex-end; }
+.hero-mid { gap:4px; } .hero-meta { grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; padding-top:4px; } .hero-more > summary { min-height:32px; font-size:13px; }
+.pn { padding:0; border:0; background:none; gap:8px; flex-direction:row; text-align:left; flex:0 1 auto; } .pn-ic { width:32px; height:32px; border-radius:10px; } .pn-ic .ic { width:18px; height:18px; } .pn-t { justify-items:start; } .pn-t b { font-size:13px; } .pn-t span { font-size:12px; }
+.vfs { position:absolute; right:10px; bottom:10px; z-index:3; width:44px; height:44px; border:0; border-radius:12px; background:rgba(5,7,10,.6); color:#fff; display:grid; place-items:center; cursor:pointer; }
+.vbar { gap:8px; } .cmds.two { grid-template-columns:repeat(2, minmax(0, 1fr)); }
+.ctl { margin-top:10px; border-top:1px solid var(--line); } .ctl > details { border-bottom:1px solid var(--line); } .ctl > details:last-child { border-bottom:0; } .ctl > details > summary { min-height:46px; font-size:14px; color:var(--tx); } .ctl > details[open] { padding-bottom:12px; }
+.snaph { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:12px; font-size:14px; } .snaps > .mut, .snaps > .empty { grid-column:1 / -1; }
+#tab-live:not(.parked) .parkonly { display:none; } #parkNav a { display:none; }
+/* 주행 */
+.stats { gap:12px; } .stat { padding:12px 16px; } .stat b { font-size:22px; }
+#liveMap { height:420px; } #tripMap { height:520px; }
+input[type=month] { min-height:40px; padding:0 10px; border-radius:11px; border:1px solid var(--line-2); background:var(--bg-2); color:var(--tx); font:inherit; font-size:14px; min-width:0; }
+/* 번호판: 한 줄에 한 대 */
+.plgrid { grid-template-columns:repeat(auto-fill, minmax(330px, 1fr)); gap:10px; }
+.plc { flex-direction:row; align-items:center; gap:12px; padding:10px 10px 10px 12px; overflow:visible; border-radius:14px; }
+.plc .pshot { width:104px; height:48px; flex:none; border-radius:9px; overflow:hidden; } .plc .pshot img { width:100%; height:100%; max-height:none; object-fit:cover; } .plc .pshot.none { display:none; }
+.plc .pbody { flex:1; min-width:0; padding:0; gap:1px; } .plc .pnum { font-size:18px; letter-spacing:0; } .plc .pmeta { font-size:12.5px; } .plc .pact { margin:0; flex-wrap:nowrap; flex:none; }
+/* 알림 */
+.al-acts { gap:6px; margin-top:6px; } .al-acts .btn { height:auto; min-height:32px; font-size:12.5px; padding:0 10px; } .al-acts .btn .ic { width:14px; height:14px; }
+/* 관리 */
+.asq { display:none; } .asg { margin:14px 4px 0; font-size:13px; font-weight:680; color:var(--mut); } .asg:first-child { margin-top:0; } .as.miss { display:none !important; }
+.anav { max-height:calc(100vh - 100px); overflow:auto; scrollbar-width:thin; } .anav h3 { margin:14px 0 2px 12px; font-size:12.5px; font-weight:680; color:var(--mut); } .anav h3:first-child { margin-top:0; } .anav button { min-height:38px; }
+@media (min-width:1021px) { .admin { grid-template-columns:224px minmax(0, 860px); } .asg { display:none; } .abody > .as:not(.cur) { display:none; } }
+@media (max-width:1020px) {
+  .o-hero, .hero { order:0; } .o-video { order:1; } .o-map { order:2; } .o-car { order:3; } .o-scan { order:4; } .o-road { order:5; } .o-tesla { order:6; } .o-feat { order:7; } .o-pkg { order:8; } .o-phone { order:9; }
+  #tab-live.parked .o-car { order:1; } #tab-live.parked .o-scan { order:1; } #tab-live.parked .o-video { order:2; }
+  .asq { display:block; position:sticky; top:64px; z-index:20; margin-bottom:2px; } .asq input { width:100%; background:var(--s1); }
+  .admin { gap:12px; } .abody { gap:0; } .asg { margin:18px 4px 8px; }
+  .abody > .as { border-radius:0; border-bottom-width:0; padding:0; } .abody > .asg + .as { border-radius:16px 16px 0 0; } .abody > .as.last { border-radius:0 0 16px 16px; border-bottom-width:1px; } .abody > .asg + .as.last { border-radius:16px; }
+  .as-h { min-height:58px; padding:9px 14px; } .as-t { font-size:15px; } .as-t small { font-size:12.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .as.open .as-t small { white-space:normal; }
+}
+@media (max-width:860px) {
+  .subnav { width:100%; } .subnav button { flex:1; padding:0 6px; min-height:42px; }
+  .hstat .chip { padding:0 8px; } #pGps { display:none; } .brand span { display:inline; } .hact { gap:0; }
+  .ovf > summary.btn.sm { min-height:44px; } .ovf > summary.btn.sm.icon { width:40px; }
+  .stack, .live-grid { gap:12px; } .hero { padding:14px 16px; } .hero-speed { gap:10px; } .speed { font-size:48px; } .speed small { font-size:15px; margin-left:5px; } #heroSrc { display:none; }
+  #tab-live.allok .hero-mid .pipe { display:none; } .pn-t b { font-size:12.5px; } .pn { gap:7px; } .pl { flex:1 1 12px; }
+  #liveMap { height:260px; } #tripMap { height:280px; }
+  .stats { grid-template-columns:repeat(4, minmax(0, 1fr)); gap:0; background:var(--s1); border:1px solid var(--line); border-radius:var(--r); } .stat { border:0; background:none; padding:11px 6px; text-align:center; justify-items:center; } .stat + .stat { border-left:1px solid var(--line); border-radius:0; } .stat span .ic { display:none; } .stat span { font-size:11.5px; } .stat b { font-size:17px; } .stat b small { font-size:11px; margin-left:1px; }
+  .toolbar { gap:8px; } .toolbar .fchips { max-width:100%; } .fchip { padding:0 16px; }
+  .plgrid { grid-template-columns:minmax(0, 1fr); gap:0; background:var(--s1); border:1px solid var(--line); border-radius:16px; } .plc { border:0; border-bottom:1px solid var(--line); border-radius:0; background:none; } .plc:last-child { border-bottom:0; } .plc .pshot { width:84px; height:42px; }
+  .plgrid > .empty, .plgrid > .mut { padding:20px; }
+  #tab-plates .toolbar #plQ { flex-basis:100%; }
+  .cmds, .cmds.two { grid-template-columns:repeat(2, minmax(0, 1fr)); } .legend { font-size:11.5px; gap:4px 10px; }
+  .al-r .go { display:none; }
+}
+
+.btn[aria-pressed=true] { background:var(--acc-s); border-color:var(--acc); color:var(--acc-2); }
+.card-h > h2 { flex:1 1 auto; } #scanCard .card-h > .btn { flex:none; }
+#parkNav:empty { display:none; } .toolbar #alertQ { flex:1 1 180px; max-width:320px; }
+@media (max-width:860px) { .toolbar #alertQ { max-width:none; flex-basis:100%; } #tab-alerts .toolbar .btn { flex:1; padding:0 10px; } #clipDay { flex:1; } }
+
+@media (max-width:860px) { #plQ { flex:1 1 100% !important; } #plRange { flex:1; } .asq { position:static; } .mtn { gap:10px; } .mtn b { flex:1 1 130px; } .mtn > span { font-size:12.5px; text-align:right; } .rt > div:first-child { flex-wrap:wrap; } .rt > div:first-child > * { white-space:normal; } }
+
+.rep .kv > span:first-child { flex:none; max-width:45%; } .ovf .mi .ic { width:18px; height:18px; } .sheet.sim .ovf > div { z-index:80; }
+@media (max-width:860px) { .simvids .sv.nov { aspect-ratio:auto; height:72px; cursor:default; } .simvids .sv.nov .svl, .simvids .sv.nov .svz, .simvids .sv.nov .svflip { display:none; } .sheet.sim .pacts > .btn { flex:1; } .sheet.sim .pacts > .ovf { flex:1; } .sheet.sim .pacts > .ovf > summary { justify-content:center; } }
+
+@media (min-width:1021px) { .pane[data-id=report], .pane[data-id=book], .pane[data-id=scene], .pane[data-id=search], .pane[data-id=day] { max-width:1080px; } }
+@media (max-width:860px) { .smxsel { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; } .smxsel label { flex:none; min-height:32px; } .smx summary small { display:none; } }
 </style>
 </head>
 <body>
@@ -636,8 +713,8 @@ body.saving main { padding-bottom:120px; }
     </div>
     <div class="hact">
       <button class="ibtn" id="cmdkBtn" aria-label="빠른 이동 (Ctrl+K)" title="빠른 이동 (Ctrl+K · /)"><i data-ic="search"></i></button>
-      <button class="ibtn" id="themeBtn" aria-label="테마 바꾸기" title="테마"><i data-ic="moon"></i></button>
-      <a href="/logout" class="ibtn" aria-label="로그아웃" title="로그아웃"><i data-ic="logout"></i></a>
+      <details class="ovf hmore"><summary class="ibtn" aria-label="더 보기"><i data-ic="dots"></i></summary><div><button class="ibtn" id="themeBtn" aria-label="테마 바꾸기" title="테마"><i data-ic="moon"></i><span>테마 바꾸기</span></button>
+      <a href="/logout" class="ibtn" aria-label="로그아웃" title="로그아웃"><i data-ic="logout"></i><span>로그아웃</span></a></div></details>
     </div>
   </div>
 </header>
@@ -646,30 +723,31 @@ body.saving main { padding-bottom:120px; }
   <!-- 실시간 -->
   <section class="tab on" id="tab-live" aria-label="실시간">
     <div class="live-grid">
-      <section class="card hero" id="hero" aria-label="주행 상태">
-        <div class="hero-off" id="heroOff" hidden><i data-ic="wifiOff"></i><span id="heroOffTxt"></span></div>
-        <div class="hero-speed">
-          <div class="speed" id="speed" aria-live="off">-<small>km/h</small></div>
-          <div class="hero-state"><span id="driveState" class="chip">-</span><span class="mut" id="heroSrc"></span></div>
-        </div>
-        <div class="hero-mid">
-          <ol class="pipe" aria-label="연결 경로: 대시캠, 폰, 서버">
-            <li class="pn" id="plCam"><span class="pn-ic"><i data-ic="cam"></i></span><span class="pn-t"><b>대시캠</b><span>-</span></span></li>
-            <li class="pl" id="plL1" aria-hidden="true"></li>
-            <li class="pn" id="plPhone"><span class="pn-ic"><i data-ic="phone"></i></span><span class="pn-t"><b>폰</b><span>-</span></span></li>
-            <li class="pl" id="plL2" aria-hidden="true"></li>
-            <li class="pn" id="plSrv"><span class="pn-ic"><i data-ic="server"></i></span><span class="pn-t"><b>서버</b><span>-</span></span></li>
-          </ol>
-          <div class="hero-meta">
-            <div class="mt"><span class="mt-k"><i data-ic="sat"></i>GPS</span><span class="mt-v" id="gpsInfo">-</span></div>
-            <div class="mt"><span class="mt-k"><i data-ic="battery"></i>폰 배터리</span><span class="mt-v" id="battInfo">-</span></div>
-            <div class="mt"><span class="mt-k"><i data-ic="clock"></i>마지막 수신</span><span class="mt-v" id="lastInfo">-</span></div>
-            <div class="mt"><span class="mt-k"><i data-ic="upload"></i>오늘 업로드</span><span class="mt-v" id="upInfo">-</span></div>
-          </div>
-        </div>
-      </section>
-
       <div class="stack">
+        <section class="card o-video">
+          <div class="card-h">
+            <h2><i data-ic="video"></i>라이브 영상</h2>
+            <div class="seg" id="liveSrc" role="group" aria-label="카메라 선택"><button data-src="cam" aria-pressed="true">전방</button><button data-src="cam2" aria-pressed="false">후방</button></div>
+          </div>
+          <div class="vwrap" id="vwrap">
+            <video id="live" muted playsinline aria-label="라이브 영상"></video>
+            <div class="vwait" id="vwait" hidden role="status"><span class="spin" aria-hidden="true"></span><span id="vwaitTxt"></span></div>
+            <span class="vlabel" id="vLabel">전방</span><span class="vlive" id="vLive" hidden>LIVE</span>
+            <button class="vfs" id="liveFs" aria-label="전체 화면"><i data-ic="expand"></i></button>
+            <div class="vover" id="vover"><button class="vplay" id="livePlay" aria-label="라이브 재생"><i data-ic="play"></i></button><div class="vtxt"><span>라이브 보기</span></div></div>
+          </div>
+          <div class="vbar">
+            <button class="btn pri" id="liveBtn"><i data-ic="play"></i>재생</button>
+            <button class="btn" id="liveStop"><i data-ic="stop"></i>정지</button>
+            <button class="btn" id="liveFlip" aria-pressed="true" title="거꾸로 찍히는 후방 화면을 180° 돌려 봅니다">후방 180°</button>
+            <button class="btn" id="saveNow" data-admin title="지금 앞 2분·뒤 30초를 증거로 보존(녹화·1초 사진이 지워지지 않음)">지금 보존</button>
+            <select id="privSel" data-admin aria-label="서버 녹화 잠시 멈춤" title="서버 녹화·1초 사진 잠시 멈춤(프라이버시)"><option value="">녹화 멈춤…</option><option value="30">30분 멈춤</option><option value="60">1시간 멈춤</option><option value="180">3시간 멈춤</option><option value="0">멈춤 해제</option></select>
+            
+            <span class="mut" id="liveMsg" aria-live="polite"></span>
+          </div>
+          <div class="mut" id="privTxt" style="font-size:13px;margin-top:6px" hidden></div>
+          <div class="lplates" id="livePlates" hidden><span class="mut lpl-h">최근 인식</span><div class="lpl-row" id="livePlateRow"></div></div>
+        </section>
         <section class="card o-map">
           <div class="card-h"><h2><i data-ic="pin"></i>실시간 위치</h2><label class="chk mut" style="min-height:0"><input type="checkbox" id="follow" class="sw" checked> 따라가기</label></div>
           <div class="mapwrap">
@@ -678,9 +756,16 @@ body.saving main { padding-bottom:120px; }
           </div>
           <details style="margin-top:8px"><summary>위치 상세</summary><div class="kv" id="drive" style="padding:4px 2px 2px"></div></details>
         </section>
-        <section class="card o-cmd" data-admin>
-          <div class="card-h"><h2><i data-ic="terminal"></i>원격 명령</h2><span class="mut">폰이 대시캠에 대신 요청</span></div>
-          <div class="cmds">
+        <section class="card o-feat">
+          <div class="card-h"><h2><i data-ic="sliders"></i>대시캠 조작</h2><span class="mut">설정 변경은 정차 중에</span></div>
+          <div class="fchips2" id="featState" aria-live="polite"></div>
+          <div class="cmds two" data-admin><button class="btn pri" data-feat="preserve">지금 보존</button><button class="btn" data-feat="snapshot">사진 찍기</button></div>
+          <div class="ctl" data-admin>
+            <details><summary>소리·녹화</summary><div class="cmds"><button class="btn" data-feat="quiet" data-on="1">음소거</button><button class="btn" data-feat="quiet" data-on="0">소리 켜기</button><button class="btn" data-feat="record">녹화 다시 시작</button><button class="btn" data-feat="clock">시계 맞추기</button></div></details>
+            <details><summary>주차·안전</summary><div class="cmds"><button class="btn" data-feat="parking">주차 감시 적용</button><button class="btn" data-feat="sostest">안전 확인 시험</button></div></details>
+            <details><summary>운전 보조(ADAS)</summary><div class="cmds"><button class="btn" data-feat="adas" data-profile="highway">고속도로</button><button class="btn" data-feat="adas" data-profile="city">시내</button><button class="btn" data-feat="adas" data-profile="restore">원래대로</button></div></details>
+            <details><summary>백업</summary><div class="cmds"><button class="btn" data-feat="cfgbackup">대시캠 설정 백업</button><button class="btn" data-feat="homebackup">집 백업 지금</button></div></details>
+            <details><summary>대시캠에 직접 묻기</summary><div class="cmds">
             <button class="btn" data-cgi="photo.cgi">사진 촬영</button>
             <button class="btn" data-cgi="getdvrstate.cgi">녹화 상태</button>
             <button class="btn" data-cgi="getgpsstatus.cgi">GPS</button>
@@ -696,88 +781,43 @@ body.saving main { padding-bottom:120px; }
             </div>
           </details>
           <pre id="cmdOut" class="term" style="margin-top:10px" hidden></pre>
-        </section>
-        <section class="card o-feat">
-          <div class="card-h"><h2><i data-ic="activity"></i>기능</h2><span class="mut">설정 변경은 정차 중에</span></div>
-          <div class="fchips2" id="featState" aria-live="polite"></div>
-          <div class="cmds" data-admin>
-            <button class="btn pri" data-feat="preserve">지금 보존</button>
-            <button class="btn pri" data-feat="snapshot">스냅샷·사람 감지</button>
-            <button class="btn" data-feat="record">녹화 다시 시작</button>
-            <button class="btn" data-feat="cfgbackup">대시캠 설정 백업</button>
-            <button class="btn" data-feat="homebackup">집 백업 지금</button>
-            <button class="btn" data-feat="sostest">안전 확인 시험</button>
-            <a class="btn" href="/car" target="_blank" rel="noopener">차량 화면(/car)</a>
-            <button class="btn" data-feat="clock">시계 맞추기</button>
-            <button class="btn" data-feat="parking">주차 감시 적용</button>
-            <button class="btn" data-feat="adas" data-profile="highway">ADAS 고속도로</button>
-            <button class="btn" data-feat="adas" data-profile="city">ADAS 시내</button>
-            <button class="btn" data-feat="adas" data-profile="restore">ADAS 원래대로</button>
-            <button class="btn" data-feat="quiet" data-on="1">대시캠 음소거</button>
-            <button class="btn" data-feat="quiet" data-on="0">소리 켜기</button>
-            <button class="btn" id="snapPersons" aria-pressed="false">감지된 것만</button>
+        </details>
           </div>
           <div class="fchips2" style="margin-top:10px" id="edogBox" aria-label="단속 카메라 안내"></div>
           <pre id="featOut" class="term" style="margin-top:10px" hidden></pre>
+          <div class="snaph"><b>찍은 사진</b><button class="btn sm" id="snapPersons" aria-pressed="false">사람 감지만</button></div>
           <div class="snaps" id="snapGrid"></div>
         </section>
-        <section class="card o-pkg">
-          <div class="card-h"><h2><i data-ic="archive"></i>증거 패키지</h2><span class="mut">충격·지금 보존 앞뒤 영상 묶음</span></div>
-          <div class="rep" id="pkgList"></div>
-          <div class="rep" id="pkgDetail" hidden></div>
-        </section>
       </div>
-
       <div class="stack">
-        <section class="card o-video">
-          <div class="card-h">
-            <h2><i data-ic="video"></i>라이브 영상</h2>
-            <div class="seg" id="liveSrc" role="group" aria-label="카메라 선택"><button data-src="cam" aria-pressed="true">전방</button><button data-src="cam2" aria-pressed="false">후방</button></div>
-          </div>
-          <div class="vwrap" id="vwrap">
-            <video id="live" muted playsinline aria-label="라이브 영상"></video>
-            <div class="vwait" id="vwait" hidden role="status"><span class="spin" aria-hidden="true"></span><span id="vwaitTxt"></span></div>
-            <span class="vlabel" id="vLabel">전방</span><span class="vlive" id="vLive" hidden>LIVE</span>
-            <div class="vover" id="vover"><button class="vplay" id="livePlay" aria-label="라이브 재생"><i data-ic="play"></i></button><div class="vtxt"><span>라이브 보기</span><small>서버 녹화가 켜져 있으면 대시캠에 붙어 있는 동안 계속 전송·녹화합니다</small></div></div>
-          </div>
-          <div class="vbar">
-            <button class="btn pri" id="liveBtn"><i data-ic="play"></i>재생</button>
-            <button class="btn" id="liveStop"><i data-ic="stop"></i>정지</button>
-            <button class="btn" id="liveFlip" aria-pressed="true" title="거꾸로 찍히는 후방 화면을 180° 돌려 봅니다">후방 180°</button>
-            <button class="btn" id="saveNow" data-admin title="지금 앞 2분·뒤 30초를 증거로 보존(녹화·1초 사진이 지워지지 않음)">지금 보존</button>
-            <select id="privSel" data-admin aria-label="서버 녹화 잠시 멈춤" title="서버 녹화·1초 사진 잠시 멈춤(프라이버시)"><option value="">녹화 멈춤…</option><option value="30">30분 멈춤</option><option value="60">1시간 멈춤</option><option value="180">3시간 멈춤</option><option value="0">멈춤 해제</option></select>
-            <button class="btn icon" id="liveFs" aria-label="전체 화면"><i data-ic="expand"></i></button>
-            <span class="mut" id="liveMsg" aria-live="polite"></span>
-          </div>
-          <div class="mut" id="privTxt" style="font-size:13px;margin-top:6px" hidden></div>
-          <div class="lplates" id="livePlates" hidden><span class="mut lpl-h">최근 인식</span><div class="lpl-row" id="livePlateRow"></div></div>
-        </section>
-        <section class="card o-video" id="scanCard" hidden>
-          <div class="card-h"><h2><i data-ic="video"></i>3D 복원</h2><a class="btn sm pri" id="scanFind" hidden>내 차 찾기</a><a class="btn sm" href="/scan">모두 보기</a></div>
-          <a id="scanLink" href="/scan" style="display:grid;grid-template-columns:minmax(120px,40%) 1fr;gap:14px;align-items:center;color:inherit;text-decoration:none"><img id="scanImg" alt="" style="width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:12px;background:var(--panel2,rgba(127,127,127,.15))"><div><b id="scanT" style="font-size:18px;display:block"></b><span class="mut" id="scanS"></span></div></a>
-        </section>
-        <section class="card o-tesla" id="roadCard">
-          <div class="card-h"><h2><i data-ic="nav"></i>주행 안내</h2><a class="btn sm" href="/car" target="_blank" rel="noopener">차 화면 열기</a></div>
-          <div id="roadBody"></div><div class="row" id="roadNavB" style="margin-top:8px" hidden><button class="btn sm" data-rd="send" id="roadSend">차 내비로 보내기</button><button class="btn sm" data-rd="stop">안내 끝내기</button></div>
-          <form class="row" id="roadF" data-admin style="margin-top:12px"><input id="roadQ" placeholder="목적지 찾기" aria-label="목적지 찾기" autocomplete="off" enterkeyhint="search" style="flex:1;min-width:150px"><button class="btn">찾기</button></form>
-          <div id="roadList" style="display:grid;gap:6px;margin-top:8px"></div>
-          <div class="row" data-admin style="margin-top:12px" id="asBtns"></div>
-          <form class="row" id="asF" data-admin style="margin-top:8px"><input id="asQ" placeholder="차에 대해 물어보기" aria-label="차에 대해 물어보기" autocomplete="off" style="flex:1;min-width:150px"><button class="btn">묻기</button></form>
-          <p id="asT" aria-live="polite" style="margin:10px 0 0;white-space:pre-line" hidden></p>
-          <details style="margin-top:12px" id="roadPassD"><summary>단속 통과 기록(최근 30일)</summary><div id="roadPass" style="margin-top:8px"></div></details>
-          <div class="row" style="margin-top:12px"><a class="btn sm" href="/teslacam">테슬라캠 분석</a><a class="btn sm" href="/scan">3D 복원</a></div>
-        </section>
-        <section class="card o-tesla" id="tsCard" data-admin>
-          <div class="card-h"><h2><i data-ic="bolt"></i><span id="tsName">테슬라</span></h2><span class="mut num" id="tsAge"></span></div>
-          <div id="tsBody"></div>
-          <div class="row" style="margin-top:12px" id="tsActs" hidden><button class="btn pri" id="tsAll">모든 정보 보기</button><button class="btn" id="tsAnB">분석</button><button class="btn" id="tsRef">새로 읽기</button><span class="mut" id="tsMsg" aria-live="polite"></span></div>
-          <details id="tsCmdD" style="margin-top:12px" hidden><summary>차 명령</summary><div class="cmds" id="tsCmd" style="margin-top:8px"></div></details>
-        </section>
+        <section class="card hero" id="hero" aria-label="주행 상태">
+        <div class="hero-off" id="heroOff" hidden><i data-ic="wifiOff"></i><span id="heroOffTxt"></span></div>
+        <div class="hero-speed">
+          <div class="speed" id="speed" aria-live="off">-<small>km/h</small></div>
+          <div class="hero-state"><span id="driveState" class="chip">-</span><span class="mut" id="heroSrc"></span></div>
+        </div>
+        <div class="hero-mid">
+          <ol class="pipe" aria-label="연결 경로: 대시캠, 폰, 서버">
+            <li class="pn" id="plCam"><span class="pn-ic"><i data-ic="cam"></i></span><span class="pn-t"><b>대시캠</b><span>-</span></span></li>
+            <li class="pl" id="plL1" aria-hidden="true"></li>
+            <li class="pn" id="plPhone"><span class="pn-ic"><i data-ic="phone"></i></span><span class="pn-t"><b>폰</b><span>-</span></span></li>
+            <li class="pl" id="plL2" aria-hidden="true"></li>
+            <li class="pn" id="plSrv"><span class="pn-ic"><i data-ic="server"></i></span><span class="pn-t"><b>서버</b><span>-</span></span></li>
+          </ol>
+          <details class="hero-more"><summary>연결 자세히</summary><div class="hero-meta">
+            <div class="mt"><span class="mt-k"><i data-ic="sat"></i>GPS</span><span class="mt-v" id="gpsInfo">-</span></div>
+            <div class="mt"><span class="mt-k"><i data-ic="battery"></i>폰 배터리</span><span class="mt-v" id="battInfo">-</span></div>
+            <div class="mt"><span class="mt-k"><i data-ic="clock"></i>마지막 수신</span><span class="mt-v" id="lastInfo">-</span></div>
+            <div class="mt"><span class="mt-k"><i data-ic="upload"></i>오늘 업로드</span><span class="mt-v" id="upInfo">-</span></div>
+          </div></details>
+        </div>
+      </section>
         <section class="card o-car">
           <div class="card-h"><h2><i data-ic="car"></i>내 차</h2><span class="mut num" id="carAge"></span></div>
           <div class="kv" id="car"></div>
           <a id="parkPhotoA" target="_blank" rel="noopener" hidden><img class="parkph" id="parkPhoto" alt="주차 위치 사진"></a>
           <div class="mut" id="parkNav" style="margin-top:6px;font-size:13px"></div>
+          <div class="parkonly">
           <div class="row" style="margin-top:10px">
             <input id="parkNote" placeholder="주차 메모 (예: B2 · 기둥 C-14)" aria-label="주차 메모" style="flex:1; min-width:140px" maxlength="80">
             <button class="btn" id="parkNoteSave">저장</button>
@@ -788,11 +828,38 @@ body.saving main { padding-bottom:120px; }
             <button class="btn sm" data-ptimer="120">2시간</button><button class="btn sm" data-ptimer="240">4시간</button>
             <button class="btn sm" id="parkTimerOff" hidden>취소</button>
           </div>
+          </div>
           <div class="row" style="margin-top:14px">
             <a class="btn" id="carKakao" target="_blank" rel="noopener"><i data-ic="nav"></i>카카오맵 길찾기</a>
             <a class="btn" id="carGoogle" target="_blank" rel="noopener"><i data-ic="nav"></i>구글 지도</a>
           </div>
           <details style="margin-top:10px"><summary>최근 주차 기록</summary><div class="rep" id="parkList"></div></details>
+        </section>
+        <section class="card o-scan" id="scanCard" hidden>
+          <div class="card-h"><h2><i data-ic="video"></i>3D 복원</h2><a class="btn sm pri" id="scanFind" hidden>내 차 찾기</a><a class="btn sm" href="/scan">모두 보기</a></div>
+          <a id="scanLink" href="/scan" style="display:grid;grid-template-columns:minmax(120px,40%) 1fr;gap:14px;align-items:center;color:inherit;text-decoration:none"><img id="scanImg" alt="" style="width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:12px;background:var(--panel2,rgba(127,127,127,.15))"><div><b id="scanT" style="font-size:18px;display:block"></b><span class="mut" id="scanS"></span></div></a>
+        </section>
+        <section class="card o-road" id="roadCard">
+          <div class="card-h"><h2><i data-ic="nav"></i>주행 안내</h2><a class="btn sm" href="/car" target="_blank" rel="noopener">차 화면 열기</a></div>
+          <div id="roadBody"></div><div class="row" id="roadNavB" style="margin-top:8px" hidden><button class="btn sm" data-rd="send" id="roadSend">차 내비로 보내기</button><button class="btn sm" data-rd="stop">안내 끝내기</button></div>
+          <form class="row" id="roadF" data-admin style="margin-top:12px"><input id="roadQ" placeholder="목적지 찾기" aria-label="목적지 찾기" autocomplete="off" enterkeyhint="search" style="flex:1;min-width:150px"><button class="btn">찾기</button></form>
+          <div id="roadList" style="display:grid;gap:6px;margin-top:8px"></div>
+          <div class="row" data-admin style="margin-top:12px" id="asBtns"></div>
+          <form class="row" id="asF" data-admin style="margin-top:8px"><input id="asQ" placeholder="차에 대해 물어보기" aria-label="차에 대해 물어보기" autocomplete="off" style="flex:1;min-width:150px"><button class="btn">묻기</button></form>
+          <p id="asT" aria-live="polite" style="margin:10px 0 0;white-space:pre-line" hidden></p>
+          <details style="margin-top:12px" id="roadPassD"><summary>단속 통과 기록(최근 30일)</summary><div id="roadPass" style="margin-top:8px"></div></details>
+          <div class="row" style="margin-top:12px"><a class="btn sm" href="/teslacam">테슬라캠 분석</a></div>
+        </section>
+        <section class="card o-tesla" id="tsCard" data-admin>
+          <div class="card-h"><h2><i data-ic="bolt"></i><span id="tsName">테슬라</span></h2><span class="mut num" id="tsAge"></span></div>
+          <div id="tsBody"></div>
+          <div class="row" style="margin-top:12px" id="tsActs" hidden><button class="btn pri" id="tsAll">모든 정보 보기</button><button class="btn" id="tsAnB">분석</button><button class="btn" id="tsRef">새로 읽기</button><span class="mut" id="tsMsg" aria-live="polite"></span></div>
+          <details id="tsCmdD" style="margin-top:12px" hidden><summary>차 명령</summary><div class="cmds" id="tsCmd" style="margin-top:8px"></div></details>
+        </section>
+        <section class="card o-pkg">
+          <div class="card-h"><h2><i data-ic="archive"></i>증거 패키지</h2><span class="mut">충격·지금 보존 앞뒤 영상 묶음</span></div>
+          <div class="rep" id="pkgList"></div>
+          <div class="rep" id="pkgDetail" hidden></div>
         </section>
         <section class="card o-phone">
           <div class="card-h"><h2><i data-ic="phone"></i>폰 상태</h2><span class="mut" id="phoneApp"></span></div>
@@ -805,43 +872,14 @@ body.saving main { padding-bottom:120px; }
 
   <!-- 주행 기록 -->
   <section class="tab" id="tab-trips" aria-label="주행 기록">
-    <div class="stats" id="stats"></div>
-    <section class="card" style="margin-bottom:12px">
-      <div class="card-h"><h2><i data-ic="gauge"></i>운전 점수 <small class="mut" id="scoreSum"></small></h2></div>
-      <svg class="schr" id="scoreChart" viewBox="0 0 900 90" preserveAspectRatio="none" role="img" aria-label="최근 30일 운전 점수"></svg>
-      <div class="mut" style="font-size:12px">급제동·급가속·과속(위치 기록) + 앞차 근접·보행자 근접(영상)을 주행 거리로 나눠 100점에서 뺍니다. 1km 미만 주행한 날은 빈칸.</div>
-    </section>
-    <div class="grid2" style="margin-bottom:12px">
-      <section class="card">
-        <div class="card-h"><h2><i data-ic="activity"></i>월간 리포트</h2><input type="month" id="monM" aria-label="리포트 달"></div>
-        <div class="rep" id="monRep"><span class="mut">불러오는 중…</span></div>
-      </section>
-      <section class="card">
-        <div class="card-h"><h2><i data-ic="car"></i>정기 점검</h2><button class="btn sm" id="mtEdit" data-admin>항목 편집</button></div>
-        <div id="mtList"></div>
-        <div class="mut" style="font-size:12px;margin-top:6px">주행거리(서버가 기록한 주행 합계)·기간이 지나면 알림을 보냅니다. 점검 뒤 "했음"을 누르세요.</div>
-      </section>
-    </div>
-    <section class="card" style="margin-bottom:12px">
-      <div class="card-h"><h2><i data-ic="route"></i>자주 다니는 길 <small class="mut">최근 90일 · 같은 출발·도착 3회 이상</small></h2></div>
-      <div id="rtList"><span class="mut">불러오는 중…</span></div>
-    </section>
-    <section class="card" style="margin-bottom:12px">
-      <div class="card-h"><h2><i data-ic="route"></i>월간 주행</h2>
-        <span class="row"><input type="month" id="expMonth" aria-label="내보낼 달"><button class="btn sm" id="expBtn">주행 CSV</button></span></div>
-      <div class="mbars" id="monthly"></div>
-    </section>
-    <section class="card" style="margin-bottom:12px">
-      <div class="card-h"><h2><i data-ic="route"></i>업무용승용차 운행기록부</h2>
-        <span class="row"><input type="month" id="lbFrom" aria-label="시작 달"><span class="mut">~</span><input type="month" id="lbTo" aria-label="끝 달"><button class="btn sm pri" id="lbXlsx">국세청 서식 엑셀</button></span></div>
-      <p class="note">주행 목적(출근·퇴근 → ⑧ 출·퇴근용, 업무 → ⑨ 일반 업무용, 개인 → 업무용 아님)으로 국세청 고시 별지 서식(①~⑬)에 맞춰 만듭니다. 차종·번호·법인명·기준 계기판 값은 관리 → 운행기록부에서. 분류 안 한 주행은 아래 주행 목록에서 목적을 고르세요.</p>
-      <div class="row"><select id="lbYear" aria-label="연도"></select><span class="mut" id="lbMsg"></span></div>
-      <div class="rep" id="lbSum"></div>
-    </section>
-    <section class="card" style="margin-bottom:12px">
-      <div class="card-h"><h2><i data-ic="route"></i>주간 리포트</h2><button class="btn sm" id="wkRun" data-admin>지난주 지금 만들기</button></div>
-      <div class="rep" id="weekly"></div>
-    </section>
+    <div class="subnav" role="tablist" data-of="trips"><button role="tab" data-pane="list" aria-selected="true">주행</button><button role="tab" data-pane="report" aria-selected="false">리포트</button><button role="tab" data-pane="book" aria-selected="false">차계부</button></div>
+    <div class="pane on" data-in="trips" data-id="list"><div class="stats" id="stats"></div>
+    
+    
+    
+    
+    
+    
     <div class="daybar"><div class="fchips" id="daySel" role="group" aria-label="날짜 선택"></div></div>
     <div class="trip-grid">
       <section class="card">
@@ -862,65 +900,104 @@ body.saving main { padding-bottom:120px; }
         <details style="margin-top:10px"><summary>방문 장소</summary><div class="rep" id="places"></div></details>
       </section>
     </div>
+    </div>
+    <div class="pane" data-in="trips" data-id="report"><section class="card">
+      <div class="card-h"><h2><i data-ic="gauge"></i>운전 점수 <small class="mut" id="scoreSum"></small></h2></div>
+      <svg class="schr" id="scoreChart" viewBox="0 0 900 90" preserveAspectRatio="none" role="img" aria-label="최근 30일 운전 점수"></svg>
+      <div class="mut" style="font-size:12px">급제동·급가속·과속(위치 기록) + 앞차 근접·보행자 근접(영상)을 주행 거리로 나눠 100점에서 뺍니다. 1km 미만 주행한 날은 빈칸.</div>
+    </section>
+<section class="card">
+        <div class="card-h"><h2><i data-ic="activity"></i>월간 리포트</h2><input type="month" id="monM" aria-label="리포트 달"></div>
+        <div class="rep" id="monRep"><span class="mut">불러오는 중…</span></div>
+      </section>
+<section class="card">
+      <div class="card-h"><h2><i data-ic="route"></i>주간 리포트</h2><button class="btn sm" id="wkRun" data-admin>지난주 지금 만들기</button></div>
+      <div class="rep" id="weekly"></div>
+    </section>
+<section class="card">
+      <div class="card-h"><h2><i data-ic="route"></i>월간 주행</h2>
+        <span class="row"><input type="month" id="expMonth" aria-label="내보낼 달"><button class="btn sm" id="expBtn">주행 CSV</button></span></div>
+      <div class="mbars" id="monthly"></div>
+    </section>
+<section class="card">
+      <div class="card-h"><h2><i data-ic="route"></i>자주 다니는 길 <small class="mut">최근 90일 · 같은 출발·도착 3회 이상</small></h2></div>
+      <div id="rtList"><span class="mut">불러오는 중…</span></div>
+    </section></div>
+    <div class="pane" data-in="trips" data-id="book"><section class="card">
+      <div class="card-h"><h2><i data-ic="route"></i>업무용승용차 운행기록부</h2>
+        <span class="row"><input type="month" id="lbFrom" aria-label="시작 달"><span class="mut">~</span><input type="month" id="lbTo" aria-label="끝 달"><button class="btn sm pri" id="lbXlsx">국세청 서식 엑셀</button></span></div>
+      <p class="note">주행 목적(출근·퇴근 → ⑧ 출·퇴근용, 업무 → ⑨ 일반 업무용, 개인 → 업무용 아님)으로 국세청 고시 별지 서식(①~⑬)에 맞춰 만듭니다. 차종·번호·법인명·기준 계기판 값은 관리 → 운행기록부에서. 분류하지 않은 주행은 '주행'의 목록에서 목적을 고르세요.</p>
+      <div class="row"><select id="lbYear" aria-label="연도"></select><span class="mut" id="lbMsg"></span></div>
+      <div class="rep" id="lbSum"></div>
+    </section>
+<section class="card">
+        <div class="card-h"><h2><i data-ic="car"></i>정기 점검</h2><button class="btn sm" id="mtEdit" data-admin>항목 편집</button></div>
+        <div id="mtList"></div>
+        <div class="mut" style="font-size:12px;margin-top:6px">주행거리(서버가 기록한 주행 합계)·기간이 지나면 알림을 보냅니다. 점검 뒤 "했음"을 누르세요.</div>
+      </section></div>
   </section>
 
   <!-- 클립 -->
   <section class="tab" id="tab-clips" aria-label="클립">
-    <div class="toolbar">
+    <div class="subnav" role="tablist" data-of="clips"><button role="tab" data-pane="list" aria-selected="true">클립</button><button role="tab" data-pane="day" aria-selected="false">하루 영상</button></div>
+    <div class="pane on" data-in="clips" data-id="list"><div class="toolbar">
       <div class="fchips" id="kindChips" role="group" aria-label="종류"><button class="fchip" data-k="" aria-pressed="true">전체</button><button class="fchip" data-k="EV" aria-pressed="false">충격</button><button class="fchip" data-k="PA" aria-pressed="false">주차</button><button class="fchip" data-k="NO" aria-pressed="false">주행</button></div>
       <span class="vsep" aria-hidden="true"></span>
       <div class="fchips" id="whereChips" role="group" aria-label="위치"><button class="fchip" data-w="" aria-pressed="true">모든 위치</button><button class="fchip" data-w="server" aria-pressed="false">서버</button><button class="fchip" data-w="phone" aria-pressed="false">폰에만</button><button class="fchip" data-w="gone" aria-pressed="false">삭제됨</button></div>
       <span class="sp"></span>
       <select id="clipDay" aria-label="날짜"><option value="">최근</option></select>
     </div>
-    <div class="card rtl" id="recDayCard" hidden>
+    
+    <div class="mut" id="clipCount" style="margin:-4px 0 12px 2px"></div>
+    <div class="clips" id="clips"></div>
+    <div class="more" id="clipMore" hidden><button class="btn" id="clipMoreBtn">더 보기</button></div>
+    </div>
+    <div class="pane" data-in="clips" data-id="day"><div class="card rtl" id="recDayCard" hidden>
       <div class="card-h"><h2><i data-ic="scan"></i>서버 녹화 <small class="mut" id="recDaySum"></small></h2><input type="date" id="recDay" aria-label="서버 녹화 날짜"></div>
       <svg class="rtlbar" id="recDayBar" viewBox="0 0 1440 58" preserveAspectRatio="none" role="img" aria-label="하루 서버 녹화(눌러서 그 시각 재생)"></svg>
       <div class="rtlax mut"><span>0시</span><span>6시</span><span>12시</span><span>18시</span><span>24시</span></div>
     </div>
-    <div class="mut" id="clipCount" style="margin:-4px 0 12px 2px"></div>
-    <div class="clips" id="clips"></div>
-    <div class="more" id="clipMore" hidden><button class="btn" id="clipMoreBtn">더 보기</button></div>
-    <section class="card" style="margin-top:14px">
+<section class="card">
       <div class="card-h"><h2><i data-ic="film"></i>타임랩스</h2>
         <span class="row" data-admin><input type="date" id="tlDay" aria-label="타임랩스 날짜"><button class="btn sm pri" id="tlMake">이 날 만들기</button></span></div>
       <div class="mut" style="font-size:13px">대시캠 주행 녹화(전방)에서 몇 초마다 한 장씩 뽑아 폰이 30fps 영상으로 만들어 올립니다. 대시캠이 켜져 있어야 하고, 1시간 주행에 수 분 걸립니다.</div>
       <div class="snaps" id="tlList"></div>
     </section>
-    <section class="card" style="margin-top:14px">
+<section class="card">
       <div class="card-h"><h2><i data-ic="film"></i>주차 하이라이트</h2><span class="mut">주차 중 사건 장면 모음</span></div>
       <div class="rep" id="hlList"></div>
-    </section>
+    </section></div>
   </section>
 
   <!-- 알림 -->
   <section class="tab" id="tab-plates" aria-label="번호판·차 인식">
-    <div class="card srch">
-      <div class="row"><input id="srQ" type="search" placeholder="기록 검색 — 예: 비, 터널, 정체, 트럭, 3456, 접촉" aria-label="기록 검색" style="flex:1; min-width:180px" autocomplete="off"><select id="srDays" aria-label="기간"><option value="7">7일</option><option value="30" selected>30일</option><option value="365">1년</option></select></div>
-      <div class="mut" style="font-size:12px;margin-top:4px">AI 주행 일지(주행 중 몇 분마다 장면 설명)·주차 장면 설명·번호판·알림에서 찾습니다. 주행 일지는 관리에서 AI를 켜야 쌓입니다.</div>
-      <div class="srres" id="srRes"></div>
+    <div class="subnav" role="tablist" data-of="plates"><button role="tab" data-pane="list" aria-selected="true">번호판</button><button role="tab" data-pane="scene" aria-selected="false">주차 장면</button><button role="tab" data-pane="search" aria-selected="false">기록 검색</button></div>
+    <div class="pane on" data-in="plates" data-id="list"><div class="toolbar">
+      <input id="plQ" type="search" placeholder="번호 검색 (예: 3456, 12가)" aria-label="번호판 검색" style="flex:1; min-width:160px; " inputmode="search" autocomplete="off">
+      <select id="plRange" aria-label="기간"><option value="1">오늘</option><option value="7" selected>7일</option><option value="30">30일</option><option value="0">전체</option></select>
+      <button class="btn" id="plGroup" aria-pressed="false">차별로 묶기</button><details class="ovf" id="plMore"><summary class="btn">거르기</summary><div><button class="btn" id="plFreq" aria-pressed="false" title="최근 30일, 서로 다른 날 2일 이상 본 차">자주 본 차</button><button class="btn" id="plWeak" aria-pressed="false" title="번호판은 봤지만 화면이 흐려 번호를 확인하지 못한 장면도 보기(4K 원본을 받으면 자동으로 확인)">못 읽은 것도</button><button class="btn" id="plFuzzy" aria-pressed="false" title="한 글자 잘못 읽힌 번호판까지 찾기(4글자 이상)">비슷한 번호도</button><button data-admin class="btn" id="plReread" title="지금까지 판독한 번호판을 새 글자 모델로 전부 다시 읽음(녹화가 남은 조각은 통째로, 없으면 저장된 번호판 사진으로). 새 녹화가 늘 먼저">전체 다시 읽기</button></div></details>
+      
+      
+      
+      
+      <span class="sp"></span>
+      <span class="mut" id="plStat"></span>
     </div>
-    <div class="card scn" id="sceneCard">
+    <div class="plgrid" id="plList"></div>
+    </div>
+    <div class="pane" data-in="plates" data-id="scene"><div class="card scn" id="sceneCard">
       <div class="card-h"><h2><i data-ic="scan"></i>주차 중 장면 · 하루 요약</h2>
         <div class="row"><input type="date" id="scDay" aria-label="날짜"><button class="btn sm" id="scTl" title="그날 1초 사진을 30배속 영상으로">타임랩스</button><button class="btn sm" id="scHl" title="충격·접촉·앞차 근접·보행자 근접·주차 중 움직임을 앞뒤 몇 초씩 모은 영상">하이라이트</button><button class="btn sm" id="scRe">요약 새로</button><button class="btn sm" id="scMask" data-admin>제외 영역</button></div></div>
       <div class="scsum" id="scSum"></div>
       <svg class="schr" id="scHour" viewBox="0 0 960 70" preserveAspectRatio="none" role="img" aria-label="시간대별 움직임(눌러서 그 시간 보기)"></svg>
       <div class="rtlax mut"><span>0시</span><span>6시</span><span>12시</span><span>18시</span><span>24시</span></div>
       <div class="scgrid" id="scList"></div>
-    </div>
-    <h3 class="sech">번호판</h3>
-    <div class="toolbar">
-      <input id="plQ" type="search" placeholder="번호 검색 (예: 3456, 12가)" aria-label="번호판 검색" style="flex:1; min-width:160px; max-width:280px" inputmode="search" autocomplete="off">
-      <select id="plRange" aria-label="기간"><option value="1">오늘</option><option value="7" selected>7일</option><option value="30">30일</option><option value="0">전체</option></select>
-      <button class="btn" id="plGroup" aria-pressed="false">차별로 묶기</button>
-      <button class="btn" id="plFuzzy" aria-pressed="false" title="한 글자 잘못 읽힌 번호판까지 찾기(4글자 이상)">비슷한 번호도</button>
-      <button class="btn" id="plFreq" aria-pressed="false" title="최근 30일, 서로 다른 날 2일 이상 본 차">자주 본 차</button>
-      <button class="btn" id="plWeak" aria-pressed="false" title="번호판은 봤지만 화면이 흐려 번호를 확인하지 못한 장면도 보기(4K 원본을 받으면 자동으로 확인)">못 읽은 것도</button>
-      <button class="btn" id="plReread" title="지금까지 판독한 번호판을 새 글자 모델로 전부 다시 읽음(녹화가 남은 조각은 통째로, 없으면 저장된 번호판 사진으로). 새 녹화가 늘 먼저">전체 다시 읽기</button>
-      <span class="sp"></span>
-      <span class="mut" id="plStat"></span>
-    </div>
-    <div class="plgrid" id="plList"></div>
+    </div></div>
+    <div class="pane" data-in="plates" data-id="search"><div class="card srch">
+      <div class="row"><input id="srQ" type="search" placeholder="기록 검색 — 예: 비, 터널, 정체, 트럭, 3456, 접촉" aria-label="기록 검색" style="flex:1; min-width:180px" autocomplete="off"><select id="srDays" aria-label="기간"><option value="7">7일</option><option value="30" selected>30일</option><option value="365">1년</option></select></div>
+      <div class="mut" style="font-size:12px;margin-top:4px">AI 주행 일지(주행 중 몇 분마다 장면 설명)·주차 장면 설명·번호판·알림에서 찾습니다. 주행 일지는 관리에서 AI를 켜야 쌓입니다.</div>
+      <div class="srres" id="srRes"></div>
+    </div></div>
   </section>
 
   <section class="tab" id="tab-alerts" aria-label="알림">
@@ -940,9 +1017,10 @@ body.saving main { padding-bottom:120px; }
   <section class="tab" id="tab-settings" aria-label="관리">
     <div class="admin">
       <nav class="anav" id="anav" aria-label="관리 메뉴"></nav>
+      <div class="asq"><input type="search" id="asQ2" placeholder="설정 찾기" aria-label="설정 찾기" autocomplete="off"></div>
       <div class="abody" id="adminBody">
 
-        <section class="card as open" id="cSys" data-ic="server" data-nav="시스템">
+        <section class="card as" id="cSys" data-ic="server" data-nav="시스템">
           <button class="as-h" aria-expanded="true"><span class="as-ic"><i data-ic="server"></i></span><span class="as-t">시스템 · 자동 업데이트<small>서버 버전, VM 에이전트, 업데이트</small></span><span id="sysBadge" class="chip">-</span><span class="as-chev"><i data-ic="chevDown"></i></span></button>
           <div class="as-b">
             <div class="kv" id="sysKv"></div>
@@ -1281,15 +1359,15 @@ body.saving main { padding-bottom:120px; }
     <div class="sheet-h">
       <div class="ptitle" id="sTitle">주행 시뮬레이터</div>
       <div class="pacts">
-        <button class="btn sm" id="sKeep" aria-pressed="false" title="이 구간 서버 녹화를 보존 기간이 지나도 남김">보관</button>
-        <button class="btn sm" id="sExport" title="이 구간 서버 녹화를 MP4 한 파일로(최대 30분)"><i data-ic="download"></i>내보내기</button>
-        <button class="btn sm" id="sIns" title="보험사·경찰 제출용: 전방 + 후방(작은 창) 한 편, 시각·속도·좌표 글자, 다른 차 번호판 가림(최대 10분)">제출용 영상</button>
-        <button class="btn sm" id="sPkg" data-admin title="이 구간을 증거 패키지로 보존(녹화·1초 사진이 지워지지 않음)하고 기한 있는 공유 링크를 만들 수 있게">증거로 보존</button>
-        <button class="btn sm" id="sScan" data-admin title="지금 재생 위치부터 90초를 3D로 복원: 세워 둔 차, 기둥 번호, 지나온 길">3D 복원</button>
-        <button class="btn sm" id="sFollow" aria-pressed="true">지도 따라가기</button>
-        <button class="btn sm" id="sShot" title="지금 화면을 시각·속도·위치와 함께 사진으로 저장 (S)">화면 저장</button>
         <button class="btn sm" id="sPrevT" title="이전 주행">◀ 이전 주행</button><button class="btn sm" id="sNextT" title="다음 주행">다음 주행 ▶</button>
-        <button class="btn sm" id="sHelp" title="단축키 (?)">?</button>
+        <details class="ovf"><summary class="btn sm">저장·도구</summary><div><button class="mi" id="sKeep" aria-pressed="false" title="이 구간 서버 녹화를 보존 기간이 지나도 남김">보관</button>
+        <button class="mi" id="sExport" title="이 구간 서버 녹화를 MP4 한 파일로(최대 30분)"><i data-ic="download"></i>내보내기</button>
+        <button class="mi" id="sIns" title="보험사·경찰 제출용: 전방 + 후방(작은 창) 한 편, 시각·속도·좌표 글자, 다른 차 번호판 가림(최대 10분)">제출용 영상</button>
+        <button class="mi" id="sPkg" data-admin title="이 구간을 증거 패키지로 보존(녹화·1초 사진이 지워지지 않음)하고 기한 있는 공유 링크를 만들 수 있게">증거로 보존</button>
+        <button class="mi" id="sScan" data-admin title="지금 재생 위치부터 90초를 3D로 복원: 세워 둔 차, 기둥 번호, 지나온 길">3D 복원</button>
+        <button class="mi" id="sFollow" aria-pressed="true">지도 따라가기</button>
+        <button class="mi" id="sShot" title="지금 화면을 시각·속도·위치와 함께 사진으로 저장 (S)">화면 저장</button>
+        <button class="mi" id="sHelp" title="단축키 (?)">단축키 보기</button></div></details>
       </div>
       <button class="btn icon" id="sClose" aria-label="닫기 (Esc)"><i data-ic="x"></i></button>
     </div>
@@ -1374,6 +1452,7 @@ const P = {
   scan:'<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><rect x="7" y="9.5" width="10" height="5" rx="1"/>',
   film:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>',
   bell:'<path d="M6 8a6 6 0 1112 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 003.4 0"/>',
+  dots:'<circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/>',
   sliders:'<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
   cam:'<rect x="2" y="7" width="14" height="10" rx="2"/><path d="M16 11l6-3v8l-6-3"/>',
   video:'<rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3"/>',
@@ -1483,6 +1562,21 @@ const pill = (id, cls, text, short) => {
 // ---------- 탭 ----------
 let tab = 'live';
 const TABS = ['live', 'trips', 'clips', 'plates', 'alerts', 'settings'];
+/** 탭 안의 하위 화면(주행·리포트·차계부 …) */
+function pane(of, id) {
+  document.querySelectorAll(`.subnav[data-of="${of}"] [data-pane]`).forEach((b) => b.setAttribute('aria-selected', String(b.dataset.pane === id)));
+  document.querySelectorAll(`.pane[data-in="${of}"]`).forEach((p) => p.classList.toggle('on', p.dataset.id === id));
+  if (of === 'trips' && id === 'list') setTimeout(() => tripMap && tripMap.invalidateSize(), 30);
+}
+document.querySelectorAll('.subnav').forEach((n) => {
+  n.onclick = (e) => { const b = e.target.closest('[data-pane]'); if (b) { pane(n.dataset.of, b.dataset.pane); window.scrollTo(0, 0); } };
+  n.onkeydown = (e) => { const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0; if (!d) return; const l = [...n.children], i = (l.indexOf(document.activeElement) + d + l.length) % l.length; l[i].focus(); l[i].click(); };
+});
+const wideHdr = matchMedia('(min-width:861px)');   // PC에서는 테마·로그아웃을 늘 보인다
+/** 접힌 메뉴(⋯)는 바깥을 누르거나 고르면 닫힌다 */
+document.addEventListener('click', (e) => { document.querySelectorAll('details.ovf[open]').forEach((d) => { if (wideHdr.matches && d.classList.contains('hmore')) return; if (!d.contains(e.target) || (e.target.closest('button, a, [role=button]') && !e.target.closest('summary') && d.id !== 'plMore')) d.open = false; }); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.querySelectorAll('details.ovf[open]').forEach((d) => { if (!(wideHdr.matches && d.classList.contains('hmore'))) d.open = false; }); });
+const syncHdr = () => { document.querySelector('.hmore').open = wideHdr.matches; }; (wideHdr.addEventListener ? wideHdr.addEventListener('change', syncHdr) : wideHdr.addListener(syncHdr)); syncHdr();
 function show(t) {
   if (!TABS.includes(t)) t = 'live';
   tab = t;
@@ -1568,7 +1662,7 @@ function renderLive() {
   node('plPhone', st.online ? 'ok' : 'bad', st.online ? '중계 중' : '오프라인');
   node('plSrv', st.sse === 'ok' ? 'ok' : st.sse === 'retry' ? 'bad' : '', st.sse === 'ok' ? '실시간' : st.sse === 'retry' ? '재연결 중' : '연결 중');
   $('plL1').className = 'pl' + (st.camOnline && st.online ? ' ok' : '');
-  $('speed').classList.toggle('stale', !fresh);
+  $('speed').classList.toggle('stale', !fresh); $('tab-live').classList.toggle('parked', !moving); $('tab-live').classList.toggle('allok', !!(st.online && st.camOnline && st.sse === 'ok'));
   $('plL2').className = 'pl' + (st.online && st.sse === 'ok' ? ' ok' : '');
   const gi = $('gpsInfo');
   gi.className = 'mt-v ' + (camFix || phFix ? 'ok' : 'warn');
@@ -1584,8 +1678,7 @@ function renderCar() {
   const c = st.car; if (!c || c.lat == null) { $('car').innerHTML = '<span>위치 기록 없음</span><span></span>'; return; }
   $('car').innerHTML = kv([
     ['상태', c.parkedAt ? `주차 (${ago(c.parkedAt)})` : c.moving ? '주행 중' : '정차'],
-    ['마지막 위치', `${(+c.lat).toFixed(6)}, ${(+c.lon).toFixed(6)}`],
-    ['기록 시각', KST(c.ts, true)],
+    ['마지막 기록', KST(c.ts, true)],
   ]);
   $('carAge').textContent = ago(c.ts);
   $('carKakao').href = `https://map.kakao.com/link/to/${encodeURIComponent('내 차')},${+c.lat},${+c.lon}`;
@@ -1804,6 +1897,7 @@ function syncLiveUi() {
   $('vLabel').textContent = CAMNAME[live.src];
   $('vover').hidden = live.on; $('vLive').hidden = !(live.on && live.playing);   // LIVE는 화면이 실제로 나올 때만
   $('vwait').hidden = !live.on || live.playing;
+  $('liveBtn').hidden = live.on; $('liveStop').hidden = !live.on; $('liveFlip').hidden = live.src !== 'cam2'; $('liveFs').hidden = !live.on;
 }
 function liveSay(t) { $('vwaitTxt').textContent = t; $('liveMsg').textContent = live.playing ? t : ''; }
 /** 영상이 안 나오면 이유를 물어보고, 될 때까지 다시 붙는다(점점 천천히, 최대 15초 간격) */
@@ -1890,8 +1984,8 @@ document.querySelectorAll('[data-feat]').forEach((b) => b.onclick = async () => 
 $('snapPersons').onclick = () => { snapPersonsOnly = !snapPersonsOnly; $('snapPersons').setAttribute('aria-pressed', String(snapPersonsOnly)); renderSnaps(); };
 function renderFeat() {
   const f = st.feat; const box = $('featState'); if (!box) return;
-  if (!f) { box.innerHTML = '<span class="fchip">폰이 아직 기능 상태를 보내지 않았습니다</span>'; return; }
-  const chip = (t, cls = '') => `<span class="fchip ${cls}">${esc(t)}</span>`;
+  if (!f) { box.innerHTML = '<span class="fst">폰이 아직 기능 상태를 보내지 않았습니다</span>'; return; }
+  const chip = (t, cls = '') => `<span class="fst ${cls}">${esc(t)}</span>`;
   const tp = Array.isArray(f.tpms) && f.tpms.length ? f.tpms.map((x) => `${x.pos.toUpperCase()} ${x.press ?? '-'}kPa`).join(' · ') : 'TPMS 센서 없음';
   box.innerHTML = [
     chip(f.parked ? '주차 중' : '주행/대기', f.parked ? 'on' : ''),
@@ -1987,7 +2081,7 @@ function renderPark() {
     a.hidden = false; a.href = url; $('parkPhoto').src = url; $('parkPhoto').title = '주차 사진 ' + KST(sp.ts, true);
   } else a.hidden = true;
   const car = st.car, pc = st.parkCur;
-  $('parkNav').innerHTML = car?.lat != null ? `${pc?.from ? `<span class="mut">주차한 지 ${dur(Math.floor(Date.now() / 1000) - pc.from)}</span> · ` : ''}<a href="https://map.kakao.com/link/to/내 차,${car.lat},${car.lon}" target="_blank" rel="noopener">카카오맵 길찾기</a> · <a href="https://www.google.com/maps/dir/?api=1&destination=${car.lat},${car.lon}&travelmode=walking" target="_blank" rel="noopener">구글 걸어서</a>` : '';
+  $('parkNav').innerHTML = pc?.from ? `주차한 지 ${dur(Math.floor(Date.now() / 1000) - pc.from)}` : '';
   if (document.activeElement !== $('parkNote')) $('parkNote').value = sp?.note || '';
   $('parkTimerTxt').textContent = t ? `알림 ${hhmm(t.due)} (${Math.max(0, Math.round((t.due - Date.now() / 1000) / 60))}분 남음)` : '주차 타이머';
   $('parkTimerOff').hidden = !t;
@@ -2178,7 +2272,7 @@ let MT = [];
 async function loadMaint() {
   MT = await api('/api/maint'); if (!Array.isArray(MT)) return;
   const left = (x) => [x.kmLeft != null ? (x.kmLeft <= 0 ? `${(-x.kmLeft).toLocaleString()}km 지남` : `${x.kmLeft.toLocaleString()}km 남음`) : null, x.daysLeft != null ? (x.daysLeft <= 0 ? `${-x.daysLeft}일 지남` : `${x.daysLeft}일 남음`) : null].filter(Boolean).join(' · ');
-  $('mtList').innerHTML = MT.map((x) => `<div class="mt"><b>${esc(x.name)} <small class="mut">${[x.km ? x.km.toLocaleString() + 'km' : '', x.days ? x.days + '일' : ''].filter(Boolean).join(' / ')}마다</small></b><span class="${x.due ? 'due' : x.soon ? 'soon' : 'mut'}">${left(x)}</span>${ROLE === 'admin' ? `<button class="btn sm" data-mdone="${esc(x.id)}">했음</button>` : ''}</div>`).join('') || '<span class="mut">항목 없음</span>';
+  $('mtList').innerHTML = MT.map((x) => `<div class="mtn"><b>${esc(x.name)} <small class="mut">${[x.km ? x.km.toLocaleString() + 'km' : '', x.days ? x.days + '일' : ''].filter(Boolean).join(' / ')}마다</small></b><span class="${x.due ? 'due' : x.soon ? 'soon' : 'mut'}">${left(x)}</span>${ROLE === 'admin' ? `<button class="btn sm" data-mdone="${esc(x.id)}">했음</button>` : ''}</div>`).join('') || '<span class="mut">항목 없음</span>';
   $('mtList').querySelectorAll('[data-mdone]').forEach((b) => b.onclick = async () => { await api(`/api/maint/${encodeURIComponent(b.dataset.mdone)}/done`, { method:'POST' }); loadMaint(); });
 }
 $('mtEdit').onclick = async () => {
@@ -2315,7 +2409,7 @@ function addLivePlates(list, fresh) {
   $('livePlateRow').querySelectorAll('[data-t]').forEach((b) => b.onclick = () => { const t = +b.dataset.t; openSim({ from:t - 90, to:t + 90, at:t - 4 }, `번호판 앞뒤 · ${KST(t, true)}`); });
 }
 api('/api/plates?limit=12&from=' + (Math.floor(Date.now() / 1000) - 86400)).then((l) => Array.isArray(l) && addLivePlates(l, false)).catch(() => {});
-let plGroup = false, plTimer = 0, plFuzzy = false, plFreq = false, plWeak = false;
+let plGroup = store.get('dp.plGroup') !== '0', plTimer = 0, plFuzzy = false, plFreq = false, plWeak = false;
 const plDays = () => +$('plRange').value;
 async function loadPlates() {
   const q = $('plQ').value.trim(), d = plDays();
@@ -2328,11 +2422,16 @@ async function loadPlates() {
   if (!Array.isArray(rows)) { $('plList').innerHTML = `<div class="mut">${esc(rows?.error || '불러오지 못했습니다')}</div>`; return; }
   if (!rows.length) { $('plList').innerHTML = `<div class="empty mut">${q ? '찾는 번호판이 없습니다' : '아직 인식한 번호판이 없습니다. 서버 녹화가 켜져 있고 폰이 대시캠에 붙어 있으면 1~2분 뒤부터 쌓입니다.'}</div>`; return; }
   const place = (r) => r.lat != null ? `<a href="https://www.openstreetmap.org/?mlat=${r.lat}&mlon=${r.lon}#map=17/${r.lat}/${r.lon}" target="_blank" rel="noopener">지도</a>` : '';
-  $('plList').innerHTML = plGroup
-    ? rows.map((r) => `<div class="plc"><div class="pshot" data-zoom="${+r.id}"><img src="/plates-img/${+r.id}.jpg" alt="" loading="lazy"></div><div class="pbody"><div class="pnum">${esc(r.plate)}</div>${r.note ? `<div class="pnote">📝 ${esc(r.note)}</div>` : ''}<div class="pmeta">${r.days ? `${+r.days}일에 걸쳐 ` : ''}${+r.times}번 · 처음 ${esc(KST(r.first, true))} · 마지막 ${esc(KST(r.last, true))}</div><div class="pact"><button class="btn sm" data-q="${esc(r.plate)}">기록 보기</button>${ROLE === 'admin' ? `<button class="btn sm" data-note="${esc(r.plate)}" data-cur="${esc(r.note || '')}">메모</button>` : ''}</div></div></div>`).join('')
-    : rows.map((r) => r.ok === 0 ? `<div class="plc"><div class="pshot" data-zoom="${+r.id}"><img src="/plates-img/${+r.id}.jpg" alt="" loading="lazy"></div><div class="pbody"><div class="pnum guess">못 읽음</div><div class="pmeta">${esc(KST(r.ts, true))} · ${r.side === 'rear' ? '후방' : '전방'} · 화면이 흐려 번호를 확인하지 못했습니다. 대시캠에 붙어 있으면 4K 원본을 받아 확인합니다. ${place(r)}</div><div class="pact"><button class="btn sm pri" data-sim="${+r.ts}">그때 영상</button><button class="btn sm" data-zoom="${+r.id}">장면</button>${ROLE === 'admin' ? `<button class="btn sm" data-reread="${+r.id}">원본으로 읽기</button><button class="btn sm" data-del="${+r.id}">지우기</button>` : ''}</div></div></div>` : `<div class="plc"><div class="pshot" data-zoom="${+r.id}"><img src="/plates-img/${+r.id}.jpg" alt="" loading="lazy"></div><div class="pbody"><div class="pnum${r.src !== 'orig' && r.conf < 0.5 ? ' guess' : ''}">${esc(r.plate)}${r.src !== 'orig' && r.conf < 0.5 ? '<small> 추정</small>' : ''}</div>${/^라이브 /.test(r.raw || '') ? `<div class="pmeta">${esc(r.raw.replace('→ 원본', '→ 4K 원본으로 고침'))}</div>` : ''}${r.note ? `<div class="pnote">📝 ${esc(r.note)}</div>` : ''}
-        <div class="pmeta">${esc(KST(r.ts, true))} · ${r.side === 'rear' ? '후방' : '전방'} · ${+r.n}장에서 읽음 · <span class="${r.conf < 0.5 ? 'low' : ''}">확신 ${Math.round(r.conf * 100)}%</span> ${place(r)}${r.src === 'orig' ? ` · <b class="orig" title="${esc(r.raw || '')}">4K 원본 확인</b>` : ''}</div>
-        <div class="pact"><button class="btn sm pri" data-sim="${+r.ts}">그때 영상</button><button class="btn sm" data-zoom="${+r.id}">장면</button>${ROLE === 'admin' && r.src !== 'orig' ? `<button class="btn sm" data-reread="${+r.id}" title="폰이 대시캠에서 그 시각 4K 원본을 받아 올리면 그걸로 다시 읽어 고칩니다">원본으로 다시 읽기</button>` : ''}${ROLE === 'admin' ? `<button class="btn sm" data-del="${+r.id}" aria-label="잘못 읽은 것 지우기">지우기</button>` : ''}</div></div></div>`).join('');
+  const adm = ROLE === 'admin', shot = (r) => `<div class="pshot" data-zoom="${+r.id}"><img src="/plates-img/${+r.id}.jpg" alt="" loading="lazy"></div>`, ovf = (h) => (h ? `<details class="ovf"><summary class="btn sm icon" aria-label="더 보기">${ic('dots')}</summary><div>${h}</div></details>` : '');
+  const note = (r) => (adm ? `<button data-note="${esc(r.plate)}" data-cur="${esc(r.note || '')}">메모</button>` : ''), side = (r) => (r.side === 'rear' ? '후방' : '전방');
+  const card = (r, num, meta, act) => `<div class="plc">${shot(r)}<div class="pbody"><div class="pnum${/못 읽음|추정/.test(num) ? ' guess' : ''}">${num}</div>${r.note ? `<div class="pnote">${esc(r.note)}</div>` : ''}<div class="pmeta">${meta}</div></div><div class="pact">${act}</div></div>`;
+  $('plList').innerHTML = rows.map((r) => {
+    if (plGroup) return card(r, esc(r.plate), `${r.days ? `${+r.days}일에 걸쳐 ` : ''}${+r.times}번 · 마지막 ${esc(KST(r.last, true))}`, `<button class="btn sm" data-q="${esc(r.plate)}">기록</button>${ovf(`<button data-sim="${+r.last}">마지막으로 본 영상</button><button data-zoom="${+r.id}">장면 사진</button>${note(r)}`)}`);
+    const weak = r.ok === 0, guess = !weak && r.src !== 'orig' && r.conf < 0.5, orig = r.src === 'orig';
+    return card(r, weak ? '못 읽음' : `${esc(r.plate)}${guess ? '<small> 추정</small>' : ''}`, `${esc(KST(r.ts, true))} · ${side(r)}${orig ? ` · <b class="orig" title="${esc(r.raw || '')}">4K 원본 확인</b>` : weak ? ' · 화면이 흐림' : guess ? ` · <span class="low">확신 ${Math.round(r.conf * 100)}%</span>` : ''} ${place(r)}`,
+      `<button class="btn sm" data-sim="${+r.ts}">영상</button>${ovf(`<button data-zoom="${+r.id}">장면 사진</button>${adm && !orig ? `<button data-reread="${+r.id}" title="폰이 대시캠에서 그 시각 4K 원본을 받아 올리면 그걸로 다시 읽어 고칩니다">원본으로 다시 읽기</button>` : ''}${weak ? '' : note(r)}${adm ? `<button class="danger" data-del="${+r.id}">이 기록 지우기</button>` : ''}`)}`);
+  }).join('');
+  $('plList').querySelectorAll('.pshot img').forEach((im) => { im.onerror = () => im.parentNode.classList.add('none'); });
   plGroup = wasGroup;
   $('plList').querySelectorAll('[data-note]').forEach((b) => b.onclick = async () => {
     const v = prompt(`${b.dataset.note} 메모(비우면 지움) — 예: 옆집, 같은 주차장`, b.dataset.cur || ''); if (v === null) return;
@@ -2364,7 +2463,8 @@ $('plReread').onclick = async () => {
 $('plWeak').onclick = () => { plWeak = !plWeak; $('plWeak').setAttribute('aria-pressed', String(plWeak)); loadPlates(); };
 $('plFreq').onclick = () => { plFreq = !plFreq; $('plFreq').setAttribute('aria-pressed', String(plFreq)); loadPlates(); };
 $('plFuzzy').onclick = () => { plFuzzy = !plFuzzy; $('plFuzzy').setAttribute('aria-pressed', String(plFuzzy)); loadPlates(); };
-$('plGroup').onclick = () => { plGroup = !plGroup; $('plGroup').setAttribute('aria-pressed', String(plGroup)); loadPlates(); };
+$('plGroup').setAttribute('aria-pressed', String(plGroup));
+$('plGroup').onclick = () => { plGroup = !plGroup; store.set('dp.plGroup', plGroup ? '1' : '0'); $('plGroup').setAttribute('aria-pressed', String(plGroup)); loadPlates(); };
 document.addEventListener('click', async (e) => {
   if (e.target?.id !== 'aiTest') return;
   $('aiTestMsg').textContent = '시험 중…';
@@ -2442,7 +2542,7 @@ $('bleApply').onclick = () => bleLearn(true);
 
 async function loadRecStat() {
   const [st, pl, du, ch, sc, gp] = await Promise.all([api('/api/vision/status').catch(() => null), api('/api/pipeline').catch(() => null), api('/api/datausage?days=31').catch(() => null), api('/api/camhealth').catch(() => null), api('/api/selfcheck').catch(() => null), api('/api/gaps').catch(() => null)]); if (!st || !st.recs) return;
-  const plHtml = pl?.stages ? `<div class="pipe">${pl.stages.map((s) => `<div class="pst ${s.ok === null ? 'na' : s.ok ? 'ok' : 'bad'}" title="${esc(s.detail)}"><b>${s.ok === null ? '–' : s.ok ? '✓' : '!'}</b>${esc(s.label)}<small>${esc(s.detail)}</small></div>`).join('')}</div>` : '';
+  const plHtml = pl?.stages ? `<div class="pstg">${pl.stages.map((s) => `<div class="pst ${s.ok === null ? 'na' : s.ok ? 'ok' : 'bad'}" title="${esc(s.detail)}"><b>${s.ok === null ? '–' : s.ok ? '✓' : '!'}</b>${esc(s.label)}<small>${esc(s.detail)}</small></div>`).join('')}</div>` : '';
   const gb = (b) => (b / 1e9).toFixed(1) + 'GB';
   const kv = (k, v) => `<div class="kv"><span class="mut">${k}</span><b>${v}</b></div>`;
   $('recStat').innerHTML = plHtml + (st.why?.length ? `<div class="kv"><span class="mut">확인할 것</span><b style="color:#f59e0b">${st.why.map(esc).join('<br>')}</b></div>` : kv('상태', '<span style="color:#22c55e">정상</span>'))
@@ -3235,12 +3335,12 @@ $('alertQ').oninput = () => { alertQ = $('alertQ').value.trim(); renderAlerts();
 $('alertTypes').onclick = (e) => { const b = e.target.closest('[data-t]'); if (!b) return; alertType = b.dataset.t; renderAlerts(); };
 async function loadAlerts() {
   loadAlertMutes().catch(() => {});
-  alertsCache = await api('/api/alerts?limit=500'); alertsLoaded = true;
+  alertsCache = await api('/api/alerts?limit=500'); if (Array.isArray(alertsCache)) alertsCache.sort((x, y) => y.ts - x.ts || y.id - x.id); alertsLoaded = true;
   recount(); renderAlerts();
 }
 const AL_IC = { critical:'oct', warn:'tri', info:'info' };
 const dayHead = (d) => { const l = dayLabel(d); return l === '오늘' || l === '어제' ? `${l} · ${+d.slice(5, 7)}월 ${+d.slice(8, 10)}일` : `${+d.slice(5, 7)}월 ${+d.slice(8, 10)}일 ${l.slice(-3)}`; };
-const AL_TYPE = { tesla:'테슬라', impact:'충격', parkimpact:'주차 충격', parkscene:'주차 중 움직임', follow:'따라오는 차', geofence:'장소', battery:'배터리', dvr:'블랙박스', camhealth:'카메라 상태', recgap:'녹화 끊김', pipeline:'서버', login:'로그인', maint:'점검', monthly:'월간', weekly:'주간', rest:'휴식', data:'데이터', plate:'번호판', sos:'SOS', test:'테스트' };
+const AL_TYPE = { tesla:'테슬라', impact:'충격', parkimpact:'주차 충격', parkscene:'주차 중 움직임', follow:'따라오는 차', geofence:'장소', battery:'배터리', dvr:'블랙박스', camhealth:'카메라 상태', recgap:'녹화 끊김', pipeline:'서버', login:'로그인', maint:'점검', monthly:'월간', weekly:'주간', rest:'휴식', data:'데이터', plate:'번호판', sos:'SOS', test:'테스트', person:'사람 감지', phone:'폰', disk:'저장 공간', sd:'SD 카드', backup:'백업', worker:'인식 작업자', vehicle:'차', timelapse:'타임랩스', tier:'외부 저장', scan:'3D 복원', preserve:'지금 보존', parktimer:'주차 타이머', parksum:'주차 요약', park:'주차', motion:'움직임', live:'라이브', job:'작업', highlight:'하이라이트', drive:'주행', daily:'하루 요약', crash:'앱 오류', camcfg:'대시캠 설정', fcw:'앞차 추돌 경고', speed:'속도' };
 let alertType = '', alertQ = '', alertOpen = new Set(), alertMutes = {};
 const alKey = (a) => a.type + '|' + String(a.title).replace(/\d+(\.\d+)?/g, '#');
 async function loadAlertMutes() {
@@ -3265,7 +3365,7 @@ function renderAlerts() {
     return `<button class="al${unread ? ' unread' : ''}" data-id="${+a.id}" data-ids="${[a.id, ...(a.more || []).map((x) => x.id)].join(',')}" data-ts="${+a.ts}" data-clip="${esc(a.clip || '')}" data-lat="${fin(a.lat) ? +a.lat : ''}" data-lon="${fin(a.lon) ? +a.lon : ''}">
       <span class="al-ic ${lv}" title="${LEVEL[lv]}">${ic(AL_IC[lv])}</span>
       <span class="al-b"><b>${esc(a.title)}${n ? `<span class="al-n" title="30분 안 같은 알림">×${n + 1}</span>` : ''}</b>${a.detail ? `<span class="mut">${esc(a.detail)}</span>` : ''}
-        <span class="al-acts"><span class="btn sm" data-sim="${+a.ts}" role="button">${ic('play')}그때 영상</span>${n ? `<span class="btn sm" data-exp="${+a.id}" role="button">${open ? '접기' : `${n}개 더`}</span>` : ''}${ROLE === 'admin' && a.level !== 'critical' ? `<span class="btn sm" data-mute="${esc(a.type)}" role="button" title="이 종류 알림을 폰·채팅으로 보내지 않음(기록은 남음)">이 종류 끄기</span>` : ''}</span></span>
+        <span class="al-acts"><span class="btn sm" data-sim="${+a.ts}" role="button">${ic('play')}그때 영상</span>${n ? `<span class="btn sm" data-exp="${+a.id}" role="button">${open ? '접기' : `${n}개 더`}</span>` : ''}${ROLE === 'admin' && a.level !== 'critical' ? `<span class="btn sm" data-mute="${esc(a.type)}" role="button" title="이 종류 알림을 폰·채팅으로 보내지 않음(기록은 남음)">알림 끄기</span>` : ''}</span></span>
       <span class="al-r"><span>${n ? `${hhmm(a.more[n - 1].ts)}~` : ''}${hhmm(a.ts)}</span>${a.clip ? `<span class="go">${ic('play')}클립</span>` : fin(a.lat) ? `<span class="go">${ic('pin')}위치</span>` : ''}</span></button>${open ? `<div class="al-sub">${a.more.map((x) => `<button class="al${isRead(x) ? '' : ' unread'}" data-id="${+x.id}" data-ids="${+x.id}" data-ts="${+x.ts}" data-clip="${esc(x.clip || '')}" data-lat="${fin(x.lat) ? +x.lat : ''}" data-lon="${fin(x.lon) ? +x.lon : ''}"><span class="al-b"><b>${esc(x.title)}</b>${x.detail ? `<span class="mut">${esc(x.detail)}</span>` : ''}</span><span class="al-r"><span>${hhmm(x.ts)}</span></span></button>`).join('')}</div>` : ''}`;
   }).join('')}</div></div>`).join('') || `<div class="empty">${ic('bell')}<b>알림이 없습니다</b><span>충격·주차 이벤트, 지오펜스, 배터리 경고가 여기에 모입니다.</span></div>`;
 }
@@ -3682,8 +3782,17 @@ $('pwSave').onclick = async () => {
 };
 
 // 관리: 왼쪽 메뉴(데스크톱) / 아코디언(모바일)
+const AS_GROUP = [['연결', ['as-pair', 'as-net', 'secBle', 'secTesla', 'secExt', 'secLive']], ['녹화·분석', ['secRec', 'secScan', 'secRetain']], ['알림·주행', ['secAlert', 'as-fence', 'secRoad', 'secLogbook', 'secMap']], ['폰·대시캠', ['secPhone', 'secFeat', 'as-camcfg', 'as-verify', 'as-diag']], ['계정·보안', ['as-acct', 'as-family', 'secEnt', 'as-cars']], ['서버', ['cSys', 'as-ops']]];
+{ const box = $('adminBody'), all = [...box.querySelectorAll(':scope > .as')], put = (n, l) => { if (!l.length) return; const h = document.createElement('h3'); h.className = 'asg'; h.textContent = n; box.append(h, ...l); l[l.length - 1].classList.add('last'); }; for (const [n, ids] of AS_GROUP) put(n, ids.map((x) => $(x)).filter(Boolean)); put('기타', all.filter((x) => !AS_GROUP.some(([, ids]) => ids.includes(x.id)))); }
 const sections = [...document.querySelectorAll('#adminBody > .as')];
-$('anav').innerHTML = sections.map((s) => `<button data-go="${s.id}">${ic(s.dataset.ic)}${esc(s.dataset.nav)}</button>`).join('');
+$('anav').innerHTML = [...$('adminBody').children].map((s) => (s.tagName === 'H3' ? `<h3>${esc(s.textContent)}</h3>` : `<button data-go="${s.id}">${ic(s.dataset.ic)}${esc(s.dataset.nav)}</button>`)).join('');
+/** 관리 항목 하나 열기: PC는 그 항목만 보이고, 폰은 펼친 뒤 그 자리로 간다 */
+function openSec(id, scroll = true) {
+  const s = $(id); if (!s) return; sections.forEach((x) => x.classList.toggle('cur', x === s)); document.querySelectorAll('#anav button').forEach((b) => b.classList.toggle('on', b.dataset.go === id));
+  if (narrow.matches) { s.classList.add('open'); s.querySelector('.as-h').setAttribute('aria-expanded', 'true'); if (scroll) s.scrollIntoView({ block:'start' }); } else { store.set('dp.sec', id); if (scroll) window.scrollTo(0, 0); }
+  if (id === 'as-fence') setTimeout(() => fenceMap && fenceMap.invalidateSize(), 30);
+}
+$('asQ2').oninput = () => { const q = $('asQ2').value.trim().toLowerCase(); let h = null, n = 0; for (const x of $('adminBody').children) { if (x.tagName === 'H3') { if (h) h.hidden = !n; h = x; n = 0; continue; } const ok = !q || (x.dataset.nav + ' ' + x.querySelector('.as-t').textContent + ' ' + [...x.querySelectorAll('.f label, .sub-h')].map((l) => l.textContent).join(' ')).toLowerCase().includes(q); x.classList.toggle('miss', !ok); if (ok) n++; } if (h) h.hidden = !n; };
 const narrow = window.matchMedia('(max-width:1020px)');
 // ======================= 빠른 이동(Ctrl+K · /) =======================
 const CMDK_TABS = [['live', '실시간'], ['trips', '주행 기록'], ['clips', '클립'], ['plates', '인식(번호판·장면)'], ['alerts', '알림'], ['settings', '관리']];
@@ -3700,13 +3809,13 @@ function dayOf(q) {
 async function cmdkRender(q) {
   const seq = ++cmdkSeq, qq = q.trim(), lo = qq.toLowerCase(), items = [];
   const day = dayOf(qq);
-  if (day) items.push({ t:`${day} 주행 기록 보기`, s:'날짜', go:() => { show('trips'); curDay = day; loadTrips(); } });
+  if (day) items.push({ t:`${day} 주행 기록 보기`, s:'날짜', go:() => { show('trips'); pane('trips', 'list'); curDay = day; loadTrips(); } });
   for (const [id, n] of CMDK_TABS) if (!qq || n.includes(qq)) items.push({ t:n, s:'화면', go:() => show(id) });
-  const acts = [['지금 보존(앞 2분·뒤 30초)', () => { show('live'); $('saveNow').click(); }], ['하이라이트·타임랩스', () => { show('plates'); }], ['위험 구간 지도', () => { show('trips'); setTimeout(() => $('dgBtn').click(), 600); }],
-    ['자주 다니는 길', () => { show('trips'); setTimeout(() => $('rtList').scrollIntoView({ block:'center' }), 600); }], ['월간 리포트', () => { show('trips'); setTimeout(() => $('monRep').scrollIntoView({ block:'center' }), 600); }],
+  const acts = [['지금 보존(앞 2분·뒤 30초)', () => { show('live'); $('saveNow').click(); }], ['하이라이트·타임랩스', () => { show('clips'); pane('clips', 'day'); }], ['정기 점검·운행기록부', () => { show('trips'); pane('trips', 'book'); }], ['로그아웃', () => { location.href = '/logout'; }], ['위험 구간 지도', () => { show('trips'); pane('trips', 'list'); setTimeout(() => $('dgBtn').click(), 600); }],
+    ['자주 다니는 길', () => { show('trips'); pane('trips', 'report'); setTimeout(() => $('rtList').scrollIntoView({ block:'center' }), 600); }], ['월간 리포트', () => { show('trips'); pane('trips', 'report'); setTimeout(() => $('monRep').scrollIntoView({ block:'center' }), 600); }],
     ['모든 알림 읽음', () => $('alertReadAll').click()], ['테마 바꾸기', () => $('themeBtn').click()]];
   for (const [n, f] of acts) if (qq && n.includes(qq)) items.push({ t:n, s:'기능', go:f });
-  if (ROLE === 'admin') for (const sec of document.querySelectorAll('#tab-settings [data-nav]')) { const n = sec.dataset.nav; if (qq && n.includes(qq)) items.push({ t:'관리 · ' + n, s:'설정', go:() => { show('settings'); sec.classList.add('open'); sec.scrollIntoView({ block:'start' }); } }); }
+  if (ROLE === 'admin') for (const sec of document.querySelectorAll('#tab-settings [data-nav]')) { const n = sec.dataset.nav; if (qq && n.includes(qq)) items.push({ t:'관리 · ' + n, s:'설정', go:() => { show('settings'); openSec(sec.id); } }); }
   cmdkItems = items; cmdkIx = 0; cmdkPaint();
   // 번호판(숫자 2개 이상 또는 한글+숫자)
   if (/\d{2}/.test(qq) || /[가-힣]\d/.test(qq)) {
@@ -3734,24 +3843,17 @@ document.addEventListener('keydown', (e) => {
   if ((e.key === 'k' || e.key === 'K') && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $('cmdk').classList.contains('on') ? cmdkClose() : cmdkOpen(); }
   else if (e.key === '/' && !/INPUT|SELECT|TEXTAREA/.test(e.target.tagName) && !$('sim').classList.contains('on')) { e.preventDefault(); cmdkOpen(); }
 });
-$('anav').onclick = (e) => { const b = e.target.closest('[data-go]'); if (!b) return; const s = $(b.dataset.go); s.classList.add('open'); s.scrollIntoView({ behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block:'start' }); };
+$('anav').onclick = (e) => { const b = e.target.closest('[data-go]'); if (!b) return; openSec(b.dataset.go); };
 sections.forEach((s) => s.querySelector('.as-h').addEventListener('click', () => {
   if (!narrow.matches) return;
-  const open = !s.classList.contains('open'); s.classList.toggle('open', open); s.querySelector('.as-h').setAttribute('aria-expanded', String(open));
+  const open = !s.classList.contains('open'); if (open) s.classList.add('cur'); s.classList.toggle('open', open); s.querySelector('.as-h').setAttribute('aria-expanded', String(open));
   if (open && s.id === 'as-fence') setTimeout(() => fenceMap && fenceMap.invalidateSize(), 30);
 }));
 const syncAccordion = () => sections.forEach((s) => s.querySelector('.as-h').setAttribute('aria-expanded', String(!narrow.matches || s.classList.contains('open'))));
 (narrow.addEventListener ? narrow.addEventListener('change', () => { syncAccordion(); setTimeout(() => fenceMap && fenceMap.invalidateSize(), 30); }) : narrow.addListener(syncAccordion));
 syncAccordion();
-if ('IntersectionObserver' in window) {
-  const vis = new Map();
-  const io = new IntersectionObserver((es) => {
-    es.forEach((x) => vis.set(x.target.id, x.isIntersecting ? x.boundingClientRect.top : null));
-    const top = sections.find((s) => vis.get(s.id) != null);
-    if (top) document.querySelectorAll('#anav button').forEach((b) => b.classList.toggle('on', b.dataset.go === top.id));
-  }, { rootMargin:'-80px 0px -55% 0px' });
-  sections.forEach((s) => io.observe(s));
-}
+openSec($(store.get('dp.sec') || '')?.classList.contains('as') ? store.get('dp.sec') : 'as-pair', false);
+if (narrow.matches) $('as-pair').classList.remove('open'), syncAccordion();
 
 const TUN = { none:['연결 안 됨', ''], login_wait:['로그인 대기', 'warn'], connecting:['연결 중', 'warn'], running:['확인 필요', 'warn'], connected:['연결됨', 'ok'], error:['오류', 'bad'] };
 async function loadSystem(fast) {
@@ -4024,7 +4126,7 @@ function tsStreamHtml(t) {
     ${s.note ? `<div class="ts-err">${esc(s.note)}</div>` : ''}${s.on && s.refused && !s.ever ? `<p class="note">거절된 접속 ${ago(s.refused.at)}: ${esc(s.refused.msg)}</p>` : ''}
     ${s.on ? `<div class="row" style="margin-top:10px">${s.paired ? '' : `<a class="btn pri" href="${esc(s.keyUrl)}" target="_blank" rel="noopener">차에 앱 키 넣기</a>`}<button class="btn" id="tsStChk">상태 확인</button></div>` : ''}<div class="mut" id="tsStMsg" aria-live="polite" style="font-size:13px;margin-top:6px"></div></div>`;
 }
-function tsOpenSetup() { show('settings'); const c = $('secTesla'); c.classList.add('open'); c.querySelector('.as-h').setAttribute('aria-expanded', 'true'); setTimeout(() => c.scrollIntoView({ block:'start' }), 80); }
+function tsOpenSetup() { show('settings'); setTimeout(() => openSec('secTesla'), 80); }
 function renderTsSetup() {
   const box = $('tsSetup'), t = TS; if (!box || !t || box.contains(document.activeElement) && /INPUT/.test(document.activeElement.tagName)) return;
   const u = t.use, c = t.cfg, app = `<div class="row"><input id="tsId" placeholder="Client ID" aria-label="Client ID" autocomplete="off" value="${esc(t.clientId)}" style="flex:1; min-width:180px"><input id="tsSec" type="password" placeholder="${t.configured ? 'Client Secret (저장됨)' : 'Client Secret'}" aria-label="Client Secret" autocomplete="new-password" style="flex:1; min-width:180px"><button class="btn" id="tsSave">저장</button></div>`;
@@ -4166,7 +4268,7 @@ const rdPost = (p, o) => api(p, { method:'POST', headers:{ 'content-type':'appli
 const rdKm = (m) => (m >= 1000 ? (m / 1000).toFixed(1) + 'km' : Math.round(m / 10) * 10 + 'm');
 function renderRoad() {
   const d = RD, live = d.pos && d.age < 20, c = (k, v, sub = '', warn = false) => (v == null ? '' : `<div class="ts-c${warn ? ' warn' : ''}"><span>${k}</span><b>${v}</b>${sub ? `<small>${sub}</small>` : ''}</div>`), n = live && d.next?.d < 3000 ? d.next : null, s = live ? d.section : null;
-  const cells = [live ? c('속도', `${d.kmh ?? '-'}km/h`, d.limit ? `제한 ${d.limit}` : '', d.limit && d.kmh > d.limit + 5) : '', s ? c('구간단속 평균', `${s.avg}km/h`, `${s.over ? `${s.target} 이하로` : `제한 ${s.lim ?? '-'}`} · ${rdKm(s.rem)} 남음`, s.over) : '', n ? c(esc(n.label), rdKm(n.d), n.lim ? `제한 ${n.lim}${n.fine ? ` · 과태료 약 ${n.fine / 10000}만원` : ''}` : '', n.over > 5) : '',
+  const cells = [live && d.limit ? c('속도', `${d.kmh ?? '-'}km/h`, d.limit ? `제한 ${d.limit}` : '', d.limit && d.kmh > d.limit + 5) : '', s ? c('구간단속 평균', `${s.avg}km/h`, `${s.over ? `${s.target} 이하로` : `제한 ${s.lim ?? '-'}`} · ${rdKm(s.rem)} 남음`, s.over) : '', n ? c(esc(n.label), rdKm(n.d), n.lim ? `제한 ${n.lim}${n.fine ? ` · 과태료 약 ${n.fine / 10000}만원` : ''}` : '', n.over > 5) : '',
     d.nav ? c(esc(d.nav.dest.name), `${d.nav.etaMin}분`, `${rdKm(d.nav.rem)}${d.nav.soc != null ? ` · 도착 배터리 ${d.nav.soc}%` : ''}`, d.nav.soc != null && d.nav.soc < 10) : '', d.event ? c(esc(d.event.kind), rdKm(d.event.d), esc(d.event.text), true) : '', d.wx ? c('날씨', `${esc(d.wx.text)} ${Math.round(d.wx.temp)}°`, d.wx.pm ? `초미세먼지 ${esc(d.wx.pm)}` : '') : ''].join('');
   $('roadBody').innerHTML = `${cells ? `<div class="ts-grid" style="margin-top:0">${cells}</div>` : ''}${live ? '' : `<p class="mut" style="margin:${cells ? 10 : 0}px 0 0">달리면 앞쪽 단속과 구간 평균속도를 여기와 차 화면에서 함께 봅니다.</p>`}`;
   $('roadNavB').hidden = !d.nav || ROLE !== 'admin'; $('roadSend').hidden = !TS?.cmdReady;

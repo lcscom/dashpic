@@ -129,7 +129,7 @@ const post = (p, body, type) => new Promise((ok, no) => { const r = http.request
     assert(await page.evaluate(() => $('sim').classList.contains('on') && $('sTitle').textContent.includes('번호판')), '띠에서 시뮬레이터로');
     await page.evaluate(() => closeSim());
     // 클립 탭: 하루 서버 녹화 타임라인 → 누르면 시뮬레이터, 보관·내보내기 버튼
-    await page.evaluate(() => document.querySelector('[data-tab="clips"]').click()); await sleep(700);
+    await page.evaluate(() => document.querySelector('[data-tab="clips"]').click()); await sleep(700); await page.click('.subnav[data-of=clips] [data-pane=day]');
     await page.evaluate((d) => { $('recDay').value = d; return loadRecDay(); }, new Date((t0 + 60 + 9 * 3600) * 1000).toISOString().slice(0, 10)); await sleep(300);
     if (process.env.UI_SHOT) await page.screenshot({ path: process.env.UI_SHOT.replace('.png', '-recday.png'), clip: { x: 0, y: 0, width: 1280, height: 420 } });
     assert(await page.$eval('#recDayBar', (e) => e.querySelectorAll('rect:not([y="46"])').length === 1 && e.querySelectorAll('rect[y="46"]').length === 1 && e.querySelectorAll('circle').length === 0), '하루 타임라인(녹화·1초 사진)');
@@ -137,16 +137,16 @@ const post = (p, body, type) => new Promise((ok, no) => { const r = http.request
       $('recDayBar').dispatchEvent(new MouseEvent('click', { clientX: r.left + ((t - t0d) / 86400) * r.width, clientY: r.top + 10, bubbles: true })); }, t0 + 61); await sleep(1200);
     const ks = await page.evaluate(() => ({ on: $('sim').classList.contains('on'), keep: !$('sKeep').hidden, exp: !$('sExport').hidden, title: $('sTitle').textContent }));
     assert(ks.on && ks.keep && ks.exp && ks.title.includes('서버 녹화'), '타임라인 → 시뮬레이터·보관·내보내기: ' + JSON.stringify(ks));
-    await page.click('#sKeep'); await sleep(500);
+    await page.evaluate(() => document.getElementById('sKeep').click()); await sleep(500);
     assert(await page.$eval('#sKeep', (e) => e.textContent === '보관됨'), '보관');
     await page.evaluate(() => closeSim());
     await page.evaluate(() => document.querySelector('[data-tab="plates"]').click()); await sleep(500);
-    await page.fill('#plQ', '12나3456'); await page.click('#plFuzzy'); await sleep(800);
+    await page.fill('#plQ', '12나3456'); await page.evaluate(() => { pane('plates', 'list'); if (plGroup) $('plGroup').click(); $('plFuzzy').click(); }); await sleep(800);
     assert(await page.$eval('#plList', (e) => e.textContent.includes('12가3456')), '비슷한 번호도');
-    await page.click('#plFuzzy'); await page.fill('#plQ', ''); await sleep(500);
+    await page.evaluate(() => $('plFuzzy').click()); await page.fill('#plQ', ''); await sleep(500);
     // 기록 검색(주차 장면 설명) → 누르면 시뮬레이터
     await page.evaluate(() => document.querySelector('[data-tab="plates"]').click()); await sleep(500);
-    await page.fill('#srQ', '손잡이'); await sleep(900);
+    await page.click('.subnav[data-of=plates] [data-pane=search]'); await page.fill('#srQ', '손잡이'); await sleep(900);
     assert(await page.$eval('#srRes', (e) => e.textContent.includes('주차') && e.textContent.includes('손잡이')), '기록 검색');
     await page.click('#srRes .srr'); await sleep(900);
     assert(await page.evaluate(() => $('sim').classList.contains('on') && !$('sPkg').hidden), '검색 → 시뮬레이터(증거로 보존 버튼)');
@@ -179,7 +179,7 @@ const post = (p, body, type) => new Promise((ok, no) => { const r = http.request
     assert(await page.$eval('#scHour', (e) => e.querySelectorAll('rect').length === 24), '시간대별 움직임');
     assert(await page.$eval('#scList a[download]', (e) => /\/api\/frames\/export\?from=\d+&to=\d+/.test(e.getAttribute('href'))), '영상 받기');
     // 제외 영역 편집: 끌어서 그리기 → 저장
-    await page.click('#scMask'); await sleep(800);
+    await page.click('.subnav[data-of=plates] [data-pane=scene]'); await page.click('#scMask'); await sleep(800);
     if (await page.evaluate(() => $('maskDlg').classList.contains('on'))) {
       const bb = await page.$eval('#mkImg', (e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; });
       await page.mouse.move(bb.x + bb.w * 0.1, bb.y + bb.h * 0.1); await page.mouse.down(); await page.mouse.move(bb.x + bb.w * 0.5, bb.y + bb.h * 0.4, { steps: 5 }); await page.mouse.up();
@@ -191,16 +191,32 @@ const post = (p, body, type) => new Promise((ok, no) => { const r = http.request
     await page.click('#scList [data-ssim]'); await sleep(900);
     assert(await page.evaluate(() => $('sim').classList.contains('on') && $('sEvents').textContent.includes('주차 중 사람')), '장면 → 시뮬레이터');
     await page.evaluate(() => closeSim());
+    await page.click('.subnav[data-of=plates] [data-pane=list]');
     assert(await page.$eval('#plList', (e) => e.textContent.includes('12가3456') && e.querySelector('[data-sim]')), '번호판 카드');
     assert(await page.$eval('#plList', (e) => !!e.querySelector('[data-reread]')), '원본으로 다시 읽기 버튼');
     await page.fill('#plQ', '9999'); await sleep(700);
     assert(await page.$eval('#plList', (e) => e.textContent.includes('찾는 번호판이 없습니다')), '검색');
     await page.fill('#plQ', '3456'); await sleep(700); await page.click('#plGroup'); await sleep(600);
     assert(await page.$eval('#plList', (e) => e.textContent.includes('1번')), '차별로 묶기');
-    await page.click('#plFreq'); await sleep(700);
+    await page.evaluate(() => $('plFreq').click()); await sleep(700);
     assert(await page.$eval('#plList', (e) => !e.textContent.includes('12가3456') || e.textContent.includes('일에 걸쳐')), '자주 본 차(하루만 본 차는 빠짐)');
-    await page.click('#plFreq'); await sleep(500);
+    await page.evaluate(() => $('plFreq').click()); await sleep(500);
     if (process.env.UI_SHOT) await page.screenshot({ path: process.env.UI_SHOT.replace('.png', '-plates.png') });
+    await page.mouse.click(5, 700); await page.keyboard.press('Escape'); assert(await page.evaluate(() => $('themeBtn').offsetParent && document.querySelector('.hmore a[href="/logout"]').offsetParent), 'PC: 테마·로그아웃 보임');
+    // 폰 크기: 가로로 넘치지 않고, 라이브 영상·주행 목록이 첫 화면 가까이에 있고, 하위 화면은 하나씩만 보인다
+    await page.setViewportSize({ width: 390, height: 844 }); await sleep(300);
+    for (const t of tabs) {
+      await page.evaluate((x) => show(x), t); await sleep(500);
+      for (const p of await page.$$eval(`#tab-${t} .subnav [data-pane]`, (l) => l.map((b) => b.dataset.pane)).then((l) => (l.length ? l : [null]))) {
+        if (p) await page.click(`.subnav[data-of=${t}] [data-pane=${p}]`); await sleep(150);
+        const o = await page.evaluate((x) => ({ w: document.documentElement.scrollWidth - innerWidth, n: document.querySelectorAll(`.pane.on[data-in="${x}"]`).length, small: [...document.querySelectorAll('.tab.on button, .tab.on a.btn')].filter((b) => b.offsetParent && b.getBoundingClientRect().height < 30 && !b.closest('.leaflet-control')).map((b) => b.id || b.textContent.trim().slice(0, 14)) }), t);
+        assert(o.w <= 0 && (!p || o.n === 1) && !o.small.length, `폰 화면 ${t}/${p}: ` + JSON.stringify(o));
+      }
+    }
+    await page.evaluate(() => { show('live'); $('tab-live').classList.remove('parked'); }); assert(await page.$eval('#vwrap', (e) => e.getBoundingClientRect().top < 420), '라이브 영상은 첫 화면에');
+    await page.evaluate(() => { show('trips'); pane('trips', 'list'); }); await sleep(300); assert(await page.$eval('#tripMap', (e) => e.getBoundingClientRect().top < 500), '경로 지도는 첫 화면에');
+    await page.evaluate(() => { show('settings'); openSec('secRec'); }); await sleep(300); assert(await page.evaluate(() => $('secRec').classList.contains('open') && !$('as-net').classList.contains('open')), '관리: 고른 항목만 펼침');
+    await page.fill('#asQ2', '보존 기간'); await sleep(200); assert(await page.evaluate(() => $('secRetain').offsetParent && !$('secBle').offsetParent), '설정 찾기');
     console.log(`탭 ${tabs.length}개, 관리 섹션 ${n}개 열어 봄`);
     if (errors.length) throw new Error('화면 오류:\n' + errors.join('\n'));
     console.log('UI SMOKE PASS');
