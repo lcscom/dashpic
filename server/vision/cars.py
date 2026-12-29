@@ -214,7 +214,7 @@ def paint(o, img):
             u = np.median(v / v.sum(1, keepdims=True), 0); ok = np.abs(v / v.sum(1, keepdims=True) - u).sum(1) < .16; same = v[ok]; E = np.linspace(xs.min(), xs.max() + 1, 13); al = np.histogram(xs, E)[0]; wide = (np.histogram(xs[vi[ok]], E)[0] > .06 * al)[al > .3 * al.max()].mean()
             if len(same) > .07 * len(p) and wide >= .5 and d['b'][2] - d['b'][0] > .07 * f.shape[1]:      # 후미등은 양 끝에만 있고, 차체 색은 옆으로 넓게 퍼져 있다
                 q = np.percentile(same, 65, axis=0); q = q - .55 * q.min(); C.append((1, q * min(g, 205 / q.max()))); continue
-        y = p @ W; C.append((0, np.median(p[(y > np.percentile(y, 35)) & (y < np.percentile(y, 90))], 0) * g))
+        y = p @ W; C.append((0, np.median(p[(y >= np.percentile(y, 35)) & (y <= np.percentile(y, 90))], 0) * g))
     if not C: return None
     n_ = sum(a for a, _ in C); k = n_ >= min(3, max(2, .3 * len(C))) or n_ == len(C); c = np.median(np.array([q for a, q in C if a == k]), 0)[::-1]; return [int(np.clip(v, 0, 255)) for v in c]
 
