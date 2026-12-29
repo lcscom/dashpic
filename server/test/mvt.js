@@ -1,0 +1,27 @@
+'use strict';
+// 시험용 벡터 타일 만들기: 답을 아는 도시(격자 도로·건물)를 MVT 로 → 가짜 OpenFreeMap 서버
+const http = require('http'), zlib = require('zlib');
+const vi = (n) => { const o = []; do { let b = n % 128; n = Math.floor(n / 128); if (n) b |= 128; o.push(b); } while (n); return Buffer.from(o); }, z = (n) => (n < 0 ? -n * 2 - 1 : n * 2);
+const tag = (f, w) => vi(f * 8 + w), len = (f, b) => Buffer.concat([tag(f, 2), vi(b.length), b]), num = (f, n) => Buffer.concat([tag(f, 0), vi(n)]);
+function val(v) { if (typeof v === 'string') return len(1, Buffer.from(v)); if (typeof v === 'boolean') return num(7, v ? 1 : 0); if (Number.isInteger(v)) return v < 0 ? num(6, z(v)) : num(5, v); const b = Buffer.alloc(8); b.writeDoubleLE(v); return Buffer.concat([tag(3, 1), b]); }
+function geom(type, parts) { const o = []; let x = 0, y = 0; for (const p of parts) { o.push(1 | 8, z(p[0] - x), z(p[1] - y)); x = p[0]; y = p[1]; o.push(2 | ((p.length / 2 - 1) << 3)); for (let i = 2; i < p.length; i += 2) { o.push(z(p[i] - x), z(p[i + 1] - y)); x = p[i]; y = p[i + 1]; } if (type === 3) o.push(7 | 8); } return Buffer.concat(o.map(vi)); }
+/** layers: {이름: [{type: 2선|3면, p: {}, g: [[x, y…]]}]} (0~4096) */
+function encode(layers) { return Buffer.concat(Object.entries(layers).map(([name, fs]) => { const K = [], V = [], F = fs.map((f) => { const t = []; for (const [k, v] of Object.entries(f.p)) { let a = K.indexOf(k); if (a < 0) a = K.push(k) - 1; let b = V.findIndex((q) => q === v); if (b < 0) b = V.push(v) - 1; t.push(a, b); } return len(2, Buffer.concat([len(2, Buffer.concat(t.map(vi))), num(3, f.type), len(4, geom(f.type, f.g))])); }); return len(3, Buffer.concat([num(15, 2), len(1, Buffer.from(name)), ...F, ...K.map((k) => len(3, Buffer.from(k))), ...V.map((v) => len(4, val(v))), num(5, 4096)])); })); }
+
+const N = 2 ** 14, KY = 110574;
+/** 기준점에서 th 만큼 돌린 격자 도시: 150m 마다 골목, 600m 마다 큰길 */
+function city({ lat, lon, th = 0, extra = [] }) {
+  const kx = 111320 * Math.cos(lat * Math.PI / 180), c = Math.cos(th), s = Math.sin(th), W = (u, v) => [u * c - v * s, u * s + v * c];
+  return (x, y) => {
+    const TX = (o) => (o + 180) / 360 * N, TY = (a) => (1 - Math.asinh(Math.tan(a * Math.PI / 180)) / Math.PI) / 2 * N, P = (u, v) => { const [e, n] = W(u, v); return [Math.round((TX(lon + e / kx) - x) * 4096), Math.round((TY(lat + n / KY) - y) * 4096)]; };
+    const mid = [((x + .5) / N * 360 - 180 - lon) * kx, (Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + .5) / N))) * 180 / Math.PI - lat) * KY], u0 = Math.round((mid[0] * c + mid[1] * s) / 150) * 150, v0 = Math.round((mid[1] * c - mid[0] * s) / 150) * 150, roads = [], names = [], b = [], green = [], water = [], inside = (q) => q.every((k) => k > -200 && k < 4296); let r = 7; const R = () => (r = (r * 16807) % 2147483647) / 2147483647;
+    for (let i = -11; i <= 11; i++) for (const ax of [0, 1]) { const k = (ax ? v0 : u0) + i * 150, big = ((k % 600) + 600) % 600 === 0, q = []; for (let j = -11; j <= 11; j++) q.push(...(ax ? P(u0 + j * 150, k) : P(k, v0 + j * 150))); const f = { type: 2, p: { class: big ? (ax ? 'primary' : 'secondary') : 'minor' }, g: [q] }; roads.push(f); if (big) names.push({ type: 2, p: { class: f.p.class, name: ax ? '시험대로' : '가운데로', 'name:ko': ax ? '시험대로' : '가운데로' }, g: [q] }); }
+    const ex = extra.map(([a, o]) => [(o - lon) * kx, (a - lat) * KY]); if (ex.length) { const g = [extra.flatMap(([a, o]) => [Math.round((TX(o) - x) * 4096), Math.round((TY(a) - y) * 4096)])]; roads.push({ type: 2, p: { class: 'primary' }, g }); names.push({ type: 2, p: { class: 'primary', name: '시험로' }, g }); } const free = (u, v) => { const [e, n] = W(u, v); return !ex.some((q) => Math.hypot(q[0] - e, q[1] - n) < 42); };
+    for (let i = -11; i < 11; i++) for (let j = -11; j < 11; j++) { const U = u0 + i * 150, V = v0 + j * 150; r = Math.abs((U * 31 + V * 17) % 2147483) + 3; if (R() < .06) { green.push({ type: 3, p: { class: 'grass' }, g: [[...P(U + 18, V + 18), ...P(U + 18, V + 132), ...P(U + 132, V + 132), ...P(U + 132, V + 18)]] }); continue; } for (const a of [22, 80]) for (const d of [22, 80]) { if (R() < .15 || !free(U + a + 18, V + d + 18)) continue; const w = 28 + R() * 20, l = 28 + R() * 20, h = R() < .2 ? 60 + R() * 60 : 9 + R() * 30, q = [...P(U + a, V + d), ...P(U + a, V + d + l), ...P(U + a + w, V + d + l), ...P(U + a + w, V + d)]; if (inside(q)) b.push({ type: 3, p: { render_height: Math.round(h), render_min_height: 0 }, g: [q] }); } }
+    return encode({ water, landcover: green, building: b, transportation: roads, transportation_name: names });
+  };
+}
+/** 가짜 서버. gz=true 면 압축해서 준다 */
+function serve(tile, port) { const S = { n: 0, down: false }; const h = http.createServer((q, s) => { if (S.down) { s.writeHead(503); return s.end(); } if (q.url === '/planet') { s.writeHead(200, { 'content-type': 'application/json' }); return s.end(JSON.stringify({ tiles: [`http://127.0.0.1:${port}/planet/v1/{z}/{x}/{y}.pbf`] })); } const m = /^\/planet\/v1\/14\/(\d+)\/(\d+)\.pbf$/.exec(q.url); if (!m) { s.writeHead(404); return s.end(); } S.n++; s.writeHead(200, { 'content-type': 'application/x-protobuf', 'content-encoding': 'gzip' }); s.end(zlib.gzipSync(tile(+m[1], +m[2]))); }); return new Promise((ok) => h.listen(port, '127.0.0.1', () => ok(Object.assign(S, { close: () => h.close() })))); }
+module.exports = { encode, city, serve };
+if (require.main === module) serve(city(JSON.parse(process.argv[3])), +process.argv[2]);

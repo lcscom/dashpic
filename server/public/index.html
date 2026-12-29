@@ -127,6 +127,14 @@
 .carrow { width:22px; height:22px; border-radius:50%; background:#3b8bff; border:2.5px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.4); position:relative; }
 .carrow i { position:absolute; left:50%; top:-9px; width:0; height:0; margin-left:-6px; border-left:6px solid transparent; border-right:6px solid transparent; border-bottom:10px solid #3b8bff; }
 @media (max-width:860px) { .simvids, .simgrid { grid-template-columns:1fr; } #sMap { height:260px; } .simvids.zoom .sv.big { height:auto; aspect-ratio:16/9; } }
+/* 오늘 한눈에 */
+#todayCard { padding:14px 18px; margin-bottom:14px; } .td-g { display:flex; flex-wrap:wrap; gap:12px 52px; } .td-g div { display:grid; gap:1px; min-width:0; align-content:start; } .td-g span { font-size:12.5px; color:var(--mut); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .td-g b { font-size:22px; font-weight:720; font-variant-numeric:tabular-nums; line-height:1.2; } .td-g small { font-size:12.5px; color:var(--tx-2); } .td-g .warn b { color:var(--bad); }
+.td-w { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; } .td-w button { font:inherit; font-size:13.5px; font-weight:620; color:var(--tx); border:0; border-radius:10px; padding:0 13px; min-height:40px; background:var(--s3); cursor:pointer; text-align:left; } .td-w .bad { background:var(--bad-s, var(--warn-s)); } .td-w .warn { background:var(--warn-s); }
+@media (max-width:620px) { .td-g { display:grid; grid-template-columns:1fr 1fr; gap:12px 20px; } .rt > .kv { flex-wrap:wrap; } }
+.ev-m { display:grid; gap:14px; } .ev-m > div { display:grid; grid-template-columns:64px 1fr; gap:2px 14px; align-items:center; } .ev-m > div > b { grid-row:1/4; font-size:17px; } .ev-m > div > b small { display:block; font-size:12px; font-weight:500; color:var(--mut); } .ev-m i { display:block; height:10px; min-width:2px; border-radius:4px; background:var(--acc); } .ev-m span { font-size:14px; } .ev-m > div > small { color:var(--tx-2); font-size:12.5px; }
+.qa { display:grid; grid-template-columns:auto 1fr auto; gap:7px 12px; align-items:center; font-size:13px; } .qa > div { position:relative; height:14px; border-radius:4px; background:var(--s3); overflow:hidden; } .qa i { position:absolute; top:0; bottom:0; background:var(--ok); } .qa i.tr { background:var(--acc); } .qa b { font-variant-numeric:tabular-nums; text-align:right; } .qa b.low { color:var(--bad); } .qa .ax { background:none; display:flex; justify-content:space-between; } .qa em { font-style:normal; font-size:11px; color:var(--mut); }
+.ts-ch { display:grid; grid-template-columns:1fr auto; gap:2px 14px; width:100%; min-height:48px; align-items:center; text-align:left; font:inherit; font-size:14px; color:var(--tx); background:none; border:0; border-top:1px solid var(--line); padding:8px 2px; cursor:pointer; } .ts-ch .nm { min-width:0; overflow-wrap:anywhere; font-weight:600; } .ts-ch .nm small { display:block; font-size:12px; font-weight:450; color:var(--mut); } .ts-ch .vv { text-align:right; font-variant-numeric:tabular-nums; } .ts-ch s { color:var(--mut); text-decoration:none; } .ts-ch s::after { content:' → '; } .ts-ch em { display:block; font-style:normal; font-size:12.5px; color:var(--tx-2); } .ts-ch .od { grid-column:1/-1; font-size:12.5px; color:var(--warn); }
+.ts-dv { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap:16px 24px; padding:4px 14px 16px; } .ts-dv > div { display:grid; gap:2px; align-content:start; } .ts-dv .nm { font-size:13px; color:var(--tx-2); } .ts-dv b { font-size:19px; font-variant-numeric:tabular-nums; } .ts-dv b .mut { font-size:14px; font-weight:500; } .ts-dv small { font-size:12.5px; color:var(--tx-2); } .ts-dv p { margin:4px 0 0; font-size:12.5px; line-height:1.5; color:var(--mut); } .ts-kv .ts-was { flex-basis:100%; text-align:right; font-size:12px; color:var(--tx-2); margin-top:-4px; } .ts-kv div:has(> .ts-was) { flex-wrap:wrap; } .ts-was.odd { color:var(--warn); }
 /* 테슬라 */
 .ts-top { display:flex; align-items:flex-end; gap:14px; flex-wrap:wrap; } .ts-soc { font-size:44px; font-weight:760; line-height:1; letter-spacing:-1px; font-variant-numeric:tabular-nums; } .ts-soc small { font-size:18px; font-weight:640; margin-left:2px; }
 .ts-rng { display:grid; gap:2px; font-size:13.5px; } .ts-rng b { font-size:17px; font-variant-numeric:tabular-nums; }
@@ -402,7 +410,7 @@ body.role-video [data-admin] { display:none !important; }
 .trip-t b { font-weight:720; font-variant-numeric:tabular-nums; }
 .trip-t .arr { color:var(--mut); }
 .trip-t .badge { margin-left:auto; }
-.trip-s { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px; }
+.trip-s { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px; } .trip-s:has(.en) { grid-template-columns:repeat(4, minmax(0, 1fr)); } @media (max-width:620px) { .trip-s:has(.en) { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
 .trip-s span { display:grid; font-size:11.5px; color:var(--mut); }
 .trip-s em { font-style:normal; font-size:14.5px; font-weight:650; color:var(--tx); font-variant-numeric:tabular-nums; }
 
@@ -722,6 +730,7 @@ input[type=month] { min-height:40px; padding:0 10px; border-radius:11px; border:
 <main id="main">
   <!-- 실시간 -->
   <section class="tab on" id="tab-live" aria-label="실시간">
+    <section class="card" id="todayCard" aria-label="오늘 한눈에" hidden></section>
     <div class="live-grid">
       <div class="stack">
         <section class="card o-video">
@@ -872,20 +881,15 @@ input[type=month] { min-height:40px; padding:0 10px; border-radius:11px; border:
 
   <!-- 주행 기록 -->
   <section class="tab" id="tab-trips" aria-label="주행 기록">
-    <div class="subnav" role="tablist" data-of="trips"><button role="tab" data-pane="list" aria-selected="true">주행</button><button role="tab" data-pane="report" aria-selected="false">리포트</button><button role="tab" data-pane="book" aria-selected="false">차계부</button></div>
+    <div class="subnav" role="tablist" data-of="trips"><button role="tab" data-pane="list" aria-selected="true">주행</button><button role="tab" data-pane="report" aria-selected="false">리포트</button><button role="tab" data-pane="ev" aria-selected="false" data-admin>전기차</button><button role="tab" data-pane="book" aria-selected="false">차계부</button></div>
     <div class="pane on" data-in="trips" data-id="list"><div class="stats" id="stats"></div>
-    
-    
-    
-    
-    
-    
     <div class="daybar"><div class="fchips" id="daySel" role="group" aria-label="날짜 선택"></div></div>
     <div class="trip-grid">
       <section class="card">
         <div class="card-h"><h2><i data-ic="route"></i>경로</h2>
-          <span class="legend" aria-label="속도 색상"><span><i style="background:#ef4444"></i>막힘 ~20</span><span><i style="background:#fb923c"></i>서행 ~40</span><span><i style="background:#facc15"></i>~70</span><span><i style="background:#22c55e"></i>원활 70+ km/h</span><span><i style="background:#a855f7;width:10px;height:10px;border-radius:50%"></i>충격</span><span><i style="background:#f6b94a;width:10px;height:10px;border-radius:50%"></i>주차</span></span>
+          <span class="legend" id="tcLeg" aria-label="경로 색상"><span><i style="background:#ef4444"></i>막힘 ~20</span><span><i style="background:#fb923c"></i>서행 ~40</span><span><i style="background:#facc15"></i>~70</span><span><i style="background:#22c55e"></i>원활 70+ km/h</span><span><i style="background:#a855f7;width:10px;height:10px;border-radius:50%"></i>충격</span><span><i style="background:#f6b94a;width:10px;height:10px;border-radius:50%"></i>주차</span></span>
         </div>
+        <div class="seg" id="tcSeg" role="group" aria-label="경로 색" hidden style="margin-bottom:10px"><button data-tc="speed" aria-pressed="true">속도</button><button data-tc="alt" aria-pressed="false">고도</button><button data-tc="kw" aria-pressed="false">전력</button></div>
         <div id="tripMap" class="map" role="region" aria-label="주행 경로 지도"></div>
         <div class="row" style="margin-top:10px"><button class="btn sm" id="dgBtn" aria-pressed="false" title="최근 90일 급제동·급가속·과속·앞차 근접·보행자 근접이 몰린 곳(약 200m 칸)">위험 구간</button><button class="btn sm" id="nearBtn" aria-pressed="false">이 장소 지난 영상 찾기</button>
           <select id="nearR" aria-label="반경"><option value="100">100m</option><option value="200" selected>200m</option><option value="500">500m</option></select>
@@ -898,6 +902,7 @@ input[type=month] { min-height:40px; padding:0 10px; border-radius:11px; border:
         <div class="tlist" id="trips"></div>
         <div class="rep" id="tripReport" hidden></div>
         <details style="margin-top:10px"><summary>방문 장소</summary><div class="rep" id="places"></div></details>
+        <details style="margin-top:6px" id="qaD" data-admin><summary>이 날 기록이 빠진 곳</summary><div class="rep" id="qaB"></div></details>
       </section>
     </div>
     </div>
@@ -923,6 +928,11 @@ input[type=month] { min-height:40px; padding:0 10px; border-radius:11px; border:
       <div class="card-h"><h2><i data-ic="route"></i>자주 다니는 길 <small class="mut">최근 90일 · 같은 출발·도착 3회 이상</small></h2></div>
       <div id="rtList"><span class="mut">불러오는 중…</span></div>
     </section></div>
+    <div class="pane" data-in="trips" data-id="ev" data-admin><section class="card">
+      <div class="card-h"><h2><i data-ic="gauge"></i>전기차</h2><select id="tsAnD" aria-label="기간"><option value="7">7일</option><option value="30" selected>30일</option><option value="90">90일</option><option value="365">1년</option></select></div>
+      <div id="tsAnBody" style="display:grid; gap:20px"></div>
+    </section>
+<section class="card" id="evMon" hidden><div class="card-h"><h2><i data-ic="activity"></i>달마다 충전과 주행비</h2></div><div id="evMonB"></div></section></div>
     <div class="pane" data-in="trips" data-id="book"><section class="card">
       <div class="card-h"><h2><i data-ic="route"></i>업무용승용차 운행기록부</h2>
         <span class="row"><input type="month" id="lbFrom" aria-label="시작 달"><span class="mut">~</span><input type="month" id="lbTo" aria-label="끝 달"><button class="btn sm pri" id="lbXlsx">국세청 서식 엑셀</button></span></div>
@@ -933,7 +943,7 @@ input[type=month] { min-height:40px; padding:0 10px; border-radius:11px; border:
 <section class="card">
         <div class="card-h"><h2><i data-ic="car"></i>정기 점검</h2><button class="btn sm" id="mtEdit" data-admin>항목 편집</button></div>
         <div id="mtList"></div>
-        <div class="mut" style="font-size:12px;margin-top:6px">주행거리(서버가 기록한 주행 합계)·기간이 지나면 알림을 보냅니다. 점검 뒤 "했음"을 누르세요.</div>
+        <div class="mut" style="font-size:12px;margin-top:6px">거리(테슬라를 연결했으면 계기판, 아니면 기록한 주행 합계)나 기간이 지나면 알림을 보냅니다. 점검 뒤 "했음"을 누르세요.</div>
       </section></div>
   </section>
 
@@ -1397,16 +1407,12 @@ input[type=month] { min-height:40px; padding:0 10px; border-radius:11px; border:
     <div class="kbd"><kbd>Space</kbd> 재생 · <kbd>←</kbd><kbd>→</kbd> 10초 · 영상 누르면 확대 · <kbd>Esc</kbd> 닫기</div>
   </div>
 </div>
-<div class="modal" id="tsAnDlg" role="dialog" aria-modal="true" aria-labelledby="tsAnT">
-  <div class="sheet" style="max-width:1100px">
-    <div class="sheet-h"><div class="ptitle" id="tsAnT">테슬라 분석</div><select id="tsAnD" aria-label="기간"><option value="7">7일</option><option value="30" selected>30일</option><option value="90">90일</option><option value="365">1년</option></select><button class="btn icon" id="tsAnC" aria-label="닫기"><i data-ic="x"></i></button></div>
-    <div id="tsAnBody" style="display:grid; gap:18px"></div>
-  </div>
-</div>
 <div class="modal" id="tsDlg" role="dialog" aria-modal="true" aria-labelledby="tsTitle">
   <div class="sheet" style="max-width:1100px">
     <div class="sheet-h"><div class="ptitle" id="tsTitle">테슬라 모든 정보</div><button class="btn icon" id="tsClose" aria-label="닫기"><i data-ic="x"></i></button></div>
-    <div class="row"><input id="tsQ" placeholder="항목 찾기 (예: 타이어, battery)" aria-label="항목 찾기" style="flex:1; min-width:160px"><button class="btn" id="tsFresh">상세 정보 모두 새로 읽기</button></div>
+    <div class="row"><a class="btn pri" id="tsTxt" href="/api/tesla/all.txt?days=7" download><i data-ic="download"></i>전체 txt 받기</a><button class="btn" id="tsFresh">새로 읽기</button><select id="tsCmp" aria-label="비교할 때"><option value="1">하루 전과 비교</option><option value="7" selected>7일 전과 비교</option><option value="30">30일 전과 비교</option><option value="90">90일 전과 비교</option></select></div>
+    <input id="tsQ" placeholder="항목 찾기 (예: 타이어, battery)" aria-label="항목 찾기">
+    <div id="tsM" style="display:grid; gap:14px"></div>
     <div class="mut" id="tsUse" style="font-size:13px"></div>
     <div id="tsHist"></div>
     <div id="tsAllBody" style="display:grid; gap:10px"></div>
@@ -1540,13 +1546,13 @@ function makeMap(id) {
   return m;
 }
 /** 속도 구간별로 이어 그린 폴리라인 묶음 */
-function speedLine(points, layer) {
+function speedLine(points, layer, colorOf) {
   layer.clearLayers();
   let seg = [], color = null;
   const flush = () => { if (seg.length > 1) { L.polyline(seg, { color:'#000', weight:8, opacity:.18 }).addTo(layer); L.polyline(seg, { color, weight:5, opacity:.95, lineCap:'round', lineJoin:'round' }).addTo(layer); } };
   let prev = null;
   for (const p of points) {
-    const c = speedColor(p[3]);
+    const c = colorOf ? colorOf(p) : speedColor(p[3]);
     if (prev && p[0] - prev[0] > 120) { flush(); seg = []; color = c; }   // 끊긴 구간(주행 사이)은 잇지 않는다
     prev = p;
     if (c !== color) { if (seg.length) { flush(); seg = [seg[seg.length - 1]]; } color = c; }
@@ -1566,6 +1572,7 @@ const TABS = ['live', 'trips', 'clips', 'plates', 'alerts', 'settings'];
 function pane(of, id) {
   document.querySelectorAll(`.subnav[data-of="${of}"] [data-pane]`).forEach((b) => b.setAttribute('aria-selected', String(b.dataset.pane === id)));
   document.querySelectorAll(`.pane[data-in="${of}"]`).forEach((p) => p.classList.toggle('on', p.dataset.id === id));
+  if (of === 'trips' && id === 'ev') { loadTsAn(); loadEvMon(); }
   if (of === 'trips' && id === 'list') setTimeout(() => tripMap && tripMap.invalidateSize(), 30);
 }
 document.querySelectorAll('.subnav').forEach((n) => {
@@ -2169,7 +2176,7 @@ async function loadDay(day) {
     || `<div class="empty">${ic('route')}<b>이 날 주행 기록이 없습니다</b><span>대시캠 GPS가 잡히고 8 km/h를 넘으면 주행이 기록됩니다.</span></div>`;
   drawTrack(`/api/track?day=${encodeURIComponent(day)}`);
   $('tripReport').hidden = true; stopReplay();
-  loadPlaces(day);
+  loadPlaces(day); tripsEnergy(day); $('qaD').open = false;
 }
 $('trips').onclick = (e) => {
   const el = e.target.closest('.trip'); if (!el) return;
@@ -2188,8 +2195,8 @@ async function loadReport(id) {
     + `<div class="row"><select id="tripTag" aria-label="주행 목적">${TAGS.map((x) => `<option value="${x}" ${x === (dt.tag || '') ? 'selected' : ''}>${x || (dt.tag_auto ? `자동: ${dt.tag_auto}` : '목적 없음')}</option>`).join('')}</select>
        <input id="tripNote" placeholder="메모(운행기록부에 들어감)" maxlength="120" value="${esc(dt.note || '')}" style="flex:1; min-width:120px"><button class="btn sm" id="tripTagSave">저장</button></div>`
     + `<div class="mut">${esc(dt.from_place || '출발지')} → ${esc(dt.to_place || '도착지')}</div>`
-    + `<div class="replay"><div class="row"><button class="btn sm pri" id="rpSim">영상 시뮬레이터</button><button class="btn sm" id="rpPlay">▶ 경로 리플레이</button><select id="rpSpeed" aria-label="재생 속도"><option value="1">1×</option><option value="10" selected>10×</option><option value="30">30×</option></select><span class="mut num" id="rpTxt"></span><button class="btn sm" id="rpClip" hidden>이 시각 영상</button></div><input type="range" id="rpBar" min="0" max="1000" value="0" aria-label="재생 위치"></div>`
-    + kv('거리', esc(km(+t.dist_m || 0))) + kv('시간 / 움직인 시간', `${esc(dur(r.durationS))} / ${esc(dur(r.movingS))}`)
+    + `<div class="replay"><div class="row"><a class="btn sm pri" id="rp3d" href="/drive3d?trip=${+t.id}">3D로 보기</a><button class="btn sm" id="rpSim">영상 시뮬레이터</button><button class="btn sm" id="rpPlay">▶ 경로 리플레이</button><select id="rpSpeed" aria-label="재생 속도"><option value="1">1×</option><option value="10" selected>10×</option><option value="30">30×</option></select><span class="mut num" id="rpTxt"></span><button class="btn sm" id="rpClip" hidden>이 시각 영상</button></div><input type="range" id="rpBar" min="0" max="1000" value="0" aria-label="재생 위치"></div>`
+    + '<div id="rpEv" hidden></div>' + kv('거리', esc(km(+t.dist_m || 0))) + kv('시간 / 움직인 시간', `${esc(dur(r.durationS))} / ${esc(dur(r.movingS))}`)
     + kv('평균 · 최고 속도', `${r.avgKmh ?? '-'} · ${Math.round(+t.max_kmh || 0)} km/h`)
     + kv('운전 점수', r.score.score == null ? '폰 GPS 기록 부족' : `<span style="color:${r.score.score >= 80 ? '#3ddc97' : r.score.score >= 60 ? '#f2b54a' : '#f43f5e'}">${r.score.score}점</span>`)
     + kv('급가속 · 급감속 · 급회전 · 과속', `${r.score.accel} · ${r.score.brake} · ${r.score.turn} · ${r.score.speeding}`)
@@ -2202,7 +2209,7 @@ async function loadReport(id) {
   const EVC = { accel:['#fb923c', '급가속'], brake:['#f43f5e', '급감속'], turn:['#a78bfa', '급회전'], speed:['#facc15', '과속'] };
   for (const ev of r.score.events || []) L.circleMarker([ev.lat, ev.lon], { radius:6, color:'#fff', weight:2, fillColor:EVC[ev.type][0], fillOpacity:1 }).bindTooltip(`${EVC[ev.type][1]} ${KST(ev.ts)} (${ev.v})`).addTo(tripMarks);
   $('tripTagSave').onclick = async () => { const r2 = await api('/api/trips/' + t.id, { method:'PUT', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ tag:$('tripTag').value, note:$('tripNote').value }) }); toast({ level:r2.ok ? 'info' : 'warn', title:r2.ok ? '주행 목적 저장됨' : '저장 실패', detail:r2.error }); if (r2.ok) { loadDay(curDay); loadMonthly(); } };
-  setupReplay(t);
+  setupReplay(t); tripEnergy(t.id);
   $('rpSim').onclick = () => openSim({ trip:t.id }, `주행 시뮬레이터 · ${hhmm(t.start_ts)} → ${hhmm(t.end_ts)}`);
   box.querySelectorAll('[data-rclip]').forEach((b) => b.onclick = () => { const c = r.clips.find((x) => (x.front || x.rear).name === b.dataset.rclip); if (c) openClip(c); });
 }
@@ -2285,12 +2292,14 @@ $('mtEdit').onclick = async () => {
 const placeName = (p) => p.name || `${p.lat.toFixed(3)}, ${p.lon.toFixed(3)}`;
 async function loadRoutes() {
   const l = await api('/api/routes?days=90'); if (!Array.isArray(l)) return;
-  $('rtList').innerHTML = l.map((r) => {
+  const nd = ROLE === 'admin' ? await api('/api/insight/routes').catch(() => []) : [], needOf = (r) => (Array.isArray(nd) ? nd.find((x) => x.from.lat === r.from.lat && x.from.lon === r.from.lon && x.to.lat === r.to.lat && x.to.lon === r.to.lon && x.km === r.km) : null);
+  $('rtList').innerHTML = l.map((r) => { const N = needOf(r)?.need, A = needOf(r)?.after;
     const mx = Math.max(...r.recent.map((x) => x.min), 1);
     const hrs = Object.entries(r.byHour).sort((a, b) => a[1].avg - b[1].avg);
     return `<div class="rt"><div class="kv"><span><b>${esc(placeName(r.from))} → ${esc(placeName(r.to))}</b> <small class="mut">${r.n}회 · 약 ${r.km}km</small></span><b>보통 ${r.med}분 <small class="mut">(${r.min}~${r.max}분)</small></b></div>
       ${(() => { const h = new Date(Date.now() + 9 * 3600e3).getUTCHours(), x = r.byHour[h] || r.byHour[(h + 1) % 24] || r.byHour[(h + 23) % 24]; return x ? `<div style="font-size:13px">지금(${h}시대) 출발하면 보통 <b>${x.avg}분</b> <small class="mut">(이 시간대 ${x.n}번 기준)</small></div>` : ''; })()}
       ${hrs.length > 1 ? `<div class="mut" style="font-size:12px">가장 빨랐던 출발 ${+hrs[0][0]}시대(평균 ${hrs[0][1].avg}분) · 가장 느렸던 ${+hrs.at(-1)[0]}시대(평균 ${hrs.at(-1)[1].avg}분)</div>` : ''}
+      ${N ? `<div style="font-size:13px">배터리 <b>${N.est ? '약 ' : ''}${N.pct}%</b> 씀${N.max && N.max > N.pct + .5 ? ` <small class="mut">(많이 쓴 날 ${N.max}%)</small>` : ''}${A != null ? ` · 지금 떠나면 도착 때 <b${A < 10 ? ' style="color:var(--bad)"' : ''}>${A}%</b>` : ''}${N.est ? ' <small class="mut">평소 전비로 어림</small>' : ''}</div>` : ''}
       <div class="bars" title="최근 ${r.recent.length}번 소요 시간">${r.recent.map((x) => `<i style="height:${Math.round((x.min / mx) * 100)}%" title="${esc(KST(x.ts, true))} · ${x.min}분"></i>`).join('')}</div></div>`;
   }).join('') || '<span class="mut">같은 출발·도착을 3번 이상 다닌 길이 아직 없습니다. 집·회사를 장소(관리 → 지오펜스)로 등록하면 더 잘 묶입니다.</span>';
 }
@@ -3004,7 +3013,7 @@ async function drawTrack(url) {
   const seq = ++tripSeq;
   const pts = await api(url);
   if (seq !== tripSeq) return;
-  speedLine(pts, tripLayer); tripMarks.clearLayers();
+  TC = { pts, ov:null, url }; tripMarks.clearLayers(); paintTrip();
   if (!pts.length) return;
   const end = (p, c, t) => L.circleMarker([p[1], p[2]], { radius:7, color:'#fff', weight:2.5, fillColor:c, fillOpacity:1 }).bindTooltip(t).addTo(tripMarks);
   end(pts[0], '#3ddc97', '출발 ' + KST(pts[0][0]));
@@ -4080,7 +4089,7 @@ const TS_SHIFT = { P:'주차', D:'주행', R:'후진', N:'중립' };
 const TS_ST = { online:'깨어 있음', asleep:'자는 중', offline:'오프라인' };
 const TS_KEEP = { dog:'애견 모드', camp:'캠핑 모드', on:'공조 유지' };
 const tsMk = L.marker([0, 0], { opacity:0, interactive:false, keyboard:false, icon:L.divIcon({ className:'park-ic', iconSize:[30, 30], iconAnchor:[15, 15], html:'<span style="background:#e11d48">T</span>' }) }).addTo(liveMap);
-async function loadTesla() { if (ROLE !== 'admin') return; const r = await api('/api/tesla'); if (r.error) return; TS = r; renderTesla(); }
+async function loadTesla() { if (ROLE !== 'admin') return; const r = await api('/api/tesla'); if (r.error) return; TS = r; renderTesla(); loadToday(); }
 function renderTesla() {
   const t = TS, s = t.sum, body = $('tsBody');
   $('tsActs').hidden = !t.linked && !s; $('tsRef').disabled = !t.linked;
@@ -4159,7 +4168,7 @@ $('tsRef').onclick = async () => {
 };
 // --- 모든 정보 ---
 const TS_GRP = { stream:'초 단위 스트리밍 신호', charge_state:'충전·배터리', climate_state:'공조·온도', drive_state:'주행', location_data:'위치', vehicle_state:'차량 상태', closures_state:'문·창문', vehicle_config:'차량 사양', gui_settings:'화면 설정', charge_schedule_data:'충전 예약', preconditioning_schedule_data:'예열 예약' };
-const TS_KEY = { battery_level:'배터리', usable_battery_level:'사용 가능 배터리', battery_range:'주행가능 거리', est_battery_range:'최근 운전 기준 거리', ideal_battery_range:'이상적 거리', charge_limit_soc:'충전 목표', charging_state:'충전 상태', charger_power:'충전 출력', charger_voltage:'충전 전압', charger_actual_current:'충전 전류', charge_rate:'충전 속도', charge_energy_added:'충전한 전력량', minutes_to_full_charge:'완충까지', charge_port_door_open:'충전구 열림', charge_port_latch:'충전 커넥터 잠금', charge_current_request:'요청 전류', fast_charger_present:'급속 충전', battery_heater_on:'배터리 히터', scheduled_charging_mode:'예약 충전', inside_temp:'실내 온도', outside_temp:'바깥 온도', driver_temp_setting:'운전석 설정 온도', passenger_temp_setting:'조수석 설정 온도', is_climate_on:'공조', fan_status:'바람 세기', is_preconditioning:'예열·예냉 중', is_front_defroster_on:'앞유리 서리 제거', is_rear_defroster_on:'뒷유리 열선', seat_heater_left:'운전석 열선', seat_heater_right:'조수석 열선', seat_heater_rear_left:'뒤 왼쪽 열선', seat_heater_rear_right:'뒤 오른쪽 열선', steering_wheel_heater:'핸들 열선', cabin_overheat_protection:'실내 과열 방지', climate_keeper_mode:'공조 유지 모드', shift_state:'변속', speed:'속도', power:'출력', latitude:'위도', longitude:'경도', heading:'방향', active_route_destination:'목적지', active_route_miles_to_arrival:'남은 거리', active_route_minutes_to_arrival:'남은 시간(분)', active_route_energy_at_arrival:'도착 때 배터리', active_route_traffic_minutes_delay:'정체 지연(분)', odometer:'누적 거리', locked:'잠금', sentry_mode:'감시 모드', valet_mode:'발레 모드', is_user_present:'차 안에 사람', car_version:'소프트웨어', vehicle_name:'차 이름', dashcam_state:'차 블랙박스', center_display_state:'가운데 화면', df:'운전석 문', dr:'운전석 뒤 문', pf:'조수석 문', pr:'조수석 뒤 문', ft:'앞 트렁크', rt:'트렁크', fd_window:'운전석 창문', fp_window:'조수석 창문', rd_window:'운전석 뒤 창문', rp_window:'조수석 뒤 창문', tpms_pressure_fl:'타이어 앞 왼쪽', tpms_pressure_fr:'타이어 앞 오른쪽', tpms_pressure_rl:'타이어 뒤 왼쪽', tpms_pressure_rr:'타이어 뒤 오른쪽', car_type:'차종', exterior_color:'외장 색', wheel_type:'휠', trim_badging:'트림', timestamp:'기록 시각', gps_as_of:'위치 시각', name:'이름', email:'이메일', service_status:'정비 상태', service_etc:'정비 예정', state:'상태', vin:'차대번호', display_name:'차 이름', access_type:'권한' };
+let TS_KEY = {};      // 이름은 서버(tesla-names.js)가 준다
 function tsVal(k, v) {
   if (v === null || v === '' || v === undefined) return '-';
   if (typeof v === 'boolean') return v ? '예' : '아니요';
@@ -4186,14 +4195,32 @@ function tsRows(o, pre = '', out = [], depth = 0, raw = '') {
   for (const [k, v] of es) tsRows(v, pre ? `${pre} › ${TS_KEY[k] || k}` : TS_KEY[k] || k, out, depth + 1, raw ? raw + '.' + k : k);
   return out;
 }
-let TSA = null;
+let TSA = null, TSM = null, tsMore = false;
+/** 그 항목이 비교한 때보다 어떻게 달라졌는지(달라졌을 때만) */
+function tsWas(key, p) { const m = key.startsWith('d-') && TSM?.by.get(key.slice(2) + '.' + p); return m && m.n > 0 && !m.time && m.was != null && m.was !== m.v ? `<small class="ts-was${m.odd ? ' odd' : ''}">${esc(m.was)}에서${m.diff ? ` ${m.diff > 0 ? '+' : ''}${m.diff.toLocaleString('ko-KR')}` : ''}</small>` : ''; }
+/** 위쪽 두 덩이: 달라진 값, 가공해서 얻는 값 */
+function renderTsM() {
+  const M = TSM, el = $('tsM'); if (!M) { el.innerHTML = ''; return; } const q = $('tsQ').value.trim().toLowerCase(), hit = (x) => !q || (x.name + ' ' + x.k + ' ' + (M.groups[x.g] || '')).toLowerCase().includes(q);
+  const ch = M.list.filter((x) => x.n > 0 && !x.time && x.was != null && x.was !== x.v && hit(x)).sort((a, b) => !!b.odd - !!a.odd || !!b.use - !!a.use || b.ts - a.ts), show = q || tsMore ? ch : ch.slice(0, 12);
+  const row = (x) => `<button class="ts-ch" data-k="${esc(x.k)}"><span class="nm">${esc(x.name)}<small>${esc(M.groups[x.g] || x.g)}</small></span><span class="vv"><s>${esc(x.was)}</s><b>${esc(x.v)}</b>${x.diff ? `<em>${x.diff > 0 ? '+' : ''}${x.diff.toLocaleString('ko-KR')}</em>` : ''}</span>${x.odd ? `<span class="od">${esc(x.odd)}</span>` : ''}</button>`;
+  el.innerHTML = `<section class="ts-an"><h3>달라진 값 ${ch.length}개</h3><p class="mut">${M.days === 1 ? '하루' : M.days + '일'} 전과 견줌. 누르면 지금까지의 변화와 쓰임이 보입니다.</p>${show.map(row).join('') || '<p class="mut">달라진 값이 없습니다. 차를 읽을 때마다 이력이 쌓입니다.</p>'}${show.length < ch.length ? `<button class="btn" id="tsMoreB">${ch.length - show.length}개 더 보기</button>` : ''}</section>`
+    + (q ? '' : `<details class="ts-sec" id="tsDv"><summary><span>가공해서 얻는 값</span><small>최근 30일 · 그 앞 30일</small></summary><div class="ts-dv">${M.derived.map((x) => `<div><span class="nm">${esc(x.name)}</span><b>${x.v ? esc(x.v) : '<span class="mut">기록 모자람</span>'}</b>${x.prev ? `<small>앞 30일 ${esc(x.prev)}${x.diff ? ` (${x.diff > 0 ? '+' : ''}${x.diff.toLocaleString('ko-KR')})` : ''}</small>` : ''}<p>${esc(x.how)}<br>쓰는 값: ${esc(x.from)}</p></div>`).join('')}</div></details>`);
+}
+async function loadTsM() { const d = $('tsCmp').value; $('tsTxt').href = '/api/tesla/all.txt?days=' + d; const r = await api('/api/tesla/metrics?days=' + d).catch(() => null); TSM = r?.list ? { ...r, by:new Map(r.list.map((x) => [x.k, x])) } : null; renderTsM(); renderTsAll(); }
+/** 항목 하나의 변화: 그래프 또는 바뀐 순서, 그리고 쓰임 */
+async function tsSig(box, key) {
+  box.textContent = '이력 읽는 중…'; const l = await api('/api/tesla/signal?k=' + encodeURIComponent(key)).catch(() => []), k = key.split('.').pop(), m = TSM?.by.get(key), use = m ? `<div>${m.lo ? `기간 안 범위 ${esc(m.lo)} ~ ${esc(m.hi)} · ` : ''}${m.n || 0}번 바뀜${m.prev ? ` · 직전 ${esc(m.prev)}` : ''}</div>${m.use ? `<div>쓰임: ${esc(m.use)}</div>` : ''}` : '';
+  if (!Array.isArray(l) || !l.length) { box.innerHTML = '<div>아직 쌓인 이력이 없습니다</div>' + use; return; }
+  const cv = (v) => { const n = +v; return v === 'true' ? '예' : v === 'false' ? '아니요' : v !== '' && Number.isFinite(n) ? tsVal(k, n) : esc(v); }, ns = l.map((x) => [x[0], +x[1]]), last = m ? esc(m.v) : cv(l[l.length - 1][1]);
+  box.innerHTML = (l.length > 2 && ns.every((x) => Number.isFinite(x[1])) ? tsLine([ns], k, true) + `<div>${KST(l[0][0], true)}부터 ${KST(l[l.length - 1][0], true)} ${last}까지</div>` : l.slice(-8).reverse().map((x) => `<div>${KST(x[0], true)} · ${cv(x[1])}</div>`).join('')) + use;
+}
 function renderTsAll() {
   const q = $('tsQ').value.trim().toLowerCase(), open = new Set([...document.querySelectorAll('#tsAllBody details[open]')].map((d) => d.dataset.k));
   const sec = (key, name, data, sub, def) => {
     let rows = data == null ? [] : tsRows(data); const total = rows.length;
     if (q) rows = name.toLowerCase().includes(q) ? rows : rows.filter(([a, k]) => a.toLowerCase().includes(q) || k.toLowerCase().includes(q));
     if (q && !rows.length) return '';
-    return `<details class="ts-sec" data-k="${key}" ${q || open.has(key) || (def && !open.size) ? 'open' : ''}><summary><span>${esc(name)}</span><small>${sub || `${total}개`}</small></summary><div class="ts-kv">${rows.map(([a, k, v, p]) => `<div title="${esc(k)}"${key.startsWith('d-') && p && key !== 'd-etc' ? ` data-sig="${esc(key.slice(2) + '.' + p)}"` : ''}><span>${esc(a)}</span><b>${tsVal(k, v)}</b></div>`).join('') || '<div><span>내용 없음</span></div>'}</div></details>`;
+    return `<details class="ts-sec" data-k="${key}" ${q || open.has(key) || (def && !open.size) ? 'open' : ''}><summary><span>${esc(name)}</span><small>${sub || `${total}개`}</small></summary><div class="ts-kv">${rows.map(([a, k, v, p]) => `<div title="${esc(k)}"${key.startsWith('d-') && p && key !== 'd-etc' ? ` data-sig="${esc(key.slice(2) + '.' + p)}"` : ''}><span>${esc(a)}</span><b>${tsVal(k, v)}</b>${tsWas(key, p)}</div>`).join('') || '<div><span>내용 없음</span></div>'}</div></details>`;
   };
   const d = TSA?.data || {}, groups = Object.keys(d).filter((k) => d[k] && typeof d[k] === 'object'), etc = Object.fromEntries(Object.entries(d).filter(([, v]) => v === null || typeof v !== 'object'));
   const ord = Object.keys(TS_GRP), rank = (k) => (ord.indexOf(k) < 0 ? 99 : ord.indexOf(k));
@@ -4206,7 +4233,7 @@ async function openTsAll(fresh) {
   $('tsUse').textContent = '정비·보증·충전 이력까지 읽는 중… 처음엔 30초쯤 걸립니다'; $('tsFresh').disabled = true;
   try {
     const [r, h] = await Promise.all([api('/api/tesla/all' + (fresh ? '?fresh=1' : '')), api('/api/tesla/hist?days=14')]);
-    if (r.origin) TSA = r;
+    if (r.origin) { TSA = r; TS_KEY = r.names || TS_KEY; } loadTsM();
     $('tsUse').textContent = (r.error ? r.error + ' · ' : '') + (r.use ? `차 상태 ${r.sum ? KST(r.sum.ts, true) : '없음'} 기준 · 오늘 ${r.use.today}/${r.use.max}번 조회` : '');
     renderTsAll();
     const p = (Array.isArray(h) ? h : []).filter((x) => x.soc != null);
@@ -4215,18 +4242,14 @@ async function openTsAll(fresh) {
   $('tsFresh').disabled = false;
 }
 const tsCloseAll = () => { $('tsDlg').classList.remove('on'); document.body.style.overflow = ''; };
-$('tsAll').onclick = () => openTsAll(false); $('tsFresh').onclick = () => openTsAll(true); $('tsClose').onclick = tsCloseAll; $('tsQ').oninput = renderTsAll;
+$('tsAll').onclick = () => openTsAll(false); $('tsFresh').onclick = () => openTsAll(true); $('tsClose').onclick = tsCloseAll; $('tsQ').oninput = () => { renderTsM(); renderTsAll(); }; $('tsCmp').onchange = loadTsM;
+$('tsM').onclick = (e) => { if (e.target.closest('#tsMoreB')) { tsMore = true; renderTsM(); return; } const b = e.target.closest('[data-k].ts-ch'); if (!b) return; const n = b.nextElementSibling; if (n?.classList.contains('ts-sigv')) { n.remove(); return; } const d = document.createElement('div'); d.className = 'ts-sigv'; b.after(d); tsSig(d, b.dataset.k); };
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('tsDlg').classList.contains('on')) tsCloseAll(); });
 // 항목을 누르면 그 값이 어떻게 바뀌어 왔는지
 $('tsAllBody').onclick = async (e) => {
   const d = e.target.closest('[data-sig]'); if (!d) return;
   if (d.classList.contains('sig')) { d.classList.remove('sig'); d.querySelector('.ts-sigv')?.remove(); return; }
-  d.classList.add('sig'); const box = document.createElement('div'); box.className = 'ts-sigv'; box.textContent = '이력 읽는 중…'; d.append(box);
-  const l = await api('/api/tesla/signal?k=' + encodeURIComponent(d.dataset.sig)).catch(() => []), k = d.dataset.sig.split('.').pop();
-  if (!Array.isArray(l) || !l.length) { box.textContent = '아직 쌓인 이력이 없습니다'; return; }
-  const cv = (v) => { const n = +v; return v === 'true' ? '예' : v === 'false' ? '아니요' : v !== '' && Number.isFinite(n) ? tsVal(k, n) : esc(v); }, ns = l.map((x) => [x[0], +x[1]]);
-  box.innerHTML = l.length > 2 && ns.every((x) => Number.isFinite(x[1])) ? tsLine([ns], k, true) + `<div>${KST(l[0][0], true)} ${cv(l[0][1])} → ${KST(l[l.length - 1][0], true)} ${cv(l[l.length - 1][1])} · 바뀐 횟수 ${l.length - 1}</div>`
-    : l.slice(-8).reverse().map((x) => `<div>${KST(x[0], true)} · ${cv(x[1])}</div>`).join('');
+  d.classList.add('sig'); const box = document.createElement('div'); box.className = 'ts-sigv'; d.append(box); tsSig(box, d.dataset.sig);
 };
 /** 꺾은선(여러 줄): 값 범위에 맞춤. step = 다음 값까지 유지 */
 function tsLine(sets, label, step) {
@@ -4234,6 +4257,50 @@ function tsLine(sets, label, step) {
   const pad = (hi - lo) * 0.1 || 1; lo -= pad; hi += pad; const X = (t) => ((t - a) / Math.max(1, b - a) * 600).toFixed(1), Y = (v) => (58 - (v - lo) / (hi - lo) * 56).toFixed(1), C = ['#3b8bff', '#e11d48', '#0d9488', '#d97706'];
   return `<svg viewBox="0 0 600 60" preserveAspectRatio="none" role="img" aria-label="${esc(label)}">${sets.map((s, i) => `<path d="${s.map(([t, v], j) => (j ? (step ? `H${X(t)}V${Y(v)}` : `L${X(t)} ${Y(v)}`) : `M${X(t)} ${Y(v)}`)).join('')}" fill="none" stroke="${C[i % 4]}" stroke-width="2" vector-effect="non-scaling-stroke"/>`).join('')}</svg>`;
 }
+/* ===== 테슬라 + 대시캠 합친 값 ===== */
+const wonS = (v) => (v == null ? null : Math.round(v).toLocaleString('ko-KR') + '원');
+async function loadToday() {
+  if (ROLE !== 'admin') return; const r = await api('/api/insight/today').catch(() => null), el = $('todayCard'); if (!r?.day) return; const c = r.car, d = r.day, S = [];
+  if (c?.soc != null) S.push(['배터리', `${Math.round(c.soc)}%`, c.charging ? `충전 중${c.fullMin ? ` · ${tsDur(c.fullMin)} 뒤 완충` : ''}` : c.range != null ? `약 ${Math.round(c.range)}km` : '', c.soc <= 15 && !c.charging]);
+  if (d.trips || c) S.push(['오늘 주행', d.km >= 0.1 ? `${d.km}km` : '없음', d.trips ? [`${d.trips}번`, d.avgKm ? `요즘 하루 ${d.avgKm}km` : ''].filter(Boolean).join(' · ') : d.avgKm ? `요즘 하루 ${d.avgKm}km` : '']);
+  if (d.kwh != null) S.push(['쓴 전기', `${d.kwh}kWh`, [wonS(d.won), d.eff && r.usualEff ? `전비 ${d.eff}%(평소 ${r.usualEff}%)` : ''].filter(Boolean).join(' · ')]);
+  if (r.next) S.push([`${esc(r.next.to)}까지`, `${r.next.min}분`, r.next.need ? `배터리 ${r.next.need.pct}%${r.next.after != null ? ` · 도착 때 ${r.next.after}%` : ''}` : `${r.next.km}km`, r.next.after != null && r.next.after < 10]);
+  if (r.park) S.push(['주차 중 소모', `${r.park.soc0 - r.park.soc1}%`, `${r.park.hours}시간 동안${r.park.usual != null ? ` · 보통 하루 ${r.park.usual}%` : ''}`]);
+  el.hidden = !c && !d.trips; if (el.hidden) return;
+  el.innerHTML = `<div class="td-g">${S.map(([k, v, s, w]) => `<div${w ? ' class="warn"' : ''}><span>${k}</span><b>${v}</b><small>${s || ''}</small></div>`).join('')}</div>${r.watch.length ? `<div class="td-w">${r.watch.map((x) => `<button class="${x.level}" data-go="${x.go}">${esc(x.text)}</button>`).join('')}</div>` : ''}`;
+}
+$('todayCard').onclick = (e) => { const g = e.target.closest('[data-go]')?.dataset.go; if (!g) return; if (g === 'tesla') { $('tsCard')?.scrollIntoView({ block:'start', behavior:'smooth' }); return; } show('trips'); pane('trips', g); };
+/** 주행 카드에 쓴 전기 */
+async function tripsEnergy(day) {
+  if (ROLE !== 'admin') return; const l = await api('/api/insight/trips?day=' + encodeURIComponent(day)).catch(() => null); if (!Array.isArray(l) || day !== curDay) return;
+  for (const x of l) { const s = document.querySelector(`#trips [data-id="${x.id}"] .trip-s`); if (!s || s.querySelector('.en') || (x.pct == null && x.kwh == null)) continue; s.insertAdjacentHTML('beforeend', `<span class="en"><em>${x.kwh != null ? `${x.kwh}kWh` : `${x.pct}%`}</em>${x.won ? wonS(x.won) : x.kwh != null && x.pct != null ? `배터리 ${x.pct}%` : '쓴 배터리'}</span>`); }
+}
+/** 주행 상세의 테슬라 기록 */
+async function tripEnergy(id) {
+  if (ROLE !== 'admin') return; const x = await api('/api/insight/trip?id=' + (+id)).catch(() => null), el = $('rpEv'); if (!x || x.none || x.error || !el) return; const c = (k, v, s) => (v == null ? '' : `<div class="ts-c"><span>${k}</span><b>${v}</b>${s ? `<small>${s}</small>` : ''}</div>`), u = x.usual, dv = u && x.eff ? x.eff - u.eff : null;
+  const h = [c('배터리', x.soc0 != null ? `${x.soc0} → ${x.soc1}%` : null, x.kwh != null ? `${x.kwh}kWh${x.won ? ` · ${wonS(x.won)}` : ''}` : ''), c('전비', x.eff ? x.eff + '%' : null, dv != null ? (Math.abs(dv) < 4 ? `같은 길 평소(${u.eff}%)와 비슷` : `같은 길 평소보다 ${Math.abs(dv)}%p ${dv > 0 ? '좋음' : '나쁨'}${u.outC != null && x.outC != null && Math.abs(x.outC - u.outC) >= 5 ? ` · ${x.outC < u.outC ? '더 추운 날' : '더 더운 날'}` : ''}`) : x.whkm ? `${x.whkm}Wh/km` : ''), c('회생제동', x.regen ? `${x.regen}kWh` : null, x.regen && x.kwh ? `쓴 전기의 ${Math.round(x.regen / (x.kwh + x.regen) * 100)}%를 되찾음` : ''), c('오르내림', x.climb ? `↑${x.climb.up}m ↓${x.climb.down}m` : null), c('바깥 온도', x.outC != null ? `${x.outC}°C` : null), c('급조작', x.drv ? `${x.drv.accel + x.drv.brake + x.drv.turn}번` : null, x.drv ? `가속 ${x.drv.accel} · 제동 ${x.drv.brake} · 회전 ${x.drv.turn}` : '')].join(''); if (!h) return;
+  el.innerHTML = `<h3>테슬라 기록</h3><div class="ts-grid" style="margin-top:0">${h}</div>`; el.hidden = false;
+}
+/** 경로 색: 속도·고도·전력. 고도·전력은 그 기록이 있는 주행 하나를 골랐을 때 */
+let TC = null, tcMode = 'speed'; const LEG0 = $('tcLeg').innerHTML;
+async function paintTrip() {
+  const T = TC, m = /[?&]trip=(\d+)/.exec(T.url), one = m && ROLE === 'admin' && T.pts.length > 1; if (!one) tcMode = 'speed'; $('tcSeg').hidden = !one;
+  if (one && !T.ov) { speedLine(T.pts, tripLayer); const o = await api('/api/insight/overlay?trip=' + m[1]).catch(() => null); if (TC !== T) return; T.ov = o?.alt ? o : { alt:[], kw:[] }; const has = { alt:T.ov.alt.length > 5, kw:T.ov.kw.length > 5 }; $('tcSeg').querySelectorAll('[data-tc]').forEach((b) => { b.hidden = b.dataset.tc !== 'speed' && !has[b.dataset.tc]; }); $('tcSeg').hidden = !has.alt && !has.kw; if (tcMode !== 'speed' && !has[tcMode]) tcMode = 'speed'; }
+  $('tcSeg').querySelectorAll('[data-tc]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tc === tcMode))); const V = T.ov?.[tcMode]; if (tcMode === 'speed' || !V) { $('tcLeg').innerHTML = LEG0; return speedLine(T.pts, tripLayer); }
+  const vs = V.map((x) => x[1]).sort((a, b) => a - b), q = (p) => vs[Math.min(vs.length - 1, Math.floor(p * vs.length))], cuts = tcMode === 'kw' ? [-3, 8, 25, 60] : [.2, .4, .6, .8].map(q), C = tcMode === 'kw' ? ['#22c55e', '#94a3b8', '#facc15', '#fb923c', '#ef4444'] : ['#1d4ed8', '#0ea5e9', '#22c55e', '#f59e0b', '#dc2626'], N = tcMode === 'kw' ? ['되찾음', '~8kW', '~25', '~60', '60kW+'] : [`~${cuts[0]}m`, `~${cuts[1]}`, `~${cuts[2]}`, `~${cuts[3]}`, `${cuts[3]}m+`];
+  let j = 0; speedLine(T.pts, tripLayer, (p) => { while (j + 1 < V.length && V[j + 1][0] <= p[0]) j++; const v = V[j]; return !v || Math.abs(v[0] - p[0]) > (T.ov.fine || tcMode === 'alt' ? 30 : 150) ? '#94a3b8' : C[cuts.filter((c) => v[1] > c).length]; }); $('tcLeg').innerHTML = N.map((n, i) => `<span><i style="background:${C[i]}"></i>${n}</span>`).join('');
+}
+$('tcSeg').onclick = (e) => { const b = e.target.closest('[data-tc]'); if (b && TC) { tcMode = b.dataset.tc; paintTrip(); } };
+/** 달마다 충전·주행비 */
+async function loadEvMon() {
+  if (ROLE !== 'admin') return; const l = await api('/api/insight/months').catch(() => null); $('evMon').hidden = !Array.isArray(l) || !l.length; if ($('evMon').hidden) return; const mx = Math.max(...l.map((x) => x.kwh || 0), 1);
+  $('evMonB').innerHTML = `<div class="ev-m">${l.slice().reverse().map((x) => `<div><b>${+x.month.slice(5)}월<small>${x.month.slice(0, 4)}</small></b><div><i style="width:${(x.kwh || 0) / mx * 100}%"></i></div><span>${x.charges ? `충전 ${x.kwh}kWh · ${x.charges}번${x.won ? ` · <b>${wonS(x.won)}</b>` : ''}` : '충전 없음'}</span><small>${[`${x.km.toLocaleString()}km`, x.eff ? `전비 ${x.eff}%` : '', x.wonKm ? `1km ${x.wonKm}원` : '', x.fast ? `급속 ${x.fast}kWh` : '', x.home ? `집 ${x.home}kWh` : ''].filter(Boolean).join(' · ')}</small></div>`).join('')}</div>${l.some((x) => x.charges && x.unpriced) ? '<p class="note">충전 단가를 넣지 않은 충전은 요금에서 뺐습니다. 단가는 관리에서 넣습니다.</p>' : ''}`;
+}
+/** 하루 기록이 빠진 곳 */
+$('qaD').ontoggle = async () => {
+  if (!$('qaD').open) return; $('qaB').innerHTML = '<span class="mut">살펴보는 중…</span>'; const r = await api('/api/insight/quality?day=' + encodeURIComponent(curDay)).catch(() => null); if (!r?.src) { $('qaB').innerHTML = '<span class="mut">읽지 못했습니다</span>'; return; }
+  const X = (t) => (t - r.from) / 86400 * 100; $('qaB').innerHTML = `<div class="qa"><span>주행</span><div>${r.trips.map(([a, b]) => `<i class="tr" style="left:${X(a)}%;width:${Math.max(.6, X(b) - X(a))}%"></i>`).join('')}</div><b></b>${r.src.map((s) => { const runs = []; let a = -1; for (let i = 0; i <= s.cells.length; i++) { const on = s.cells[i] === '1'; if (on && a < 0) a = i; if (!on && a >= 0) { runs.push([a, i]); a = -1; } } const k = 100 / s.cells.length; return `<span>${s.name}</span><div>${runs.map(([x, y]) => `<i style="left:${x * k}%;width:${(y - x) * k}%"></i>`).join('')}</div><b class="${s.pct != null && s.pct < 60 ? 'low' : ''}">${s.pct == null ? '-' : s.pct + '%'}</b>`; }).join('')}<span></span><div class="ax"><em>0시</em><em>6</em><em>12</em><em>18</em><em>24시</em></div><b></b></div><p class="note">%는 달린 시간 가운데 기록이 있는 비율입니다.${r.speed ? (Math.abs(r.speed.diff) < 1 ? ' 차 속도와 대시캠 GPS 속도가 거의 같습니다' : ` 차 속도가 대시캠 GPS보다 ${Math.abs(r.speed.diff)}km/h ${r.speed.diff >= 0 ? '높게' : '낮게'} 나옵니다`) + `(${r.speed.n.toLocaleString()}번 비교).` : ''}</p>`;
+};
 async function loadTsAn() {
   const box = $('tsAnBody'); box.innerHTML = '<p class="mut">분석 중…</p>';
   const r = await api('/api/tesla/analysis?days=' + $('tsAnD').value).catch(() => ({ error:'읽지 못했습니다' }));
@@ -4292,11 +4359,9 @@ $('roadSay').onclick = () => rdPost('/api/road/say'); $('roadUnhide').onclick = 
 document.querySelectorAll('[data-tab="settings"]').forEach((b) => b.addEventListener('click', () => loadRoad().then(renderRoadInfo)));
 setTimeout(() => { loadRoad(); if (ROLE === 'admin') api('/api/assist').then((r) => { if (r.buttons) $('asBtns').innerHTML = r.buttons.map((b) => `<button class="btn sm" data-a="${esc(b.id)}">${esc(b.name)}</button>`).join(''); }).catch(() => {}); }, 300);
 setInterval(() => { if (!document.hidden && tab === 'live') loadRoad(); }, 30000);
-const tsAnClose = () => { $('tsAnDlg').classList.remove('on'); document.body.style.overflow = ''; };
-$('tsAnB').onclick = () => { $('tsAnDlg').classList.add('on'); document.body.style.overflow = 'hidden'; loadTsAn(); };
-$('tsAnD').onchange = loadTsAn; $('tsAnC').onclick = tsAnClose;
-$('tsAnBody').onclick = (e) => { const b = e.target.closest('[data-a]'); if (!b) return; tsAnClose(); openSim({ from:+b.dataset.a, to:+b.dataset.b }, `주행 · ${KST(+b.dataset.a, true)}`); };
-addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('tsAnDlg').classList.contains('on')) tsAnClose(); });
+$('tsAnB').onclick = () => { show('trips'); pane('trips', 'ev'); scrollTo(0, 0); };
+$('tsAnD').onchange = loadTsAn;
+$('tsAnBody').onclick = (e) => { const b = e.target.closest('[data-a]'); if (!b) return; openSim({ from:+b.dataset.a, to:+b.dataset.b }, `주행 · ${KST(+b.dataset.a, true)}`); };
 setInterval(() => { if (TS?.sum && !document.hidden) $('tsAge').textContent = `${TS_ST[TS.state] || ''}${TS.state ? ' · ' : ''}${ago(TS.sum.ts)}`; }, 30000);
 
 // ---------- 시작 ----------

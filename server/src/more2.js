@@ -293,7 +293,14 @@ function create({ db, env, cfg, log, alerts, vision, sendCmd, more, clipFile = (
   }
 
   // ---------- 7 정기 점검 ----------
-  const odoKm = () => db.prepare('SELECT COALESCE(SUM(dist_m), 0) AS m FROM trips').get().m / 1000;
+  /** 달린 거리: 테슬라 계기판이 있으면 그 증가분으로(대시캠이 꺼져 있던 주행도 셈), 없으면 기록한 주행 합계. 기준을 이어 붙여 점검 기록이 튀지 않는다 */
+  const carOdo = () => { try { return db.prepare('SELECT odo_km k FROM tesla_hist WHERE odo_km IS NOT NULL ORDER BY ts DESC LIMIT 1').get()?.k ?? null; } catch { return null; } };
+  const odoKm = () => {
+    const own = db.prepare('SELECT COALESCE(SUM(dist_m), 0) AS m FROM trips').get().m / 1000, t = carOdo(); let b = kv('odoBase', null);
+    if (t == null) return b ? Math.max(b.last || 0, own) : own;
+    if (!b || t < b.t - 1) db.kv.set('odoBase', b = { t, o: b ? b.last : own, last: b ? b.last : own });      // 처음이거나 차가 바뀜
+    const k = b.o + Math.max(0, t - b.t); if (k > (b.last || 0) + 1) db.kv.set('odoBase', { ...b, last: k }); return k;
+  };
   function maint() {
     const items = kv('maint', null) || MAINT_DEFAULT.map((x) => ({ ...x, lastKm: Math.round(odoKm()), lastTs: now() }));
     const km = odoKm(), t = now();
@@ -430,7 +437,7 @@ function create({ db, env, cfg, log, alerts, vision, sendCmd, more, clipFile = (
     if (hm >= '01:00' && hm < '05:00' && db.kv.get('dangerFor') !== kstDay(now())) { db.kv.set('dangerFor', kstDay(now())); try { danger(90); } catch (e) { log('위험 구간 계산 오류', e.message); } }
   }
 
-  return { videoState, devices, forgetDevice, clockCheck, reread, gaps, gapFill, gapStatus, insuranceVideo, graph, autoReread, selfCheck, selfStatus, routes, danger, dangerDay, maint, setMaint, maintDone, maintCheck, monthly, monthlyTick, devFp, onLogin, suggestPlaces, tick };
+  return { videoState, devices, forgetDevice, clockCheck, reread, gaps, gapFill, gapStatus, insuranceVideo, graph, autoReread, selfCheck, selfStatus, routes, danger, dangerDay, maint, carOdo, setMaint, maintDone, maintCheck, monthly, monthlyTick, devFp, onLogin, suggestPlaces, tick };
 }
 
 module.exports = { create, MAINT_DEFAULT };

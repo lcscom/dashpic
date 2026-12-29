@@ -99,9 +99,9 @@ function create({ db, env, cfg, log, alerts, broadcast, telehist, driving = () =
     const b = altLast.get(s.ts - 3 * D, s.ts); return b && haversine(b, s) <= 150 ? r1(b.alt) : null;
   }
   let sigLast = null;
-  function recordFlat(ts, o) {
+  function recordFlat(ts, o, pre = 'stream') {
     if (!sigLast) recordAll(ts, {});
-    db.tx(() => { for (const [k0, v0] of Object.entries(o)) { const k = 'stream.' + k0, v = v0 == null ? '없음' : String(v0).slice(0, 80); if (sigLast.get(k) !== v) { insSig.run(k, ts, v); sigLast.set(k, v); } } });
+    db.tx(() => { for (const [k0, v0] of Object.entries(o)) { const k = pre + '.' + k0, v = v0 == null ? '없음' : String(v0).slice(0, 80); if (sigLast.get(k) !== v) { insSig.run(k, ts, v); sigLast.set(k, v); } } });
   }
   function recordAll(ts, data) {
     if (!sigLast) { sigLast = new Map(); for (const r of db.prepare('SELECT k, v, MAX(ts) FROM tesla_sig GROUP BY k').all()) sigLast.set(r.k, r.v); }
@@ -389,7 +389,7 @@ function create({ db, env, cfg, log, alerts, broadcast, telehist, driving = () =
       const cur = ex.vin === vin ? ex : { vin, items: {} };
       const todo = EXTRA.filter((e) => { const x = cur.items[e.id]; return !x || now() - x.ts > (force ? 60 : x.error ? H : e.ttl); }).filter((e) => !e.live || store().state === 'online' || !cur.items[e.id]);
       for (const e of todo) {
-        try { cur.items[e.id] = { ts: now(), data: scrub((({ response, ...rest }) => (response !== undefined ? response : rest))(await call(e.path(vin), { method: e.method, body: e.body?.(vin), manual: true }))) }; }
+        try { cur.items[e.id] = { ts: now(), data: scrub((({ response, ...rest }) => (response !== undefined ? response : rest))(await call(e.path(vin), { method: e.method, body: e.body?.(vin), manual: true }))) }; if (!['nearby', 'notes', 'stream'].includes(e.id)) recordFlat(now(), Object.fromEntries(flatten(cur.items[e.id].data, '', new Map())), 'x_' + e.id); }
         catch (err) {
           if (['login', 'budget', 'rate', 'net'].includes(err.code) || err.status === 402 || err.status === 429) { cur.stop = err.message; break; }
           cur.items[e.id] = { ts: now(), error: err instanceof TeslaError ? err.message : '읽지 못했습니다', data: cur.items[e.id]?.data };
@@ -412,7 +412,7 @@ function create({ db, env, cfg, log, alerts, broadcast, telehist, driving = () =
     let ex = null, error = null;
     try { ex = await extras(force); } catch (e) { error = e instanceof TeslaError ? e.message : '읽지 못했습니다'; }
     const items = ex?.items || {};
-    return { ...view(), data: store().data || null, error: error || ex?.stop || null, extra: EXTRA.map((e) => ({ id: e.id, name: e.name, ...(items[e.id] || {}) })) };
+    return { ...view(), names: TM.NAMES, data: store().data || null, error: error || ex?.stop || null, extra: EXTRA.map((e) => ({ id: e.id, name: e.name, ...(items[e.id] || {}) })) };
   }
   const hist = (days) => db.prepare('SELECT ts, soc, range_km, odo_km, in_c, out_c, tires FROM tesla_hist WHERE ts >= ? ORDER BY ts LIMIT 20000').all(now() - days * D);
   function setCfg(o) {
@@ -420,15 +420,21 @@ function create({ db, env, cfg, log, alerts, broadcast, telehist, driving = () =
     db.kv.set('teslaCfg', { on: o.on === undefined ? c.on : !!o.on, alert: o.alert === undefined ? c.alert : !!o.alert, cmd: o.cmd === undefined ? c.cmd : !!o.cmd, driveSec: n(o.driveSec, 60, 1800, c.driveSec), dailyMax: n(o.dailyMax, 20, 2000, c.dailyMax), capUsd: Math.min(10, Math.max(1, Math.round((+o.capUsd || c.capUsd) * 10) / 10)) });
   }
   function prune() { const t = now() - (cfg().retainDaysGps || 730) * D; db.prepare('DELETE FROM tesla_hist WHERE ts < ?').run(t); stream.prune(Math.max(t, now() - 365 * D)); db.prepare('DELETE FROM tesla_sig WHERE ts < ? AND (k, ts) NOT IN (SELECT k, MAX(ts) FROM tesla_sig GROUP BY k)').run(t); }
-  function analysis(days) {
-    const from = now() - days * D;
-    const S = db.prepare('SELECT j FROM tesla_hist WHERE ts >= ? AND j IS NOT NULL ORDER BY ts LIMIT 100000').all(from).map((r) => JSON.parse(r.j));
+  const TM = require('./tesla-metrics'); let dvC = null;
+  /** 가공 값: 최근 30일과 그 앞 30일 */
+  function derived() { const h = db.prepare('SELECT MAX(ts) m FROM tesla_hist').get().m; if (dvC && (dvC.h === h || now() - dvC.at < 120)) return dvC.v; const A = analysis(30), B = analysis(30, now() - 30 * D); dvC = { h, at: now(), v: TM.derived(A.samples ? A : null, B.samples ? B : null) }; return dvC.v; }
+  const metrics = (days) => ({ ...TM.metrics({ db, now, days }), derived: derived() });
+  /** 받은 값 모두 + 변화 + 계산 방법을 글자 파일로 */
+  async function text(days) { const a = await all(false), M = TM.metrics({ db, now, days }), ch = db.prepare('SELECT k, ts, v FROM tesla_sig WHERE ts > ? ORDER BY ts DESC LIMIT 20000').all(now() - days * D).filter((c) => !TM.TIME.test(c.k)); return TM.txt({ all: a, M, dv: derived(), changes: ch }); }
+  function analysis(days, to = now()) {
+    const from = to - days * D;
+    const S = db.prepare('SELECT j FROM tesla_hist WHERE ts >= ? AND ts <= ? AND j IS NOT NULL ORDER BY ts LIMIT 100000').all(from, to).map((r) => JSON.parse(r.j));
     const homes = db.prepare('SELECT name, lat, lon, radius_m FROM geofences').all().filter((g) => /집|home/i.test(g.name));
     const gps = db.prepare('SELECT ts, kmh, alt FROM gps WHERE fix = 1 AND ts BETWEEN ? AND ? ORDER BY ts');
-    return require('./tesla-an').analyze({ S, now: now(), trips: S.length ? db.prepare('SELECT * FROM trips WHERE start_ts >= ? AND dist_m >= 1000 ORDER BY start_ts DESC LIMIT 300').all(Math.max(from, S[0].ts - 3600)).reverse() : [], gps: (a, b) => gps.all(a, b), sec: (a, b) => stream.range(a, b), price: { fast: cfg().priceFast || 0, slow: cfg().priceSlow || 0, home: cfg().priceHome || 0, isHome: (c) => c.lat != null && homes.some((g) => haversine(g, c) <= g.radius_m) } });
+    return require('./tesla-an').analyze({ S, now: to, trips: S.length ? db.prepare('SELECT * FROM trips WHERE start_ts >= ? AND start_ts <= ? AND dist_m >= 1000 ORDER BY start_ts DESC LIMIT 300').all(Math.max(from, S[0].ts - 3600), to).reverse() : [], gps: (a, b) => gps.all(a, b), sec: (a, b) => stream.range(a, b), price: { fast: cfg().priceFast || 0, slow: cfg().priceSlow || 0, home: cfg().priceHome || 0, isHome: (c) => c.lat != null && homes.some((g) => haversine(g, c) <= g.radius_m) } });
   }
   const signal = (k, days) => db.prepare('SELECT ts, v FROM (SELECT ts, v FROM tesla_sig WHERE k = ? AND ts >= ? ORDER BY ts DESC LIMIT 3000) ORDER BY ts').all(k, now() - days * D).map((r) => [r.ts, r.v]);
-  return { publicKey, setApp, loginUrl, callback, selectCar, unlink, read, tick, view, all, hist, setCfg, prune, analysis, signal, secRange: (x, y) => stream.range(x, y), stream, command, navigate, call, PUBKEY_PATH };
+  return { publicKey, setApp, loginUrl, callback, selectCar, unlink, read, tick, view, all, hist, setCfg, prune, analysis, metrics, text, signal, secRange: (x, y) => stream.range(x, y), stream, command, navigate, call, PUBKEY_PATH };
 }
 
 module.exports = { create, summarize, scrub, PUBKEY_PATH };

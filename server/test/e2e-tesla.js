@@ -64,6 +64,7 @@ const req = (m, p, o, ck = cookie) => new Promise((ok, no) => { const r = http.r
     srv = cp.spawn(process.execPath, ['--no-warnings', 'server.js', '#e2e-tesla'], { cwd: ROOT, env: { ...process.env, PORT: String(PORT), DATA_DIR: DATA, PUBLIC_URL: BASE, RTSP_TUNNEL_PORT: '18954', HTTP_TUNNEL_PORT: '18480', MEDIAMTX_API: 'http://127.0.0.1:1', TESLA_AUTH: T, TESLA_TOKEN: T + '/token', TESLA_API: T, TESLA_TICK_MS: '3600000', TESLA_STREAM_PORT: String(SP), TESLA_CLIENT_CA: TLSD + '/trust.crt' } });
     srv.stdout.on('data', (d) => out += d); srv.stderr.on('data', (d) => out += d); process.on('exit', () => { if (process.exitCode) console.error(out.slice(-3000)); });
     for (let i = 0; i < 40; i++) { try { if ((await req('GET', '/healthz')).code === 200) break; } catch {} await sleep(200); }
+    assert.notStrictEqual((await req('GET', '/api/world/14/13973/6350.json', null, '')).code, 200, '3D 지도 자료도 로그인 뒤에만');
     // 공개 키: 로그인 없이, 첫 설정 전에도
     let r = await req('GET', '/.well-known/appspecific/com.tesla.3p.public-key.pem'); assert.strictEqual(r.code, 200);
     assert.strictEqual(crypto.createPublicKey(r.t).asymmetricKeyDetails.namedCurve, 'prime256v1'); assert(!/PRIVATE/.test(r.t));
@@ -141,6 +142,10 @@ const req = (m, p, o, ck = cookie) => new Promise((ok, no) => { const r = http.r
 
     // 항목별 이력: 바뀐 값만
     r = await req('GET', '/api/tesla/signal?k=charge_state.battery_level'); assert.deepStrictEqual(r.j.map((x) => x[1]), ['72', '80', '70', '80'], r.t);
+    // 모든 항목의 변화와 txt
+    r = await req('GET', '/api/tesla/metrics?days=7'); { const b = r.j.list.find((x) => x.k === 'charge_state.battery_level'); assert(b && b.v === '80%' && b.prev === '70%' && b.was === '72%' && b.diff === 8 && b.n === 3 && /주차/.test(b.use), JSON.stringify(b)); assert(r.j.derived.length >= 10 && r.j.derived.every((x) => x.how && x.from) && r.j.changed >= 1); }
+    r = await req('GET', '/api/tesla/all.txt?days=7'); assert(/attachment/.test(r.h['content-disposition']) && r.t.charCodeAt(0) === 0xfeff && /72% → 80% \(\+8\)/.test(r.t) && /계산: /.test(r.t) && /battery_level\): 80%/.test(r.t) && /정비 이력/.test(r.t), r.t.slice(0, 1500)); assert(!/access_token|refresh_token|Bearer/i.test(r.t), '토큰은 들어가지 않음');
+    assert.notStrictEqual((await req('GET', '/api/tesla/all.txt', null, '')).code, 200); assert.notStrictEqual((await req('GET', '/api/insight/today', null, '')).code, 200);
     // 분석: 20일치를 넣고 답을 아는 값과 비교
     const { DatabaseSync } = require('node:sqlite'), sdb = new DatabaseSync(path.join(DATA, 'dashpic.db')); sdb.exec('PRAGMA busy_timeout=5000; BEGIN; DELETE FROM tesla_hist');
     const hi = sdb.prepare('INSERT INTO tesla_hist(ts, j) VALUES (?, ?)'), ti = sdb.prepare('INSERT INTO trips(start_ts, end_ts, dist_m, max_kmh, moving_s) VALUES (?,?,?,?,?)'), gi = sdb.prepare("INSERT OR REPLACE INTO gps(ts, src, fix, lat, lon, kmh, alt) VALUES (?, 'phone', 1, 37.5, 127, ?, ?)");
@@ -180,11 +185,12 @@ const req = (m, p, o, ck = cookie) => new Promise((ok, no) => { const r = http.r
       await page.evaluate(() => document.getElementById('tsAll').click()); await sleep(900);
       assert(await page.$$eval('#tsAllBody details', (l) => l.length) >= 25);
       if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT + '/all.png' });
+      assert(await page.$('#tsM .ts-ch') && await page.$$eval('#tsDv .ts-dv > div', (l) => l.length) >= 10, '달라진 값·가공 값');
       await page.fill('#tsQ', '타이어'); assert(await page.$$eval('#tsAllBody .ts-kv div', (l) => l.length) >= 4);
       await page.fill('#tsQ', ''); await page.evaluate(() => document.querySelector('[data-sig="charge_state.battery_level"]').click()); await sleep(400); assert(await page.$('.ts-sigv svg'), '항목 이력 그래프');
       await page.evaluate(() => { document.getElementById('tsClose').click(); document.getElementById('tsAnB').click(); }); await sleep(900);
-      assert(await page.$$eval('#tsAnBody .ts-an', (l) => l.length) >= 7);
-      if (process.env.SHOT) { await page.evaluate(() => document.getElementById('toasts').replaceChildren()); await page.screenshot({ path: process.env.SHOT + '/an1.png' }); await page.evaluate(() => { document.getElementById('tsAnDlg').scrollTop = 1150; }); await sleep(200); await page.screenshot({ path: process.env.SHOT + '/an2.png' }); }
+      assert(await page.$$eval('#tsAnBody .ts-an', (l) => l.length) >= 7); assert(await page.$eval('#tsAnBody', (e) => e.offsetParent !== null), '전기차 화면이 열림'); assert(await page.$$eval('#evMonB .ev-m > div', (l) => l.length) >= 1, '달마다 충전');
+      if (process.env.SHOT) { await page.evaluate(() => document.getElementById('toasts').replaceChildren()); await page.screenshot({ path: process.env.SHOT + '/an1.png' }); await page.evaluate(() => { scrollTo(0, 1150); }); await sleep(200); await page.screenshot({ path: process.env.SHOT + '/an2.png' }); }
       await page.evaluate(() => document.querySelector('#tsAnBody [data-a]').click()); await sleep(1500); assert(await page.$eval('#sim', (e) => e.classList.contains('on')), '주행 → 시뮬레이터');
       if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT + '/sim.png', fullPage: false });
       await page.evaluate(() => { closeSim(); tsOpenSetup(); }); await sleep(900);

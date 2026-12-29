@@ -49,6 +49,22 @@ car = lambda y: {'c': 'car', 'x': 6.0, 'y': y, 'yaw': 0.0, 'z': 0.0}; ys = [2.5,
 fs = scan.free_spots([car(y) for y in ys], hid, hid[:, 2], P, np.array([50., 50.]), [{'name': '3번', 'p': np.array([5., 21.6, 1.8])}]); assert [round(f['y'], 1) for f in fs] == [7.5, 15.0, 17.5], fs
 print('OK 빈칸', len(fs))
 # ---- 지표: 화면 글자, 시각 어긋남, 지도 겹치기, 가로지르는 차, 주차 판단 ----
+# ---- 속도계·GPS에 묶기: 화면 복원이 튀고(30배), 돌아가고, 빠져도 지도 위 길은 맞아야 한다 ----
+import copy, track
+def drive(seed=5):
+    r = np.random.default_rng(seed); t = np.arange(0, 60, .25); v = np.clip(12 * np.sin(t / 60 * math.pi) + 2 * np.sin(t / 3), 0, None); v[(t > 30) & (t < 36)] = 0; h = 1.1 * np.tanh((t - 20) / 3) - 1.3 * np.tanh((t - 45) / 3); P = np.cumsum(np.stack([np.cos(h), np.sin(h)], 1) * (v * .25)[:, None], 0)
+    R = np.array([[[math.sin(a), -math.cos(a), 0], [0, 0, -1], [math.cos(a), math.sin(a), 0]] for a in h]); C = np.c_[P, np.full(len(t), 1.35)]; X = np.concatenate([c + np.c_[r.uniform(-12, 12, 6), r.uniform(-12, 12, 6), r.uniform(-1.3, 8, 6)] for c in C]); f = np.repeat(t, 6); obs = [np.c_[np.zeros((6, 2)), np.arange(6) + 6 * i] for i in range(len(t))]
+    m = {'k': np.arange(len(t)), 't': t, 'C': C, 'R': R, 'X': X, 'rgb': np.zeros((len(X), 3), np.uint8), 'first': f, 'obs': obs, 'src': 'speed', 'cam': scan.Cam(*scan.LENS), 'est': False, 'camH': None, 's': (1, 1), 'gq': .5}
+    T = np.arange(0, 60, .5); L = {'t': T, 'kmh': np.round(np.interp(T, t, v) * 3.6), 'fix': [(x, 37.5 + (np.interp(x - 1, t, P[:, 1]) + r.normal(0, 1.5)) / track.KY, 127 + (np.interp(x - 1, t, P[:, 0]) + r.normal(0, 1.5)) / (111320 * math.cos(math.radians(37.5)))) for x in np.arange(0, 60, 1.)]}; return m, L, P
+m, L, P = drive(); went = lambda a, b: float(np.interp(np.linspace(a, b, 2 + int(abs(b - a) * 5)), L['t'], L['kmh']).mean() / 3.6 * (b - a)); fr = [(x, None) for x in m['t']]
+def err(M, geo): t = np.concatenate([q['t'] for q in M]); C = np.vstack([q['C'] for q in M]); o = [(geo['lon'] - 127) * 111320 * math.cos(math.radians(37.5)), (geo['lat'] - 37.5) * track.KY]; return np.hypot(*(C[:, :2] + o - np.stack([np.interp(t, m['t'], P[:, i]) for i in (0, 1)], 1)).T)
+for name in ('그대로', '망가짐', '화면 없음'):
+    if name == '그대로': M = [copy.deepcopy(m)]
+    elif name == '화면 없음': M = []
+    else:
+        a = track.part(m, range(0, 150)); b = track.part(m, range(170, 240)); j = a['first'] > a['t'][60]; o = a['C'][60].copy(); a['C'][61:] = o + (a['C'][61:] - o) * 30; a['X'][j] = o + (a['X'][j] - o) * 30; scan.move(b, 2.2, np.array([9e4, 7e4, 0])); M = [a, b]
+    M, n, w = track.tidy(M, went); tm = {}; M, geo = scan.settle(M, L, fr, None, 1.35, 60, went, tm); e = err(M, geo); print('길 묶기', name, '끊음', n, '오차', round(float(e.mean()), 1), round(float(e.max()), 1), tm); assert geo and e.mean() < 3 and e.max() < 9 and len({int(k) for q in M for k in q['k']}) >= 236, name
+assert scan.settle([copy.deepcopy(m)], {**L, 'fix': []}, fr, None, 1.35, 60, went, {})[1] is None
 import tele
 o = tele.parse_osd(('s0n10I', '2026-12-2818:46:43', '0km/h', "127°2.562'E,37°27.952'N")); assert o == {'epoch': 1798451203, 'kmh': 0, 'lon': 127.0427, 'lat': 37.465867}, o
 assert tele.parse_osd(['abc', '2026-13-40 99:00:00']) == {}

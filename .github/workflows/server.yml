@@ -41,7 +41,7 @@ jobs:
           node --check server.js
           for f in src/*.js src/routes/*.js; do [ -f "$f" ] && node --check "$f"; done
           python3 -c "import ast,sys; ast.parse(open('../deploy/agent.py').read())"
-          python3 -m py_compile vision/engine.py vision/worker.py vision/scan.py
+          python3 -m py_compile vision/engine.py vision/worker.py vision/scan.py vision/track.py
           # 배포 호환: 직접 빌드하는 서비스의 이미지 이름은 dashpic-hub: 로 시작해야 한다(옛 에이전트가 받으려다 실패하지 않게)
           python3 -c "import re,sys; imgs=re.findall(r'^\s+image:\s*(\S+)', open('docker-compose.yml').read(), re.M); bad=[m for m in imgs if '/' not in m and not m.startswith('dashpic-hub:')]; print('이미지', imgs, '오류', bad); sys.exit(1 if bad else 0)"
       - name: Integration tests

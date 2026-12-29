@@ -60,6 +60,7 @@ const control = require('./src/control').create({ env, log });
 const telehist = require('./src/telehist').create({ db });
 // 테슬라 연동(공식 Fleet API, 읽기 전용). '달리는 중' = 대시캠이 켜져 있고 최근 2분 안에 움직임
 const tesla = require('./src/tesla').create({ db, env, cfg, log, alerts, broadcast, telehist, driving: () => { const c = db.kv.get('car'); return !!(state.camOnline && c && c.moving && now() - c.ts < 120); } });
+const world = require('./src/world').create({ env, log, kv: db.kv, version: PKG.version });
 const tiles = require('./src/tiles').create({ env, cfg, log, version: PKG.version });
 const garage = env.BASE_PATH ? null : require('./src/garage').create({ db, env, cfg, control, log });
 const mediamtx = require('./src/mediamtx').create({ env, log });
@@ -497,7 +498,7 @@ const decode = (v) => { try { return decodeURIComponent(v); } catch { throw new 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const dayParam = (v) => { if (v == null || v === '') return null; if (!DAY_RE.test(v)) throw new HttpError(400, '날짜 형식(YYYY-MM-DD)'); return v; };
 
-const STATIC = { '/': 'index.html', '/index.html': 'index.html', '/login': 'login.html', '/setup': 'setup.html', '/app': 'app.html', '/teslacam': 'teslacam.html', '/scan': 'scan.html', '/manifest.webmanifest': 'manifest.webmanifest', '/icon.svg': 'icon.svg', '/sw.js': 'sw.js' };
+const STATIC = { '/': 'index.html', '/index.html': 'index.html', '/login': 'login.html', '/setup': 'setup.html', '/app': 'app.html', '/teslacam': 'teslacam.html', '/scan': 'scan.html', '/drive3d': 'drive3d.html', '/map3d.js': 'map3d.js', '/manifest.webmanifest': 'manifest.webmanifest', '/icon.svg': 'icon.svg', '/sw.js': 'sw.js' };
 // 외부 CDN 없이 서버가 직접 제공(차량 브라우저·사내망에서도 동작)
 const VENDOR = {
   'leaflet.js': require.resolve('leaflet/dist/leaflet.js'),
@@ -736,7 +737,7 @@ function familyDeny(role, method, p) {
     if (method === 'GET' && p.startsWith('/frames/') && db.kv.get('parkSpot')?.photo === 'frame:' + path.basename(p, '.jpg')) return null;   // 주차 사진이 1초 사진일 때
     return 'deny';
   }
-  if (p === '/api/tesla' || p.startsWith('/api/tesla/')) return 'deny';   // 차 위치·계정 정보 — 관리자만
+  if (p === '/api/tesla' || p.startsWith('/api/tesla/') || p.startsWith('/api/insight/')) return 'deny';   // 차 위치·계정 정보 — 관리자만
   if (p.startsWith('/api/push/') || p === '/sw.js') return null;   // 내 브라우저 알림 구독은 누구나
   if (role === 'video') {
     if (p.startsWith('/webrtc/')) return null;   // 라이브 보기(WebRTC 신호)는 POST라도 허용
@@ -757,7 +758,9 @@ function accessLog(user, p) {
 
 // ---------- 라우터 ----------
 const { NEXT } = require('./src/routes/next');
-const routeCtx = () => ({ scan, tesla, drive, liveView, liveInfo, ent, syncRec, more, more2, highlight, guard, scene, frames, vision, telehist, track, tier, garage, PKG, accessLog, alerts, auth, body, cfg, clipGroups, control, dayParam, db, decode, env, evidence, extras, fs, handoffToken, hostOf, http, journal, json, kstDay, log, logs, media, mediamtx, now, num, ops, parseClip, path, pending, pipeline, pkgDetail, readJson, sendCmd, sendConfig, serveFile, settings, snaps, snapshot, sse, state, tunnel, uploading, wpush });
+let insight = null;
+const drive3d = require('./src/path3d').create({ db, track, tesla, scan: () => scan, frames, now });
+const routeCtx = () => ({ insight: (insight ||= require('./src/insight').create({ db, tesla, more2, journal, cfg, now, haversine: require('./src/util').haversine, kstDay, dayRange: require('./src/util').dayRange })), scan, tesla, drive, liveView, liveInfo, ent, syncRec, more, more2, highlight, guard, scene, frames, vision, telehist, track, tier, garage, PKG, accessLog, alerts, auth, body, cfg, clipGroups, control, dayParam, db, decode, env, evidence, extras, fs, handoffToken, hostOf, http, journal, json, kstDay, log, logs, media, mediamtx, now, num, ops, parseClip, path, pending, pipeline, pkgDetail, readJson, sendCmd, sendConfig, serveFile, settings, snaps, snapshot, sse, state, tunnel, uploading, wpush });
 let routes = [];
 const STATE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const server = http.createServer(async (req, res) => {
@@ -966,6 +969,8 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'GET') return json(res, 200, { mutes: alerts.mutes(), quiet: { from: cfg().quietFrom, to: cfg().quietTo } });
       if (req.method === 'POST' && sess.role === 'admin') { const o = await readJson(req, 512); try { return json(res, 200, { mutes: alerts.mute(o.type, +o.hours || 0) }); } catch (e) { return json(res, 400, { error: e.message }); } }
     }
+    if (p.startsWith('/api/world/') && req.method === 'GET') return await world.handle(req, res, p);
+    if (p === '/api/drive3d') { const g = (k) => num(u.searchParams.get(k)), r = drive3d({ trip: g('trip'), from: g('from'), to: g('to'), admin: sess?.role === 'admin' }); return r ? json(res, r.error ? 422 : 200, r) : json(res, 404, { error: '이 주행을 찾지 못했습니다' }); }
     if (p === '/api/track') {
       let from = num(u.searchParams.get('from')), to = num(u.searchParams.get('to'));
       const tripId = num(u.searchParams.get('trip'));
@@ -1158,7 +1163,7 @@ const timers = [
   setInterval(safe('가용성 기록', () => { ent.availTick().catch(() => {}); }), 60e3),
   setInterval(safe('테슬라', () => { tesla.tick().catch((e) => log('테슬라 오류', e.message)); }), +(process.env.TESLA_TICK_MS || 30e3)),
   setInterval(safe('3D 복원', () => { scan.tick().catch((e) => log('3D 복원 오류', e.message)); }), +(process.env.SCAN_TICK_MS || 60e3)),
-  setInterval(safe('3D 복원 정리', () => scan.retention()), 3600e3),
+  setInterval(safe('3D 복원 정리', () => { scan.retention(); world.prune(); }), 3600e3),
   setInterval(safe('주행 안내', () => { drive.tick().catch((e) => log('주행 안내 오류', e.message)); }), +(process.env.ROAD_TICK_MS || 30e3)),
   setInterval(safe('테슬라 이력 정리', () => tesla.prune()), 24 * 3600e3),
   setInterval(safe('감사 로그 정리', () => ent.auditPrune()), 6 * 3600e3),
@@ -1198,7 +1203,7 @@ process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
 
 server.on('error', (e) => { logErr('listen', e); process.exit(1); });
-routes = ['scan', 'road', 'tesla', 'admin', 'features', 'live'].map((n) => require('./src/routes/' + n).create(routeCtx()));
+routes = ['insight', 'scan', 'road', 'tesla', 'admin', 'features', 'live'].map((n) => require('./src/routes/' + n).create(routeCtx()));
 server.listen(+env.PORT, () => {
   log(`대시픽 서버 v${PKG.version} :${env.PORT} (${cfg().publicUrl})`);
   if (auth.needsSetup()) log(`첫 실행: 웹에서 관리자 계정을 만드세요. 설정 코드 ${auth.setupCode()}`);
