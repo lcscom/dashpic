@@ -143,7 +143,7 @@ function create({ db, env, cfg, log, vision, media, track, teslaSec = () => [], 
     }
   }
   /** 분석 방식이 바뀌면 최근 것부터 다시(원래 영상이 남아 있는 것만) */
-  if ((db.kv.get('scanV') || 1) < 8) { for (const r of db.prepare('SELECT id FROM scans WHERE state = 4 ORDER BY at DESC LIMIT 8').all()) if (fs.existsSync(f(r.id, 'mp4'))) db.prepare("UPDATE scans SET state = 2, tries = 0, p = 0.04, w = '새 방식으로 다시 분석', upd = ? WHERE id = ?").run(now(), r.id); db.kv.set('scanV', 8); }
+  if ((db.kv.get('scanV') || 1) < 9) { for (const r of db.prepare('SELECT id FROM scans WHERE state = 4 ORDER BY at DESC LIMIT 8').all()) if (fs.existsSync(f(r.id, 'mp4'))) db.prepare("UPDATE scans SET state = 2, tries = 0, p = 0.04, w = '새 방식으로 다시 분석', upd = ? WHERE id = ?").run(now(), r.id); db.kv.set('scanV', 9); }
   let busy = false;
   async function tick() {
     if (busy) return; busy = true;

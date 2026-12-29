@@ -128,6 +128,15 @@ for k in (1.0, 1.3):      # 세계가 1.3배로 잘못 그려졌으면 0.77을 �
     r, note = cars.plate_scale(trs, plb, lambda n: G_[n], ps, S); assert r and abs(r * k - 1) < .03 and len(note) == 2, (k, r, note)
 assert cars.plate_scale(trs[:1], [[] for _ in cs], lambda n: G_[n], ps, S) == (None, [])
 print('OK 기울기·번호판 자')
+# ---- 같은 화면에 따로 보인 뒤차 떼어 내기, 차 칠 색 ----
+fx = lambda x, y: {'x': x, 'y': y, 'yaw': face_, 'z': 0., 'sz': [4.6, 1.86, 1.5]}; still_ = [(R0, C0, cam)] * 12; pb = lambda f: (lambda p: np.array([p[:, 0].min(), p[:, 1].min(), p[:, 0].max(), p[:, 1].max()]))(scan.project(cam, R0, C0, scan.corners(f['x'], f['y'], f['yaw'], f['sz']))[0])
+A_ = {'c': 'car', 'fit': fx(1, 9), 'n': 12}; q0 = pb(A_['fit']); A_['o'] = [(n, {'b': q0}) for n in range(12)]; w_ = q0[2] - q0[0]
+back_ = q0 + [w_ * .75, -4, w_ * .5, -12]; half = np.array([q0[0] + w_ * .55, q0[1] + 1, q0[2], q0[3] - 1]); B_ = {'c': 'car', 'fit': None, 'same': A_, 'n': 12, 'o': [(n, {'b': half if n < 4 else back_}) for n in range(12)]}
+L_ = [A_, B_]; new = cars.twin(L_, [A_], still_, S); assert len(new) == 1 and new[0]['n'] == 8 and B_['same'] is A_ and B_['n'] == 4 and not new[0].get('same'), (new, B_['n'])
+def car_(body, lamps): f = np.full((300, 400, 3), 90, np.uint8); cv2.rectangle(f, (100, 80), (300, 220), body[::-1], -1); cv2.rectangle(f, (120, 85), (280, 130), (40, 38, 35), -1); [cv2.rectangle(f, (x, 150), (x + 28, 175), (20, 20, 200), -1) for x in ((104, 268) if lamps else ())]; return f
+pt = lambda f: cars.paint([(n, {'b': np.array([100, 80, 300, 220.]), 'q': np.array([[100, 80], [300, 80], [300, 220], [100, 220]])}) for n in range(5)], lambda n: f)
+r_, b_, g_ = pt(car_((150, 20, 25), False)), pt(car_((25, 40, 130), False)), pt(car_((120, 122, 124), True)); assert r_[0] > 2 * max(r_[1:]) and b_[2] > 1.6 * max(b_[:2]) and max(g_) - min(g_) < 25, (r_, b_, g_)      # 후미등은 차 색이 아니다
+print('OK 뒤차 떼어 내기·차 색')
 if len(sys.argv) > 1:
     r = scan.run({'file': sys.argv[1], 'osdBand': 0, 'parked': False}, lambda p, w='': None); print({k: r[k] for k in ('dur', 'reg', 'scale', 'cam', 'took', 'tm')}, r['path'][-1], [s['name'] for s in r['signs']], [e['title'] for e in r['events']])
     a, z = r['path'][0], r['path'][-1]; assert r['reg'] > .9 and abs(z[5] - 57.4) < 3.5, '이동 거리'

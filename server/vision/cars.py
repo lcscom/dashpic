@@ -203,6 +203,22 @@ def settle(trs, path, indoor, dbg=False):
     return kept
 
 
+def paint(o, img):
+    """차 칠 색(대략): 크게 보인 장면 몇 장에서 유리·바퀴를 뺀 가운데 띠의 색. img(n) = BGR. → [r, g, b]"""
+    ar = lambda e: (e[1]['b'][2] - e[1]['b'][0]) * (e[1]['b'][3] - e[1]['b'][1]); M = max(map(ar, o)); L = [e for e in o if ar(e) > .3 * M]; L = [L[i] for i in np.unique(np.linspace(0, len(L) - 1, 26).astype(int))]; C = []; W = np.array([.114, .587, .299])      # 조명이 비친 때가 따로 있으므로 여러 때를 본다
+    for n, d in L:
+        f = img(n); m = np.zeros(f.shape[:2], np.uint8); cv2.fillPoly(m, [d['q'].reshape(-1, 2).astype(np.int32)], 1); h = d['b'][3] - d['b'][1]; m[:max(0, int(d['b'][1] + .3 * h))] = 0; m[int(d['b'][1] + .85 * h):] = 0; wb = f.reshape(-1, 3)[::97].mean(0); wb = wb.mean() / np.maximum(wb, 1); p = f[m > 0].astype(float) * wb
+        if len(p) < 60: continue
+        g = min(3.0, 215 / max(40, np.percentile(f @ W, 93))); hi, lo = p.max(1), p.min(1); sat = (hi - lo) / np.maximum(hi, 1); xs = np.nonzero(m)[1]; vi = np.nonzero((sat > .4) & (hi > 60))[0]; v = p[vi]      # 어두운 곳은 그 장면의 밝은 곳에 맞춰 올린다
+        if len(v) > .08 * len(p):      # 빨강·파랑처럼 뚜렷한 색은 유리·그릴·그림자에 묻히지 않게 그 색만으로
+            u = np.median(v / v.sum(1, keepdims=True), 0); ok = np.abs(v / v.sum(1, keepdims=True) - u).sum(1) < .16; same = v[ok]; E = np.linspace(xs.min(), xs.max() + 1, 13); al = np.histogram(xs, E)[0]; wide = (np.histogram(xs[vi[ok]], E)[0] > .06 * al)[al > .3 * al.max()].mean()
+            if len(same) > .07 * len(p) and wide >= .5 and d['b'][2] - d['b'][0] > .07 * f.shape[1]:      # 후미등은 양 끝에만 있고, 차체 색은 옆으로 넓게 퍼져 있다
+                q = np.percentile(same, 65, axis=0); q = q - .55 * q.min(); C.append((1, q * min(g, 205 / q.max()))); continue
+        y = p @ W; C.append((0, np.median(p[(y > np.percentile(y, 35)) & (y < np.percentile(y, 90))], 0) * g))
+    if not C: return None
+    n_ = sum(a for a, _ in C); k = n_ >= min(3, max(2, .3 * len(C))) or n_ == len(C); c = np.median(np.array([q for a, q in C if a == k]), 0)[::-1]; return [int(np.clip(v, 0, 255)) for v in c]
+
+
 def plate_edges(g, b):
     """번호판 상자 → 밝기가 꺾이는 네 변(소수점 픽셀)"""
     H, W = g.shape; x1, y1, x2, y2 = b; w, h = x2 - x1, y2 - y1; a, c, u, v = int(max(0, x1 - w * .25)), int(min(W, x2 + w * .25)), int(max(0, y1 - h * .4)), int(min(H, y2 + h * .4))
@@ -263,16 +279,39 @@ def plate_scale(trs, plates, gray, dp, S, true=.52):
     r = true / float(np.average([y[0] for y in g], weights=[min(y[1], 15) for y in g])); return (float(r), note) if .55 < r < 1.8 else (None, note)
 
 
-def twin(trs, kept):
-    """기둥에 걸친 차는 '전체'와 '한쪽만' 두 번 잡히기도 한다: 놓인 차의 상자 안에 바닥 높이까지 같게 들어 있는 조각은 그 차다"""
+def twin(trs, kept, dp, S):
+    """기둥에 걸친 차는 '전체'와 '한쪽만' 두 번 잡히기도 한다: 놓인 차의 상자 안에 바닥 높이까지 같게 들어 있는 조각은 그 차다.
+    같은 차로 묶였지만 한 화면에 따로 보였고 그 차가 차지할 폭 밖으로 나간 장면(뒤에 선 다른 차가 섞인 것)은 떼어 낸다 → 떼어 낸 차들"""
+    out = []; k = S.W0 / S.size[0]
+    def fits(n, p, q, y):      # 장면 n에서 상자 p가 차 y(그 장면의 상자 q)의 일부인가
+        if (min(p[2], q[2]) - max(p[0], q[0])) > .85 * (p[2] - p[0]) and p[1] > q[1] - 8 and abs(p[3] - q[3]) < .1 * (q[3] - q[1]) + 2 and (p[3] - p[1]) > .7 * (q[3] - q[1]): return 1
+        f = y['fit']; R, C, cam = dp[n]; e, ok = S.project(cam, R, C, S.corners(f['x'], f['y'], f['yaw'], f['sz']) + [0, 0, f['z']])
+        if ok.sum() < 8: return 0
+        a, b = e[:, 0].min() / k, e[:, 0].max() / k; m = .06 * (b - a); a, b = min(a - m, q[0]), max(b + m, q[2]); return 0 if (min(p[2], b) - max(p[0], a)) > .8 * (p[2] - p[0]) else -1
     for x in trs:
-        if x.get('fit') or x.get('same') or x['c'] == 'person': continue
-        a = {n: d['b'] for n, d in x['o']}
-        for y in kept:
-            L = [(a[n], d['b']) for n, d in y['o'] if n in a]
-            if len(L) < 3: continue
-            h = [(min(p[2], q[2]) - max(p[0], q[0])) > .85 * (p[2] - p[0]) and p[1] > q[1] - 8 and abs(p[3] - q[3]) < .1 * (q[3] - q[1]) + 2 and (p[3] - p[1]) > .7 * (q[3] - q[1]) for p, q in L]
-            if sum(h) >= max(3, .5 * len(L)): x['same'] = y; break
+        if x.get('fit') or x['c'] == 'person': continue
+        a = dict(x['o'])
+        for y in ([x['same']] if x.get('same') else kept):
+            if not y.get('fit'): continue
+            b = dict(y['o']); h = {n: fits(n, a[n]['b'], b[n]['b'], y) for n in a if n in b and dp[n] is not None}
+            if not x.get('same') and (len(h) < 3 or sum(v > 0 for v in h.values()) < 3): continue
+            off = {n for n, v in h.items() if v < 0}
+            if len(off) >= 6:
+                rest = [(n, d) for n, d in x['o'] if n in off]; x['o'] = [(n, d) for n, d in x['o'] if n not in off]; x['n'] = len(x['o'])
+                out.append({**{q: v for q, v in x.items() if q not in ('fit', 'same', 'r', 'alt', 'fr', 'slit', 'drop')}, 'o': rest, 'n': len(rest), 'i': set()})
+            if x['o']: x['same'] = y
+            break
+    trs[:] = [x for x in trs if x['o']]; return out
+
+
+def extra(new, kept, F, path, indoor):
+    """떼어 낸 차를 놓을 수 있으면 놓는다(이미 놓인 차와 겹치지 않을 때만)"""
+    for x in new: x['alt'] = F(x)
+    Q = lambda f: cv2.boxPoints(((f['x'], f['y']), (f['sz'][0], f['sz'][1]), math.degrees(f['yaw']))).astype(np.float32); add = []
+    for x in settle(new, path, indoor):
+        if all(cv2.intersectConvexConvex(Q(x['fit']), Q(y['fit']))[0] < .12 * x['fit']['sz'][0] * x['fit']['sz'][1] for y in kept + add): add.append(x)
+        else: x['fit'] = None
+    return add
 
 
 def in_view(f, kept, dp, near=16, need=3):

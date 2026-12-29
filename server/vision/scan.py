@@ -2,7 +2,7 @@
  worker.py가 따로 띄우는 프로세스(python scan.py 작업.json 결과.json). 번호판·주차 감시 작업을 막지 않는다.
  순서: 움직인 만큼만 장면 고르기 → 특징점·이동 복원(COLMAP) → 실제 크기 맞추기(속도계 또는 카메라 높이)
       → 차 윤곽(RF-DETR-Seg)·글자(PP-OCR + 한글) → 여러 장면에 가장 잘 맞는 차 상자 자리 찾기 → 상황 이름 붙이기"""
-import base64, copy, gc, json, math, os, re, shutil, sys, tempfile, time, types
+import functools, base64, copy, gc, json, math, os, re, shutil, sys, tempfile, time, types
 import cv2
 import numpy as np
 import cars, tele
@@ -678,7 +678,11 @@ def finish(job, say, frames, nk, dur, size, mask, M, dets, fk, lights, L, tm, t0
         tf = [q for tr in all_ if fat(dets[tr['o'][len(tr['o']) // 2][0]][0]) == fi for q in ([tr] if tr['c'] == 'person' else cars.split(tr, F, 0, gof))]; kf = cars.settle(tf, way, indoor, job_dbg)
         if indoor: cars.prune(kf, tf, dets, dp, S, job_dbg); cars.reclaim(free_spots([{**x['fit'], 'c': x['c']} for x in kf], X, hz, cf, meC if fl[-1] == fi else np.array([1e6, 1e6]), [], False, spot), tf, kf, dets, dp, S)
         for x in kf: x['fit']['f'] = fi
-        cars.twin(tf, kf); trs += tf; kept += kf
+        new = cars.twin(tf, kf, dp, S)
+        if new:
+            for x in new: x['t'] = dets[x['o'][0][0]][0]
+            for x in cars.extra(new, kf, F, way, indoor): x['fit']['f'] = fi; kf.append(x)
+        trs += tf + new; kept += kf
     if big['src'] in ('height', 'none', 'plate') and big.get('plates', 0) < 3:      # 속도를 모르면 번호판(52×11cm)을 자로 쓴다
         r_, n_ = cars.plate_scale([x for x in trs if x.get('fit') or x.get('same')], plates, lambda n: cv2.imdecode(frames[fk[n]][1], 0), dp, S); big['plates'] = big.get('plates', 0) + 1      # 크기가 바뀌면 차 자리도 바뀌므로 맞을 때까지 다시 잰다
         if job_dbg: print('번호판 자', r_, n_)
@@ -753,14 +757,14 @@ def finish(job, say, frames, nk, dur, size, mask, M, dets, fk, lights, L, tm, t0
     rs = np.random.default_rng(0)
     for n, k in enumerate(fk):
         o = obsx[k]; o = o[rs.choice(len(o), min(90, len(o)), False)] if len(o) else o; fr[n]['k'] = q((o[:, :2] * (W / W0)).ravel()) if len(o) else []
-    cam = big['cam']; carsj = []
+    cam = big['cam']; carsj = []; bgr = functools.lru_cache(60)(lambda n: cv2.imdecode(frames[fk[n]][1], 1))
     for x in kept:
-        f = x['fit']; carsj.append({'id': idn(x), 'c': x['c'], 'x': round(f['x'], 2), 'y': round(f['y'], 2), 'z': round(f['z'], 2), 'yaw': round(f['yaw'], 3), 'sz': f['sz'], 'fit': round(f['fit'], 2), 'f': f['f'], 't': round(dets[x['o'][min(2, len(x['o']) - 1)][0]][0], 1)})
+        f = x['fit']; carsj.append({'id': idn(x), 'c': x['c'], 'x': round(f['x'], 2), 'y': round(f['y'], 2), 'z': round(f['z'], 2), 'yaw': round(f['yaw'], 3), 'sz': f['sz'], 'fit': round(f['fit'], 2), 'f': f['f'], **({'rgb': c_} if (c_ := cars.paint(x['o'], bgr)) else {}), 't': round(dets[x['o'][min(2, len(x['o']) - 1)][0]][0], 1)})
     Rq = []
     for k in K: R = poses[k][0]; Rq.append(np.round(R.ravel(), 4).tolist())
     for i, a, b in ramps: ev.append({'t': round(float(t[min(i, len(t) - 1)]), 1), 'title': f"{fname[b] or '다른 층'}으로 {'내려감' if lv[b] < lv[a] else '올라감'}", 'sub': f'높이 약 {abs(lv[b] - lv[a]):.0f}m', 'kind': 'ramp'})
     ev.sort(key=lambda e: e['t'])
-    res = {'v': 8, 'floors': [{'name': n, 'z': round(h, 2)} for n, h in zip(fname, lv)], 'dur': round(dur, 2), 'size': [W, H], 'parked': parked, 'end': end, 'place': 'garage' if indoor else 'road', 'cam': {'model': 'fisheye' if cam.fish else 'radial', 'p': [cam.p[0] / W0, cam.p[1] / W0, cam.p[2] / W0, cam.p[3], cam.p[4]]},
+    res = {'v': 9, 'floors': [{'name': n, 'z': round(h, 2)} for n, h in zip(fname, lv)], 'dur': round(dur, 2), 'size': [W, H], 'parked': parked, 'end': end, 'place': 'garage' if indoor else 'road', 'cam': {'model': 'fisheye' if cam.fish else 'radial', 'p': [cam.p[0] / W0, cam.p[1] / W0, cam.p[2] / W0, cam.p[3], cam.p[4]]},
            'poses': [[round(float(a), 2), *np.round(c, 3).tolist(), *r] for a, c, r in zip(t, C, Rq)],
            'path': [[round(float(a), 1), round(float(p[0]), 2), round(float(p[1]), 2), round(float(y), 3), round(float(s_ * 3.6), 1) * (-1 if f_ < -.25 else 1), round(float(r_), 1), int(e_), round(float(z_), 2), fat(a)] for a, p, y, s_, f_, r_, e_, z_ in zip(T, P, Y, v, fwd, rn, E, np.interp(T, t, zg))],
            'pts': {'n': len(ix), 'xyz': b64(np.clip(np.round(X[ix] * 50), -32767, 32767).astype('<i2')), 'rgb': b64(rgb[ix]), 't': b64(np.clip(first[ix] * 10, 0, 65535).astype('<u2'))},
