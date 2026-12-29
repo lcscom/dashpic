@@ -27,6 +27,7 @@ function create({ db, track, log }) {
   function place(ts) { const g = db.prepare('SELECT lat, lon FROM gps WHERE fix = 1 AND ts BETWEEN ? AND ? ORDER BY ts DESC LIMIT 1').get(Math.round(ts) - 900, Math.round(ts) + 60); return g?.lat != null ? g : null; }
   function add(scan, d, label) {
     db.prepare('DELETE FROM gscans WHERE scan = ?').run(scan.id); if (!d.parked || !d.path.length) return null;
+    const fe = (d.floors || []).length > 1 ? d.path[d.path.length - 1][8] : null, onF = (x) => fe == null || x === fe; d = { ...d, signs: d.signs.filter((s) => onF(s.f)), cars: d.cars.filter((c) => onF(c.f)), free: (d.free || []).filter((c) => onF(c.f)), path: d.path.filter((p) => onF(p[8])) };      // 여러 층을 지났으면 차를 댄 층만 쌓는다
     const S = d.signs.map((s) => ({ name: s.name, x: s.p[0], y: s.p[1] })), end = d.path[d.path.length - 1], pos = d.kind === 'upload' ? null : place(scan.b); if (S.filter((s) => NUM.test(s.name)).length < 2 && !pos) return null;
     const data = { signs: S, path: d.path.filter((_, i) => i % 3 === 0 || i === d.path.length - 1).map((p) => [p[1], p[2], p[4] < 0 ? 1 : 0]), spot: [end[1] - 1.1 * Math.cos(end[3]), end[2] - 1.1 * Math.sin(end[3]), end[3]], cars: d.cars.map((c) => [c.x, c.y, c.yaw, c.sz[0], c.sz[1]]), free: (d.free || []).map((f) => [f.x, f.y, f.yaw]) };
     let hit = null; for (const g of db.prepare('SELECT * FROM garages').all()) {

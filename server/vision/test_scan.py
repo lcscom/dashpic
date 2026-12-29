@@ -66,6 +66,24 @@ nl = {'gear': [None], 'kmh': np.array([0.0]), 't': np.array([30.0])}; vd = lambd
 assert [vd({'parked': True}), vd({'parked': True}, True), vd({'parked': True}, cross=3), vd({'parked': True}, cross=3, indoor=True), vd({'parked': False, 'end': {'state': 'parked'}}), vd({'parked': True, 'end': {'state': 'wait'}}), vd({}, l={**nl, 'gear': ['P']}), vd({'parked': True}, l={**nl, 'kmh': np.array([40.0])}), vd({})] == ['parked', 'wait', 'wait', 'parked', 'parked', 'wait', 'parked', 'drive', 'stop']
 f = np.zeros((60, 60, 3), np.uint8); f[20:34, 20:34] = (40, 40, 250); assert tele.light(f, (18, 18, 36, 36)) == 'r'; f[20:34, 20:34] = (150, 230, 30); assert tele.light(f, (18, 18, 36, 36)) == 'g'
 print('OK 지표·움직이는 차·주차 판단')
+# ---- 경사로: 평균이 아니라 평평한 구간이 수평이고, 층이 나뉘고, 위아래로 겹친 차를 합치지 않는다 ----
+def face(f): f = f / np.linalg.norm(f); r = np.cross(f, [0, 0, 1]); r /= np.linalg.norm(r); return np.stack([r, np.cross(f, r), f])
+for kind, want in ((((80, 0, 0), (60, -.125, 0), (100, 0, 0)), 3.0), (((60, 0, 0), (70, -.12, 2 * math.pi / 70), (60, 0, 0)), 3.36), (((100, 0, 0), (20, 0, .08), (60, 0, 0)), 0)):
+    p, h = [np.zeros(3)], math.pi / 2
+    for n, sl, dh in kind:
+        for _ in range(n): h += dh; p.append(p[-1] + .4 * np.array([math.cos(h), math.sin(h), sl]))
+    p = np.array(p) + np.random.default_rng(0).normal(0, .01, (len(p), 3)); Rs = np.array([face(b - a) for a, b in zip(p[:-1], p[1:])]); u = scan.up_of(np.concatenate([Rs, Rs[-1:]]), p); assert abs(u[2]) > math.cos(math.radians(.3)), u
+    fl, lv, ch = cars.floors(p, p[:, 2]); assert len(lv) == (2 if want else 1) and len(ch) == (1 if want else 0) and (not want or abs(lv[0] - lv[1] - want) < .15 and fl[0] == 0 and fl[-1] == 1), (lv, ch)
+assert cars.floor_names([{'name': 'B2', 'f': 1}, {'name': '3번', 'f': 0}], [0, -3]) == ['지하 1층', '지하 2층'] and cars.floor_names([{'name': 'B1', 'f': 1}], [0, -3]) == ['지상 1층', '지하 1층'] and cars.floor_names([], [0, -3]) == [None, None]
+two = np.array([[0, y, 1.35] for y in range(20)] + [[0, y, -1.65] for y in range(20)], float); zz2 = np.array([0.] * 20 + [-3.] * 20); assert list(scan.ground(np.array([[2, 5.2, .8], [2, 5.2, -2.2]]), two, zz2, True)) == [0, -3]
+# ---- 가려진 1초: 뒤로 튄 길을 앞뒤 속도로 메우고, 서 있던 곳은 건드리지 않는다 ----
+def lost(kgap):
+    t = np.r_[np.arange(0, 5, .2), np.arange(6, 11, .2)]; y = t * 3.0; y[25:] -= 6; m = {'t': t, 'C': np.stack([t * 0, y, t * 0 + 1.35], 1), 'k': np.r_[np.arange(25), np.arange(25, 50) + kgap], 'R': np.repeat(np.array([[[1., 0, 0], [0, 0, -1], [0, 1, 0]]]), 50, 0), 'X': np.array([[0, 3., 0], [0, 20., 0]]), 'first': np.array([1., 7.])}; return scan.mend(m), m
+n, m = lost(1); assert n == 1 and abs(m['C'][-1, 1] - m['t'][-1] * 3) < .3 and abs(m['X'][1, 1] - 26) < .5 and m['X'][0, 1] == 3, (n, m['C'][-1])
+assert lost(0)[0] == 0
+L0 = {'kmh': np.full(60, np.nan), 't': np.arange(60) * .5}; tr = lambda **k: scan.trust({'reg': 1.0, 'est': 0.0, 'scale': 'height', **{a: b for a, b in k.items() if a in ('reg', 'est', 'scale')}}, L0, np.arange(30.), np.zeros((30, 3)), [], k.get('obs', 900), k.get('gq', .7), k.get('mended', 0))
+assert tr()['v'] == 2 and tr(obs=200, gq=.17, mended=1)['v'] == 1 and len(tr(obs=200, gq=.17, mended=1)['why']) == 3 and tr(reg=.4, est=.5)['v'] == 0 and tr(gq=.17)['v'] == 1
+print('OK 경사로·층')
 if len(sys.argv) > 1:
     r = scan.run({'file': sys.argv[1], 'osdBand': 0, 'parked': False}, lambda p, w='': None); print({k: r[k] for k in ('dur', 'reg', 'scale', 'cam', 'took', 'tm')}, r['path'][-1], [s['name'] for s in r['signs']], [e['title'] for e in r['events']])
     a, z = r['path'][0], r['path'][-1]; assert r['reg'] > .9 and abs(z[5] - 57.4) < 3.5, '이동 거리'

@@ -200,6 +200,46 @@ def settle(trs, path, indoor, dbg=False):
     return kept
 
 
+def floors(C, zg):
+    """길의 높이로 층 나누기: 7m 넘게 평평한 구간들의 높이가 1.9m 넘게 다르면 다른 층, 그 사이는 경사로(가까운 쪽 층에 넣음). → (길 점마다 층 번호(0=맨 위), 층 높이들, [(경사 시작 번호, 앞 층, 뒤 층)])"""
+    n = len(C); one = (np.zeros(n, int), [float(np.median(zg))] if n else [0.0], [])
+    if n < 8: return one
+    s = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(C[:, :2], axis=0).T))])
+    if s[-1] < 20 or np.ptp(zg) < 1.9: return one
+    u = np.arange(0, s[-1], .5); k = np.concatenate([[True], np.diff(s) > 1e-6]); z = np.interp(u, s[k], zg[k]); g = np.array([abs(z[min(len(u) - 1, i + 6)] - z[max(0, i - 6)]) / max(.5, u[min(len(u) - 1, i + 6)] - u[max(0, i - 6)]) for i in range(len(u))]); runs = []; i = 0
+    while i < len(u):
+        if g[i] >= .05: i += 1; continue
+        j = i
+        while j < len(u) and g[j] < .05: j += 1
+        if (j - i) * .5 >= 7 or i == 0 and (j - i) * .5 >= 3: runs.append([i, j - 1, float(np.median(z[i:j]))])
+        i = j
+    lv = []
+    for r in sorted(runs, key=lambda r: -r[2]):
+        if not lv or np.mean(lv[-1]) - r[2] > 1.9: lv.append([r[2]])
+        else: lv[-1].append(r[2])
+    if len(lv) < 2: return one
+    H = [float(np.mean(l)) for l in lv]; at = lambda q: int(np.argmin([abs(q - h) for h in H])); f = np.zeros(len(u), int); ch = []
+    for a, r in enumerate(runs):
+        f[r[0]:r[1] + 1] = at(r[2])
+        if a == 0: f[:r[0]] = at(r[2])
+        if a + 1 < len(runs):
+            q = runs[a + 1]; m = (r[1] + q[0]) // 2; f[r[1]:m + 1] = at(r[2]); f[m + 1:q[0]] = at(q[2])
+            if at(r[2]) != at(q[2]): ch.append((int(np.searchsorted(s, u[r[1]])), at(r[2]), at(q[2])))
+        else: f[r[1]:] = at(r[2])
+    return f[np.clip((s / .5).astype(int), 0, len(u) - 1)], H, ch
+
+
+def floor_names(lms, lv):
+    """층 이름: 그 층에서 읽은 B2·지하2층 글자. 하나만 읽어도 나머지는 차례로 안다"""
+    import re
+    n = [None] * len(lv); v = {}
+    for m in lms:
+        q = re.fullmatch(r'B(\d)|지하(\d)층', m['name'])
+        if q: k = int(q.group(1) or q.group(2)) - m['f']; v[k] = v.get(k, 0) + len(m.get('o', [1]))
+    if v: k = max(v, key=v.get); n = [f'지하 {k + i}층' if k + i > 0 else f'지상 {1 - k - i}층' for i in range(len(lv))]
+    return n
+
+
 def aisle(C, yaw):
     """통로를 따라간 부분만: 후진 구간을 빼고, 양 끝은 가던 방향으로 14m 늘인다(지나가지 않은 앞쪽 줄도 방향을 알 수 있게)"""
     d = np.gradient(C[:, :2], axis=0); f = d[:, 0] * np.cos(yaw) + d[:, 1] * np.sin(yaw); L = np.hypot(*d.T); s = np.cumsum(L); back = np.where(f < -.5 * np.maximum(L, 1e-9))[0]; back = back[L[back] > .03]
@@ -233,7 +273,7 @@ def seen_at(f, dets, dp, S, near=9.5):
     """그 칸에 차가 있다면 보일 자리에, 가까이서(9.5m 안) 실제로 차가 보인 장면들 → [(장면, 윤곽, 겹침)]"""
     W, H = S.size; k = S.W0 / W; K = S.corners(f['x'], f['y'], f['yaw'], S.SIZE['car']) + [0, 0, f['z']]; out = []
     for n, (_, ds) in enumerate(dets):
-        if dp[n] is None or not 2.5 < math.hypot(dp[n][1][0] - f['x'], dp[n][1][1] - f['y']) < near: continue
+        if dp[n] is None or not 2.5 < math.hypot(dp[n][1][0] - f['x'], dp[n][1][1] - f['y']) < near or not -.6 < dp[n][1][2] - f['z'] < 3.3: continue
         p, ok = S.project(dp[n][2], dp[n][0], dp[n][1], K)
         if ok.sum() < 8: continue
         b = np.array([*(p.min(0) / k).clip(0, [W, H]), *(p.max(0) / k).clip(0, [W, H])])
@@ -251,7 +291,7 @@ def prune(kept, trs, dets, dp, S, dbg=False):
         R, C, cam = dp[n]; B = []
         for j, x in enumerate(kept):
             f = x['fit']; D = math.hypot(C[0] - f['x'], C[1] - f['y'])
-            if not 3 < D < 15: continue
+            if not 3 < D < 15 or not -.6 < C[2] - f['z'] < 3.3: continue      # 다른 층은 보이지 않는다
             p, ok = S.project(cam, R, C, Ks[j])
             if ok.sum() < 8: continue
             b = np.array([*(p.min(0) / k).clip(0, [W, H]), *(p.max(0) / k).clip(0, [W, H])])
