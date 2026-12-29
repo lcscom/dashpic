@@ -130,7 +130,7 @@ def reconstruct(frames, size, mask, calib, work, say, hard=False):
             ms = mapping(pc, idir, mdir, names[a:a + n], c, work, f'c{i}'); T += ms; say(.08 + .05 * (i + 1))
             if ms and max(len(m.images) for m in ms) >= .9 * n: break
         calib = (true_lens(pc, T)[0] if T else None) or {'model': 'RADIAL', 'params': [W0 * .62, W0 / 2, h0 / 2, 0, 0]}
-    ms = mapping(pc, idir, mdir, names, calib, work, 'm', hard)
+    ms = mapping(pc, idir, mdir, names, calib, work, 'm', hard or len(names) < 130)
     if ms:      # 전체를 다 본 뒤 한 번 더 확인하고, 조각들도 그 렌즈로 맞춘다
         lens, big, best = true_lens(pc, ms)
         if lens:
@@ -305,7 +305,7 @@ FIX = str.maketrans({'별': '벨', '밸': '벨', '벧': '벨', 'O': '0', 'Ｂ': 
 
 def sign_name(s, c):
     """읽은 글자 → 표시 이름. 정해 둔 꼴(동·번·층·B1·A12·낱말)만 받는다"""
-    s = s.strip().upper().translate(FIX); w = next((w for w in WORDS if w in s.replace(' ', '')), None)
+    s = re.sub(r'(?<![A-Z0-9])B(\d)F(?![A-Z0-9])', r'B\1', s.strip().upper().translate(FIX)); w = next((w for w in WORDS if w in s.replace(' ', '')), None)
     if w and c >= .62: return w
     if PLATE.search(s.replace(' ', '')): return None
     for pat, thr in ((r'(?<!\d)\d{3,4}동', .62), (r'지하\s?\d층', .62), (r'(?<![\d:.])\d{1,3}번', .8), (r'(?<![\w])B\d(?!\w)', .85), (r'(?<![\w])[A-HJ-Z]-?\d{1,3}(?!\w)', .9)):
@@ -320,14 +320,19 @@ class Signs:
         self.o = RapidOCR(params={'Global.log_level': 'critical', 'EngineConfig.onnxruntime.intra_op_num_threads': TH, 'Global.use_cls': False, 'Rec.model_path': os.path.join(HERE, 'models', 'ko_text_rec.onnx'), 'Rec.rec_keys_path': os.path.join(HERE, 'models', 'ko_text_dict.txt')})
 
     def __call__(self, f):
-        r = self.o(f); out = []
+        """→ [(이름, 상자, 확신, 층 글자인가)]. 'F2' 바로 아래 'B3F'처럼 층이 함께 적힌 것은 기둥이 확실하므로 덜 또렷해도 받는다"""
+        r = self.o(f); L, out = [], []
         if r is None or r.txts is None: return out
-        for q, s, c in zip(r.boxes, r.txts, r.scores):
-            q = np.array(q, np.float32); x1, y1 = q.min(0); x2, y2 = q.max(0)
-            if y2 - y1 < 11: continue
-            n = sign_name(s, float(c))
-            if n: out.append((n, (float(x1), float(y1), float(x2), float(y2)), float(c)))
-        return out
+        for q, s, c in zip(r.boxes, r.txts, r.scores): q = np.array(q, np.float32); L.append((s, (*(float(v) for v in q.min(0)), *(float(v) for v in q.max(0))), float(c)))
+        fl = [(s, b, c) for s, b, c in L if c >= .8 and re.fullmatch(r'B\dF?', s.strip().upper()) and b[3] - b[1] >= 9]; used = set()
+        for s, b, c in L:
+            h = b[3] - b[1]
+            if h < 11: continue
+            n = sign_name(s, c); p = re.match(r'[^A-Z0-9]*([A-HJ-Z]-?\d{1,3})(?![A-Z0-9])', s.strip().upper())
+            for i, (_, d, _) in enumerate(fl):
+                if p and c >= .6 and not re.fullmatch(r'B\d', p.group(1)) and min(b[2], d[2]) - max(b[0], d[0]) > .5 * (d[2] - d[0]) and -.3 * h < d[1] - b[3] < 1.3 * h and .2 * h < d[3] - d[1] < .9 * h: n = p.group(1); used.add(i); break
+            if n and not re.fullmatch(r'B\d', n): out.append((n, b, c, False))
+        return out + [(re.sub('F', '', s.strip().upper()), b, c, i in used) for i, (s, b, c) in enumerate(fl)]
 
 
 def landmarks(reads, poses, X, obsx, size):
@@ -335,7 +340,7 @@ def landmarks(reads, poses, X, obsx, size):
     W, H = size; g = {}
     for n, name, b, c in reads:
         if poses[n] is not None: g.setdefault(name, []).append((n, b, c))
-    out = []
+    out, late = [], []; tall = lambda n, b: (lambda R, C, cam: (lambda a, z: math.acos(max(-1, min(1, float(a @ z / np.linalg.norm(a) / np.linalg.norm(z))))))(cam.ray((b[0] + b[2]) / 2 * W0 / W, b[1] * W0 / W), cam.ray((b[0] + b[2]) / 2 * W0 / W, b[3] * W0 / W)))(*poses[n])
     for name, L in g.items():
         grp = []
         for n, b, c in L:
@@ -354,24 +359,31 @@ def landmarks(reads, poses, X, obsx, size):
                 for n, b, _ in q: R, C, cam = poses[n]; d = R.T @ cam.ray((b[0] + b[2]) / 2 * W0 / W, (b[1] + b[3]) / 2 * W0 / W); d /= np.linalg.norm(d); Q = np.eye(3) - np.outer(d, d); A += Q; y += Q @ C
                 base = np.linalg.norm(poses[q[0][0]][1] - poses[q[-1][0]][1])
                 if base > 1 and np.linalg.cond(A) < 4000: p = np.linalg.solve(A, y); R, C, _ = poses[q[0][0]]; p = p if (R @ (p - C))[2] > .5 else None
+            if p is None and len(q) >= 4 and re.fullmatch(r'[A-Z]-?\d{1,3}|\d{1,3}번', name): late.append((name, q)); continue
             if p is None or np.linalg.norm(p - poses[q[-1][0]][1]) > 45 or not -2.3 < p[2] - poses[q[-1][0]][1][2] < 6.7: continue
             dup = next((o for o in out if o['name'] == name and np.linalg.norm(o['p'] - p) < 4), None)
             if dup: dup['o'] += [(n, b) for n, b, _ in q]; continue
-            out.append({'name': name, 'p': p, 'o': [(n, b) for n, b, _ in q]})
+            out.append({'name': name, 'p': p, 'o': [(n, b) for n, b, _ in q], 'h': float(np.median([tall(n, b) * np.linalg.norm(p - poses[n][1]) for n, b, _ in q]))})
+    # 차가 선 뒤에만 보여 위치를 잴 수 없는 기둥: 같은 주차장 글자의 실제 높이(모르면 45cm)로 거리를 어림한다
+    hh = [o['h'] for o in out if re.fullmatch(r'[A-Z]-?\d{1,3}|\d{1,3}번', o['name'])]; hh = min(1.0, max(.2, float(np.median(hh)))) if hh else .45
+    for name, q in late:
+        n, b, _ = max(q, key=lambda e: e[1][3] - e[1][1]); R, C, cam = poses[n]; d = R.T @ cam.ray((b[0] + b[2]) / 2 * W0 / W, (b[1] + b[3]) / 2 * W0 / W); p = C + d / np.linalg.norm(d) * min(25, hh / max(.01, tall(n, b)))
+        if not any(o['name'] == name and np.linalg.norm(o['p'] - p) < 5 for o in out): out.append({'name': name, 'p': p, 'o': [(n, b) for n, b, _ in q], 'h': hh, 'by': 'size'})
     # 같은 기둥(1.6m 안)을 두 가지로 읽었으면 더 많이 읽은 쪽만
     num = lambda s: bool(re.search(r'\d', s)) and not re.fullmatch(r'B\d|지하\d층', s); out.sort(key=lambda o: -len(o['o'])); keep = []
     for o in out:
+        if re.fullmatch(r'B\d', o['name']) and any(k['name'] != o['name'] and np.linalg.norm(k['p'] - o['p']) < 1.6 for k in out): continue      # 기둥 이름 아래 적힌 층은 층 이름으로만 쓴다
         if num(o['name']) and any(num(k['name']) and np.linalg.norm(k['p'] - o['p']) < 1.9 for k in keep): continue
         keep.append(o)
     return sorted(keep, key=lambda o: o['o'][0][0])
 
 
-def free_spots(cars, X, hz, path, end, lms, solid=True):
+def free_spots(cars, X, hz, path, end, lms, solid=True, way=None):
     """세워 둔 차 줄 사이의 빈칸. 줄: 방향이 같고 앞뒤가 나란한 차들. 사이가 한 칸 넘게 벌어졌고 그 자리에 3D 점(못 알아본 차·기둥)이 없을 때만"""
     out = []; left = [c for c in cars if c['c'] in ('car', 'truck')]
     while left:
         a = left.pop(0); w = a['yaw']; L = np.array([math.cos(w), math.sin(w)]); S = np.array([-L[1], L[0]]); row = [a]; grow = True
-        i = np.argmin(np.hypot(*(path[:, :2] - [a['x'], a['y']]).T)); d = path[min(i + 4, len(path) - 1), :2] - path[max(0, i - 4), :2]; n = np.linalg.norm(d)
+        q_ = path if way is None else way; i = np.argmin(np.hypot(*(q_[:, :2] - [a['x'], a['y']]).T)); d = q_[min(i + 4, len(q_) - 1), :2] - q_[max(0, i - 4), :2]; n = np.linalg.norm(d)
         if n < .3 or abs(d @ L) / n > .5: continue                                        # 통로와 나란히 세운 줄은 칸을 알 수 없다
         while grow:
             grow = False
@@ -399,7 +411,10 @@ def story(t, C, yaw, est, lms, dur, job, L, lights, lead, mv, indoor):
     """1초에 5번으로 고른 길에서 속도·방향 변화를 보고 구간 이름을 붙인다 → [{t, title, sub, kind}], 속도, 누적 거리, 전진/후진, 끝 상태"""
     T = np.arange(0, dur + 1e-6, .2); P = np.stack([np.interp(T, t, C[:, i]) for i in range(2)], 1); Y = np.interp(T, t, np.unwrap(yaw)); E = np.interp(T, t, est.astype(float)) > .5; E |= (T > t[-1] + .6) | (T < t[0] - .6)
     kk = ~np.isnan(L['kmh']); near = np.abs(L['t'][kk][None] - T[:, None]).min(1) < 1.2 if kk.any() else np.zeros(len(T), bool); K = np.where(near, np.interp(T, L['t'][kk], L['kmh'][kk]) if kk.any() else 0, np.nan)      # 잰 속도
-    k = np.ones(5) / 5; Q = np.stack([np.convolve(np.pad(P[:, i], 2, 'edge'), k, 'valid') for i in range(2)], 1); d = np.gradient(Q, .2, axis=0); fwd = d[:, 0] * np.cos(Y) + d[:, 1] * np.sin(Y); v = np.hypot(d[:, 0], d[:, 1]); v[v < .12] = 0; v[near & (np.nan_to_num(K, nan=9) < 1) & (v < 1.5)] = 0; run = np.cumsum(v) * .2
+    k = np.ones(5) / 5; Q = np.stack([np.convolve(np.pad(P[:, i], 2, 'edge'), k, 'valid') for i in range(2)], 1); d = np.gradient(Q, .2, axis=0); fwd = d[:, 0] * np.cos(Y) + d[:, 1] * np.sin(Y); v = np.hypot(d[:, 0], d[:, 1]); v[v < .12] = 0; v[near & (np.nan_to_num(K, nan=9) < 1) & (v < 1.5)] = 0
+    for g_, _ in L.get('gaps', ()):      # 영상이 빠진 곳을 건너뛴 거리는 속도가 아니다
+        m = np.abs(T - g_) < 1.3; o_ = np.where(~m & (np.abs(T - g_) < 2.2))[0]; v[m] = min(v[m].min(), v[o_].min() if len(o_) else 0); E = E | (np.abs(T - g_) < .7)
+    run = np.cumsum(v) * .2
     red = lambda a, b: (lambda q: bool(q) and sum(r > g for _, r, g in q) >= max(1, .4 * len(q)))([x for x in lights if a <= x[0] <= b]); ahead = lambda a, b: (lambda q: float(np.median(q)) if len(q) >= 2 else None)([d for x, d, _ in lead if a <= x <= b])
     cross = lambda a, b: sum(1 for m in mv.values() if m['mv'] and any(a <= p[0] <= b and abs(math.sin(p[3] - float(np.interp(p[0], T, Y)))) > .6 for p in m['p']))
     def halt(a, b):      # 왜 멈췄나
@@ -421,7 +436,7 @@ def story(t, C, yaw, est, lms, dur, job, L, lights, lead, mv, indoor):
         last = T[min(b, len(T) - 1)] >= tend - 6
         if l == 'r' and run[b - 1] - run[a] > .5: add(T[a], '후진 주차 중' if parked and last else '후진', '', 'rev')
         elif l == 's' and T[a] < tend and T[a] > tbeg: h_ = halt(T[a], T[b - 1]); add(T[a], h_[0], ' · '.join([f'{(b - a) * .2:.0f}초', *h_[1]]), 'stop')
-        elif l == 'f' and q and seg[q - 1][0] in 'rs' and T[a] < tend: add(T[a], '다시 앞으로' if seg[q - 1][0] == 'r' else '다시 출발')
+        elif l == 'f' and q and seg[q - 1][0] in 'rs' and T[a] < tend and run[b - 1] - run[a] > .6: add(T[a], '다시 앞으로' if seg[q - 1][0] == 'r' else '다시 출발')
     # 회전: 4초 안에 55도 넘게(후진 중 제외)
     i = 0; w = 20
     while i < len(T) - w:
@@ -462,9 +477,16 @@ def story(t, C, yaw, est, lms, dur, job, L, lights, lead, mv, indoor):
             i = max(j, i + 1)
     if len(mv_):
         if (T[-1] - tend > 1.5 and end['state'] != 'drive') or parked:
-            near = sorted(((float(np.hypot(P[-1][0] - 1.1 * math.cos(Y[-1]) - m['p'][0], P[-1][1] - 1.1 * math.sin(Y[-1]) - m['p'][1])), m['name'] + (' 기둥' if re.fullmatch(r'[A-Z]?-?\d+번?', m['name']) else '')) for m in lms if not re.fullmatch(r'B\d|지하\d층', m['name'])))[:2]; fl = next((m['name'] for m in lms[::-1] if re.fullmatch(r'B\d|지하\d층', m['name'])), None)
+            near = sorted(((float(np.hypot(P[-1][0] - 1.1 * math.cos(Y[-1]) - m['p'][0], P[-1][1] - 1.1 * math.sin(Y[-1]) - m['p'][1])), m['name'] + (' 기둥' if re.fullmatch(r'[A-Z]?-?\d+번?', m['name']) else '')) for m in lms if not re.fullmatch(r'B\d|지하\d층', m['name'])))[:2]; fl = L.get('floor') or next((m['name'] for m in lms[::-1] if re.fullmatch(r'B\d|지하\d층', m['name'])), None)
             sub = ' · '.join([x for x in [fl, *(f'{n} 바로 옆' if x < 4.6 else f'{n}에서 약 {x:.0f}m' for x, n in near if x < 25)] if x]); add(min(T[-1], tend + .4), *(('주차 완료', sub, 'park') if parked else (lambda q: (q[0], ' · '.join(([f"{end['next']:.0f}초 뒤 출발"] if end.get('next') else []) + q[1]) or sub, 'stop'))(halt(max(tend, dur - 20), dur))))
-    if not ev or ev[0]['t'] > 1: ev.append({'t': 0, 'title': '주행 시작' if tbeg < 1 else '출발 전', 'sub': '', 'kind': 'go'})
+    mv2 = [e for e in ev if e['kind'] == 'rev' or e['title'] == '다시 앞으로']
+    if parked and len(mv2) >= 3 and sum(e['kind'] == 'rev' for e in mv2) >= 2 and mv2[-1]['t'] - mv2[0]['t'] < 60:      # 여러 번 고쳐 댄 것은 한 줄로
+        ev = [e for e in ev if e not in mv2]; ev.append({'t': mv2[0]['t'], 'title': '주차하는 중', 'sub': f'앞뒤로 {len(mv2)}번 움직여 맞춤', 'kind': 'rev'})
+    for g_, s_ in L.get('gaps', ()): ev.append({'t': round(float(g_), 1), 'title': f"{f'{int(s_ // 60)}분 ' if s_ >= 60 else ''}{f'{int(s_ % 60)}초 ' if s_ % 60 >= 1 else ''}빠짐", 'sub': '이 사이 영상이 없음', 'kind': 'gap'})
+    for e in ev:      # 대는 도중에 영상이 끊겼으면 다시 나온 뒤가 '주차 완료'
+        z = [x['t'] for x in ev if x['kind'] == 'gap' and -3 < x['t'] - e['t'] < 4] if e['kind'] == 'park' else []
+        if z: e['t'] = round(min(dur - .5, max(e['t'], max(z) + 2.5)), 1)
+    if not ev or min(e['t'] for e in ev) > 1: ev.append({'t': 0, 'title': '주행 시작' if tbeg < 1 else '서 있음', 'sub': '', 'kind': 'go'})
     ev.sort(key=lambda e: e['t']); res = []
     for e in ev:
         if res and e['t'] - res[-1]['t'] < 1.0 and e['kind'] in ('go', 'stop') and res[-1]['kind'] not in ('go', 'stop'): continue
@@ -485,7 +507,7 @@ def run(job, say=lambda p, w='': None):
         if len(osd) >= 3: band = max(band, .065)
         tm['osd'] = round(time.time() - t0, 1); say(.03, '속도·위치 맞추기')
         frames, dur, size, mask, still = sample(job['file'], band, top); W, H = size
-        seg_ = [tuple(x) for x in job.get('seg') or []] or ([(0.0, osd[0]['epoch'] - osd[0]['t'], dur)] if osd and 'epoch' in osd[0] else [(0.0, 0.0, dur)]); L = tele.fuse(seg_, job.get('rows'), osd, dur)
+        seg_ = [tuple(x) for x in job.get('seg') or []] or ([(0.0, osd[0]['epoch'] - osd[0]['t'], dur)] if osd and 'epoch' in osd[0] else [(0.0, 0.0, dur)]); L = tele.fuse(seg_, job.get('rows'), osd, dur); L['gaps'] = tele.gaps(seg_, osd)
         if job.get('speed') and np.isnan(L['kmh']).all(): a = np.array([x[:2] for x in job['speed']], float); L['kmh'] = np.interp(L['t'], a[:, 0], a[:, 1]); L['src'] = 'gps'
         speed = tele.pairs(L)
         def went(a, b):      # 두 시각 사이 간 거리(속도계)
@@ -592,23 +614,36 @@ def finish(job, say, frames, nk, dur, size, mask, M, dets, fk, lights, L, tm, t0
     for c in C[::max(1, len(C) // 150)]: far = np.minimum(far, np.hypot(X[:, 0] - c[0], X[:, 1] - c[1]))
     hz = X[:, 2] - np.concatenate([ground(X[i:i + 4000], C, zg) for i in range(0, len(X), 4000)]); nb = far < 60; indoor = bool((hz[nb] > 6).mean() < .02) if nb.any() else True
     # ---- 차: 서 있다고 보고 잇고 자리를 찾는다(cars.py) ----
-    zgat = lambda x: float(np.interp(x, t, zg)); yawat = lambda x: float(np.interp(x, t, yaw)); S = types.SimpleNamespace(size=size, W0=W0, SIZE=SIZE, project=project, corners=corners, ground=ground); dp = [poses[k] for k in fk]
+    zgat = lambda x: float(np.interp(x, t, zg)); yawat = lambda x: float(np.interp(x, t, yaw)); S = types.SimpleNamespace(size=size, W0=W0, SIZE=SIZE, project=project, corners=corners, ground=ground, tol=.2); dp = [poses[k] for k in fk]
     for _, ds in dets: ds[:] = cars.clean(ds, H, W); cars.hidden(ds)
     trs = [x for x in cars.link(dets, dp, S, zgat, indoor) if x['n'] >= 2 and max(d['s'] for _, d in x['o']) >= (.42 if x['n'] >= 3 else .55) and not cars.glued(x, dets, dp)]
     fl, lv, ramps = cars.floors(C, zg) if indoor else (np.zeros(len(C), int), [0.0], [])
     if len(lv) > 1: hz = X[:, 2] - np.concatenate([ground(X[i:i + 4000], C, zg, True) for i in range(0, len(X), 4000)]); S.ground = lambda p, w, z: ground(p, w, z, True)
     fat = lambda x: int(fl[int(np.abs(t - x).argmin())]); meC = C[-1, :2] - 1.1 * np.array([math.cos(yaw[-1]), math.sin(yaw[-1])]); gof = cars.goer(dets, dp, S, zgat, yawat, indoor, C); all_, trs, kept = trs, [], []
     for fi in range(len(lv)):      # 층마다 따로: 위아래로 겹친 차를 같은 차로 보지 않는다
-        m = fl == fi; cf = C[m]; way, _ = cars.aisle(cf, yaw[m]); wz = np.array([zg[m][int(np.argmin(np.hypot(*(cf[:, :2] - p[:2]).T)))] for p in way])
+        m = fl == fi; cf = C[m]; way, _ = cars.aisle(cf, yaw[m]); spot = None
+        if indoor and len(lv) == 1:
+            big_ = sorted((x for x in all_ if x['c'] != 'person' and x['n'] >= 6), key=lambda x: -sum((d['b'][2] - d['b'][0]) * (d['b'][3] - d['b'][1]) for _, d in x['o']))[:6]
+            def sc(w):
+                a = [cars.fit(x, S, dp, X, np.zeros(0, int), w, np.full(len(w), float(np.median(zg)))) for x in big_]
+                a = [q for q in a if q and q['perp'][0] < .45]
+                if len(a) < 2: return .5
+                h = a[0]['h'] + math.pi / 2; dv = np.array([math.cos(h), math.sin(h)]); dep = np.array([np.array(q['perp'][1:3]) @ dv for q in a]); m_ = np.median(dep); near = np.abs(dep - m_) < 3.2      # 앞줄 차들은 앞이 나란하다
+                r_ = float(np.mean([q['perp'][0] for q in a]) + .035 * min(2.0, np.abs(dep[near] - np.median(dep[near])).mean()) + .1 * (len(big_) - len(a)) / len(big_))
+                if job_dbg: print('각', round(math.degrees(h)), round(r_, 3), round(float(np.mean([q['perp'][0] for q in a])), 3), dep.round(1))
+                return r_
+            spot = cars.spot_aisle(C, yaw, zg, sc)
+            if spot is not None: way = spot; S.tol = .04
+        wz = np.array([zg[m][int(np.argmin(np.hypot(*(cf[:, :2] - p[:2]).T)))] for p in way])
         def F(tr): ids = [i for _, d in tr['o'] for i in d['i']]; u, c = np.unique(ids, return_counts=True) if ids else (np.zeros(0, int), np.zeros(0, int)); return cars.fit(tr, S, dp, X, u[c >= 2], way, wz)
         tf = [q for tr in all_ if fat(dets[tr['o'][len(tr['o']) // 2][0]][0]) == fi for q in ([tr] if tr['c'] == 'person' else cars.split(tr, F, 0, gof))]; kf = cars.settle(tf, way, indoor, job_dbg)
-        if indoor: cars.prune(kf, tf, dets, dp, S, job_dbg); cars.reclaim(free_spots([{**x['fit'], 'c': x['c']} for x in kf], X, hz, cf, meC if fl[-1] == fi else np.array([1e6, 1e6]), [], False), tf, kf, dets, dp, S)
+        if indoor: cars.prune(kf, tf, dets, dp, S, job_dbg); cars.reclaim(free_spots([{**x['fit'], 'c': x['c']} for x in kf], X, hz, cf, meC if fl[-1] == fi else np.array([1e6, 1e6]), [], False, spot), tf, kf, dets, dp, S)
         for x in kf: x['fit']['f'] = fi
-        trs += tf; kept += kf
+        cars.twin(tf, kf); trs += tf; kept += kf
     mv = cars.moving(trs, dets, dp, S, zgat, yawat, indoor, C)
     say(.78, '글자 읽기')
     # ---- 번호판 가리개 + 글자 ----
-    t1 = time.time(); plates, reads = [[] for _ in fk], []
+    t1 = time.time(); plates, reads, votes = [[] for _ in fk], [], []
     try:
         from open_image_models import LicensePlateDetector
         pd = LicensePlateDetector(detection_model='yolo-v9-t-384-license-plate-end2end', providers=['CPUExecutionProvider'])
@@ -623,23 +658,26 @@ def finish(job, say, frames, nk, dur, size, mask, M, dets, fk, lights, L, tm, t0
         if sg and frames[k][0] - lt >= .5 and poses[k] is not None:
             lt = frames[k][0]; g = f.copy(); g[mask == 0] = 0
             for x1, y1, x2, y2 in plates[n]: g[max(0, y1 - 4):y2 + 4, max(0, x1 - 4):x2 + 4] = 128      # 번호판은 읽지 않는다
-            reads += [(n, a, b, c) for a, b, c in sg(g)]
+            q_ = sg(g); reads += [(n, a, b, c) for a, b, c, p in q_ if not p]; votes += [(n, a) for a, b, c, p in q_ if re.fullmatch(r'B\d', a)]
         if n % 8 == 0: say(.78 + .2 * n / len(fk), '글자 읽기')
     tm['text'] = round(time.time() - t1, 1)
     lms = landmarks(reads, dp, X, [obsx[k] for k in fk], size)
     path0 = [(a, *p, y) for a, p, y in zip(t, C[:, :2], yaw)]; ld = tele.lead(mv, path0); ls = [(dets[n][0], sum(c == 'r' for c, _ in q), sum(c == 'g' for c, _ in q)) for n, q in enumerate(lights) if q]
+    fmark = int(fl[-1])
+    for m in lms: m['f'] = int(fl[int(((C[:, :2] - m['p'][:2]) ** 2).sum(1).argmin())]) if len(lv) < 2 else int(np.argmin([abs(m['p'][2] - 1.8 - h) for h in lv]))
+    fname = cars.floor_names([*lms, *({'name': a, 'f': fat(dets[n][0])} for n, a in votes)], lv); L['floor'] = fname[fmark]
+    if indoor: cars.off_pillar(kept, [m['p'][:2] for m in lms if 'by' not in m and re.fullmatch(r'[A-Z]-?\d{1,3}|\d{1,3}번', m['name'])])
     ev, T, P, Y, v, rn, fwd, E, end = story(t, C, yaw, eflag, lms, dur, job, L, ls, ld, mv, indoor); parked = end['state'] == 'parked'
     # ---- 점 정리: 길에서 먼 것·혼자 뜬 것·바닥 아래(바닥에 비친 것) 버림 ----
     ok = (far < 45) & (hz > -.35) & (hz < 14) if indoor else (far < 130) & (hz > -.5 - far * .02) & (hz < 90)      # 큰길은 멀리 있는 건물까지 남긴다
     csz = .7 if indoor else np.clip(far / 30, .7, 3.5)[:, None]; cell = np.floor(X / csz).astype(np.int64); key = cell[:, 0] * 73856093 ^ cell[:, 1] * 19349663 ^ cell[:, 2] * 83492791; u, inv, cn = np.unique(key, return_inverse=True, return_counts=True); ok &= (cn[inv] >= 2) | (far < 6)
     ix = np.where(ok)[0]; ix = ix[np.argsort(first[ix], kind='stable')]
     if len(ix) > 60000: ix = np.sort(np.random.default_rng(1).choice(ix, 60000, False)); ix = ix[np.argsort(first[ix], kind='stable')]
-    for m in lms: m['f'] = int(fl[int(((C[:, :2] - m['p'][:2]) ** 2).sum(1).argmin())]) if len(lv) < 2 else int(np.argmin([abs(m['p'][2] - 1.8 - h) for h in lv]))
     fr_ = []
     for fi in range(len(lv)) if parked else ():
         m = np.where(fl == fi)[0]
-        for f in free_spots([{**x['fit'], 'c': x['c']} for x in kept if x['fit']['f'] == fi], X, hz, C[m], meC if fl[-1] == fi else np.array([1e6, 1e6]), [q for q in lms if q['f'] == fi]): f['t'] = float(m[int(f['t'])]); f['f'] = fi; fr_.append(f)
-    fr_ = [f for f in fr_ if max((q for _, _, q in cars.seen_at(f, dets, dp, S)), default=0) < .62]
+        for f in free_spots([{**x['fit'], 'c': x['c']} for x in kept if x['fit']['f'] == fi], X, hz, C[m], meC if fl[-1] == fi else np.array([1e6, 1e6]), [q for q in lms if q['f'] == fi], way=spot): f['t'] = float(m[int(f['t'])]); f['f'] = fi; fr_.append(f)
+    fr_ = [f for f in fr_ if max((q for _, _, q in cars.seen_at(f, dets, dp, S)), default=0) < .62 and cars.in_view(f, kept, dp)]
     for q_ in fr_: q_['t'] = round(float(t[int(q_['t'])]), 1)
     # ---- 결과 ----
     num, no = {}, 0
@@ -658,6 +696,9 @@ def finish(job, say, frames, nk, dur, size, mask, M, dets, fk, lights, L, tm, t0
             fr[n]['d'].append(e)
     for i, m in enumerate(lms):
         for n, b in m['o']: fr[n]['l'].append([i, q(b)])
+        for (n0, b0), (n1, b1) in zip(sorted(m['o'], key=lambda o: o[0])[:-1], sorted(m['o'], key=lambda o: o[0])[1:]):      # 글자는 두 장면에 한 번만 읽는다: 사이 장면은 앞뒤를 이어 표시
+            if 1 < n1 - n0 and fr[n1]['t'] - fr[n0]['t'] < 1.6:
+                for n in range(n0 + 1, n1): w_ = (n - n0) / (n1 - n0); fr[n]['l'].append([i, q(np.array(b0) * (1 - w_) + np.array(b1) * w_)])
     rs = np.random.default_rng(0)
     for n, k in enumerate(fk):
         o = obsx[k]; o = o[rs.choice(len(o), min(90, len(o)), False)] if len(o) else o; fr[n]['k'] = q((o[:, :2] * (W / W0)).ravel()) if len(o) else []
@@ -666,10 +707,9 @@ def finish(job, say, frames, nk, dur, size, mask, M, dets, fk, lights, L, tm, t0
         f = x['fit']; carsj.append({'id': idn(x), 'c': x['c'], 'x': round(f['x'], 2), 'y': round(f['y'], 2), 'z': round(f['z'], 2), 'yaw': round(f['yaw'], 3), 'sz': f['sz'], 'fit': round(f['fit'], 2), 'f': f['f'], 't': round(dets[x['o'][min(2, len(x['o']) - 1)][0]][0], 1)})
     Rq = []
     for k in K: R = poses[k][0]; Rq.append(np.round(R.ravel(), 4).tolist())
-    fname = cars.floor_names(lms, lv)
     for i, a, b in ramps: ev.append({'t': round(float(t[min(i, len(t) - 1)]), 1), 'title': f"{fname[b] or '다른 층'}으로 {'내려감' if lv[b] < lv[a] else '올라감'}", 'sub': f'높이 약 {abs(lv[b] - lv[a]):.0f}m', 'kind': 'ramp'})
     ev.sort(key=lambda e: e['t'])
-    res = {'v': 6, 'floors': [{'name': n, 'z': round(h, 2)} for n, h in zip(fname, lv)], 'dur': round(dur, 2), 'size': [W, H], 'parked': parked, 'end': end, 'place': 'garage' if indoor else 'road', 'cam': {'model': 'fisheye' if cam.fish else 'radial', 'p': [cam.p[0] / W0, cam.p[1] / W0, cam.p[2] / W0, cam.p[3], cam.p[4]]},
+    res = {'v': 7, 'floors': [{'name': n, 'z': round(h, 2)} for n, h in zip(fname, lv)], 'dur': round(dur, 2), 'size': [W, H], 'parked': parked, 'end': end, 'place': 'garage' if indoor else 'road', 'cam': {'model': 'fisheye' if cam.fish else 'radial', 'p': [cam.p[0] / W0, cam.p[1] / W0, cam.p[2] / W0, cam.p[3], cam.p[4]]},
            'poses': [[round(float(a), 2), *np.round(c, 3).tolist(), *r] for a, c, r in zip(t, C, Rq)],
            'path': [[round(float(a), 1), round(float(p[0]), 2), round(float(p[1]), 2), round(float(y), 3), round(float(s_ * 3.6), 1) * (-1 if f_ < -.25 else 1), round(float(r_), 1), int(e_), round(float(z_), 2), fat(a)] for a, p, y, s_, f_, r_, e_, z_ in zip(T, P, Y, v, fwd, rn, E, np.interp(T, t, zg))],
            'pts': {'n': len(ix), 'xyz': b64(np.clip(np.round(X[ix] * 50), -32767, 32767).astype('<i2')), 'rgb': b64(rgb[ix]), 't': b64(np.clip(first[ix] * 10, 0, 65535).astype('<u2'))},

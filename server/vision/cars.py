@@ -94,7 +94,7 @@ def glued(tr, dets, dp):
 
 def fit(tr, S, dp, X, pts, path, zg):
     """차 한 대: 통로와 나란히(par)·직각으로(perp) 세웠을 때 각각 가장 잘 맞는 자리. → {'par': (값, x, y, yaw, sz), 'perp': …} 또는 None"""
-    W, H = S.size; W0 = S.W0; k = W0 / W; h0 = H * k; sz = np.array(S.SIZE[tr['c']]); ob = [(dp[n], d['b'] * k, d.get('oc', (0,) * 4)) for n, d in tr['o'] if dp[n] is not None]
+    W, H = S.size; W0 = S.W0; tol = getattr(S, 'tol', .2); k = W0 / W; h0 = H * k; sz = np.array(S.SIZE[tr['c']]); ob = [(dp[n], d['b'] * k, d.get('oc', (0,) * 4)) for n, d in tr['o'] if dp[n] is not None]
     if len(ob) < 2: return None
     if len(ob) > 12:
         A = np.array([(b[2] - b[0]) * (b[3] - b[1]) * (.4 if o[0] or o[2] else 1) for _, b, o in ob]); ob = [ob[i] for i in sorted(set(np.linspace(0, len(ob) - 1, 6).astype(int)) | set(np.argsort(-A)[:6]))]
@@ -131,7 +131,7 @@ def fit(tr, S, dp, X, pts, path, zg):
             for i in np.argsort(v)[:3]:
                 c, x, st, z = v[i], G[i], np.array([.6, .6, .12]), sz
                 for _ in range(8):
-                    n = x + st * Z; n[:, 2] = np.clip(n[:, 2], w0 - .2, w0 + .2); e = cost(n, z); j = int(e.argmin())
+                    n = x + st * Z; n[:, 2] = np.clip(n[:, 2], w0 - tol, w0 + tol); e = cost(n, z); j = int(e.argmin())
                     if e[j] < c - 1e-4: c, x = e[j], n[j]
                     else: st = st / 2
                 for f in ((.86, .95, 1), (1.07, 1.03, 1), (1, 1, .93), (1, 1.03, 1.12)):
@@ -167,7 +167,10 @@ def settle(trs, path, indoor, dbg=False):
         x['fit'] = {'x': b[1], 'y': b[2], 'z': r['a']['z'], 'yaw': w % math.pi, 'sz': [round(float(v), 2) for v in b[4]], 'fit': 1 - b[0], 'n': r['a']['n'], 'k': r['k'], 'h': r['a']['h']}
     if dbg:
         for x in L: print('차', x['o'][0][0], x['n'], x['r'].get('k'), 'c', round(x['r']['a']['par'][0], 2), round(x['r']['a']['perp'][0], 2), 'base', round(x['r']['a']['base'], 1), 's', round(x['r']['s'], 1), 'bad', x['r'].get('bad'))
-    F = sorted((x for x in good if x['fit']), key=lambda x: -(x['fit']['fit'] + min(x['n'], 20) * .012)); kept = []
+    # 기둥·앞차 틈으로 늘 가느다랗게만 보인 차: 옆자리를 가릴 수 없으므로 또렷이 보인 차를 다 놓은 뒤 남는 자리에만 놓는다
+    slit = lambda x: (lambda q: len(q) and float(np.median([(d['b'][2] - d['b'][0]) / max(1, d['b'][3] - d['b'][1]) for d in q])) < .5 and np.mean([any(d.get('oc', (0,) * 4)[:3:2]) for d in q]) > .5)([d for _, d in x['o']])
+    for x in good: x['slit'] = bool(x['c'] != 'person' and slit(x))
+    F = sorted((x for x in good if x['fit']), key=lambda x: (x['slit'], -(x['fit']['fit'] + min(x['n'], 20) * .012))); kept = []
     # 줄 깊이: 같은 줄 직각 주차는 앞이 나란하다
     for x in F:
         f = x['fit']; h = f['h']; N = np.array([-math.sin(h), math.cos(h)])
@@ -183,8 +186,8 @@ def settle(trs, path, indoor, dbg=False):
         for y in kept:
             g = y['fit']; r, _ = cv2.intersectConvexConvex(Q(f), Q(g)); d = math.hypot(f['x'] - g['x'], f['y'] - g['y']); both = len(x['r']['fr'] & y['fr'])
             along = abs((f['x'] - g['x']) * math.cos(f['h']) + (f['y'] - g['y']) * math.sin(f['h'])); split_ = not both and f['k'] == 'perp' == g['k'] and d < 2.4 and along < 1.5 and f['n'] <= 8      # 기둥에 끊겨 따로 이어진 같은 차
-            if r > .3 * min(area(f), area(g)) or d < 1.3 or split_:
-                if both >= 2 and d > 1.1 and f['k'] == 'perp' == g['k']: continue
+            if r > .3 * min(area(f), area(g)) or d < 1.3 or split_ or x['slit'] and (d < 2.2 or r > .12 * area(f)):
+                if not x['slit'] and both >= 2 and d > 1.1 and f['k'] == 'perp' == g['k']: continue
                 same = y; break
         if same: x['same'] = same; x['fit'] = None; same['fr'] |= x['r']['fr']
         else: x['fr'] = set(x['r']['fr']); kept.append(x)
@@ -198,6 +201,46 @@ def settle(trs, path, indoor, dbg=False):
                 q = np.array([g['x'] - f['x'], g['y'] - f['y']]); u = float(q @ D); v = abs(float(q @ [-D[1], D[0]]))
                 if abs(u) < 2.3 and v < 3.5: m = D * (2.3 - abs(u)) / 2 * (1 if u >= 0 else -1); f['x'] -= float(m[0]); f['y'] -= float(m[1]); g['x'] += float(m[0]); g['y'] += float(m[1])
     return kept
+
+
+def twin(trs, kept):
+    """기둥에 걸친 차는 '전체'와 '한쪽만' 두 번 잡히기도 한다: 놓인 차의 상자 안에 바닥 높이까지 같게 들어 있는 조각은 그 차다"""
+    for x in trs:
+        if x.get('fit') or x.get('same') or x['c'] == 'person': continue
+        a = {n: d['b'] for n, d in x['o']}
+        for y in kept:
+            L = [(a[n], d['b']) for n, d in y['o'] if n in a]
+            if len(L) < 3: continue
+            h = [(min(p[2], q[2]) - max(p[0], q[0])) > .85 * (p[2] - p[0]) and p[1] > q[1] - 8 and abs(p[3] - q[3]) < .1 * (q[3] - q[1]) + 2 and (p[3] - p[1]) > .7 * (q[3] - q[1]) for p, q in L]
+            if sum(h) >= max(3, .5 * len(L)): x['same'] = y; break
+
+
+def in_view(f, kept, dp, near=16, need=3):
+    """빈칸 바닥이 다른 차에 가려지지 않고 실제로 보인 적이 있는가 (뒷줄은 앞차에 가려 비었는지 알 수 없다)"""
+    c, s = math.cos(f['yaw']), math.sin(f['yaw']); q = [(f['x'] + u * c - v * s, f['y'] + u * s + v * c) for u, v in ((0, 0), (1.6, .6), (1.6, -.6), (-1.6, .6), (-1.6, -.6))]; n = 0
+    B = [(x['fit'], math.cos(x['fit']['yaw']), math.sin(x['fit']['yaw'])) for x in kept if x['fit'] and abs(x['fit']['z'] - f['z']) < 1.5]; u = np.linspace(.03, .97, 40)[:, None]
+    for e in dp:
+        if e is None or math.hypot(e[1][0] - f['x'], e[1][1] - f['y']) > near: continue
+        R, C, _ = e; ok = 0
+        for p in q:
+            d = np.array(p) - C[:2]
+            if d[0] * R[2][0] + d[1] * R[2][1] <= 0: continue
+            P = C[:2] + u * d; ok += not any(bool(((np.abs((P[:, 0] - g['x']) * a + (P[:, 1] - g['y']) * b) < g['sz'][0] / 2 - .15) & (np.abs((P[:, 1] - g['y']) * a - (P[:, 0] - g['x']) * b) < g['sz'][1] / 2 - .15)).any()) for g, a, b in B)
+        n += ok >= 3
+        if n >= need: return True
+    return False
+
+
+def off_pillar(kept, signs):
+    """기둥이 차 안에 들어가 있을 수는 없다: 옆으로 비켜 놓고, 그러면 다른 차와 겹치는 것은 지운다. signs = 기둥 (x, y)"""
+    for x in list(kept):
+        f = x['fit']; c, s = math.cos(f['yaw']), math.sin(f['yaw']); a, b = f['sz'][0] / 2, f['sz'][1] / 2
+        for p in signs:
+            u, v = (p[0] - f['x']) * c + (p[1] - f['y']) * s, -(p[0] - f['x']) * s + (p[1] - f['y']) * c
+            if abs(u) > a - .3 or abs(v) > b - .1: continue
+            m = b + .25 - abs(v); g = -1 if v > 0 else 1; q = (f['x'] - s * m * g, f['y'] + c * m * g)
+            if (x.get('slit') or m > 1.2) or any(y is not x and math.hypot(y['fit']['x'] - q[0], y['fit']['y'] - q[1]) < 1.7 for y in kept): kept.remove(x); x['fit'] = None; x['drop'] = True; break
+            f['x'], f['y'] = float(q[0]), float(q[1])
 
 
 def floors(C, zg):
@@ -254,6 +297,15 @@ def aisle(C, yaw):
         v = P[i, :2] - P[j, :2]; l = np.hypot(*v); return v / l if l > 1.5 else None
     A, B = end(0, -1), end(n - 1, 1); pre = [np.array([*(P[0, :2] + A * k), P[0, 2]]) for k in np.arange(14, 0, -1)] if A is not None else []; post = [np.array([*(P[-1, :2] + B * k), P[-1, 2]]) for k in np.arange(1, 15)] if B is not None else []
     return np.vstack([*pre, P, *post]) if pre or post else P, None
+
+
+def spot_aisle(C, yaw, zg, score):
+    """통로를 달린 장면 없이 주차 동작만 있는 영상: 지나온 길은 통로가 아니라 칸을 드나든 길이다. 선 방향에 직각인 통로가 바로 앞(카메라에서 5m)에 있다고 보고, 앞줄 차들과 가장 잘 맞는 각도로 돌린다. 앞으로 9m 넘게 달렸으면 None"""
+    d = np.diff(C[:, :2], axis=0); f = d[:, 0] * np.cos(yaw[:-1]) + d[:, 1] * np.sin(yaw[:-1])
+    if f[f > 0].sum() > 9: return None
+    c, w = C[-1, :2], float(yaw[-1]); u = np.arange(-26, 26.1, 1.0)
+    def way(a, k=5.0): q = c + k * np.array([math.cos(w), math.sin(w)]); return np.stack([q[0] + u * math.cos(w + a - math.pi / 2), q[1] + u * math.sin(w + a - math.pi / 2), np.full(len(u), zg[-1] + 1.35)], 1)
+    a = min((x for x in np.radians(np.arange(-24, 25, 6))), key=lambda x: score(way(x)) + .12 * abs(x)); a = min((a + x for x in np.radians([-3, 0, 3])), key=lambda x: score(way(x)) + .12 * abs(x)); return way(a)
 
 
 def split(tr, F, depth=0, going=None):

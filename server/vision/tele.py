@@ -32,10 +32,32 @@ def read_osd(path, dur, every=1.0, top=.92):
         nx = t + (every * 4 if n >= 6 and all('kmh' not in x and 'lat' not in x for x in out[-3:]) else every); _, f = c.retrieve(); H = f.shape[0]; r = eng(f[int(H * top):]); n += 1; o = parse_osd(r.txts) if r.txts is not None else {}
         if o: out.append({'t': round(t, 2), **o})
         if n == 8 and not out: break
+    ep = [o for o in out if 'epoch' in o]; k = 0      # 시각이 건너뛴 곳(영상이 빠진 곳)은 반씩 좁혀 0.3초 안으로 찾는다
+    for a, b in zip(ep[:-1], ep[1:]):
+        if b['epoch'] - a['epoch'] - (b['t'] - a['t']) < 5 or k >= 6: continue
+        k += 1
+        while b['t'] - a['t'] > .3:
+            m = (a['t'] + b['t']) / 2; c.set(cv2.CAP_PROP_POS_FRAMES, int(m * fps)); ok, f = c.read()
+            if not ok: break
+            r = eng(f[int(f.shape[0] * top):]); o = parse_osd(r.txts) if r.txts is not None else {}
+            if 'epoch' not in o: break
+            o = {'t': round(m, 2), **o}; out.append(o)
+            if o['epoch'] - a['epoch'] - (o['t'] - a['t']) > 2.5: b = o
+            else: a = o
+    out.sort(key=lambda o: o['t'])
     return out
 
 
 # ============================== 하나로 모으기 ==============================
+def gaps(seg, osd):
+    """영상에 빠진 시간이 있는 곳 → [(영상 초, 빠진 초)]. 허브가 아는 조각 사이와 화면 시각이 건너뛴 곳"""
+    g = [(b[0], b[1] - a[1] - (b[0] - a[0])) for a, b in zip(seg[:-1], seg[1:]) if b[1] - a[1] - (b[0] - a[0]) > 4]; e = [o for o in osd if 'epoch' in o]
+    for a, b in zip(e[:-1], e[1:]):
+        d = b['epoch'] - a['epoch'] - (b['t'] - a['t']); t = (a['t'] + b['t']) / 2
+        if 4 < d < 43200 and not any(abs(t - x) < 3 for x, _ in g): g.append((round(t, 2), float(round(d))))
+    return sorted(g)
+
+
 def shifts(seg, osd):
     """조각마다: 화면 시각이 파일 시각보다 얼마나 앞서는지(초). 두 번 넘게 같은 값이 나온 때만"""
     r = []

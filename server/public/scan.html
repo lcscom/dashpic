@@ -241,8 +241,8 @@ function draw3(t, snap) {
 
 // ---- 상황·시간 막대 ----
 function marks() {
-  const P = { hard:10, ramp:8, park:9, rev:7, turn:6, seek:5, sign:5, stop:3, go:1 }, el = $('track'); el.innerHTML = '<div class="ln"><i></i></div>' + D.events.map((e) => `<div class="dot ${e.kind === 'hard' ? 'hard' : ''}" data-t="${e.t}" style="left:${e.t / D.dur * 100}%"></div>`).join('') + '<div class="hd"></div>'; const w = el.clientWidth || 600, used = [];
-  for (const e of [...D.events].sort((a, b) => P[b.kind] - P[a.kind])) { let x = e.t / D.dur * w; const l = e.title.replace(/(을|를)? ?지남| 중$/g, '').replace('으로 회전', ' 회전').replace(' 기둥', ''), n = l.length * 13 + 14; x = Math.max(n / 2, Math.min(w - n / 2, x)); if (e.kind === 'go' || used.some((u) => Math.abs(u[0] - x) < (u[1] + n) / 2)) continue; used.push([x, n]); const d = document.createElement('div'); d.className = 'lb'; d.style.left = x + 'px'; d.textContent = l; el.append(d); }
+  const P = { hard:10, ramp:8, park:9, gap:7, rev:7, turn:6, seek:5, sign:5, stop:3, go:1 }, el = $('track'); el.innerHTML = '<div class="ln"><i></i></div>' + D.events.map((e) => `<div class="dot ${e.kind === 'hard' ? 'hard' : ''}" data-t="${e.t}" style="left:${e.t / D.dur * 100}%"></div>`).join('') + '<div class="hd"></div>'; const w = el.clientWidth || 600, used = [];
+  for (const e of [...D.events].sort((a, b) => P[b.kind] - P[a.kind])) { let x = e.t / D.dur * w; const l = e.title.replace(/(을|를)? ?지남|하는 중$| 중$/g, '').replace('으로 회전', ' 회전').replace(' 기둥', ''), n = l.length * 13 + 14; x = Math.max(n / 2, Math.min(w - n / 2, x)); if (e.kind === 'go' || used.some((u) => Math.abs(u[0] - x) < (u[1] + n) / 2)) continue; used.push([x, n]); const d = document.createElement('div'); d.className = 'lb'; d.style.left = x + 'px'; d.textContent = l; el.append(d); }
 }
 let lastEv = -1; function status(t) {
   let i = -1; D.events.forEach((e, j) => { if (e.t <= t + .05) i = j; }); let e = D.events[Math.max(0, i)]; const p = pathAt(t); if (e.kind === 'sign' && t - e.t > 3 || e.kind === 'turn' && t - e.t > 6 || e.kind === 'hard' && t - e.t > 3 || e.kind === 'go' && t - e.t > 4) e = { ...e, title:p.kmh < 0 ? '후진' : (meas(t) ?? Math.abs(p.kmh)) < 1 ? '멈춤' : '앞으로 가는 중', sub:nextSign(p) };
@@ -256,7 +256,7 @@ function vrect(w, h) { const r = D.size[0] / D.size[1], a = w / h > r ? [h * r, 
 function frame() { requestAnimationFrame(frame); if (document.hidden) return; const t = Math.min(D.dur, vid.currentTime || 0); if (t !== lastT) { moreF = 90; lastT = t; } if (dirty) { moreF = Math.max(moreF, 60); dirty = false; } if (moreF-- <= 0 && !rec) return; paint(t); }
 function paint(t) {
   const o = $('ov'), d = fit(o), g = o.getContext('2d'), r = vrect(o.width, o.height); g.clearRect(0, 0, o.width, o.height); g.save(); g.translate(r[0], r[1]); g.beginPath(); g.rect(0, 0, r[2], r[3]); g.clip(); overlay(g, r[2], r[3], t, d * Math.max(.62, Math.min(1.25, r[2] / d / 900))); g.restore();
-  const m = $('mp'), dm = fit(m); map2(m.getContext('2d'), m.width, m.height, t, dm); if (D.floors?.length > 1) $('mpT').textContent = `${D.floors[pathAt(t).f]?.name || `${pathAt(t).f + 1}번째 층`} 지도`; { const h = $('ch'), dh = fit(h); chart(h.getContext('2d'), h.width, h.height, t, dh); } if (GL) draw3(t); status(t); if (rec) rec.draw(t);
+  const m = $('mp'), dm = fit(m); map2(m.getContext('2d'), m.width, m.height, t, dm); if (D.floors?.length > 1 || D.floors?.[0]?.name) $('mpT').textContent = `${D.floors[pathAt(t).f]?.name || `${pathAt(t).f + 1}번째 층`} 지도`; { const h = $('ch'), dh = fit(h); chart(h.getContext('2d'), h.width, h.height, t, dh); } if (GL) draw3(t); status(t); if (rec) rec.draw(t);
 }
 addEventListener('resize', () => { if (D) { marks(); dirty = true; } });
 vid.onplay = () => { $('play').textContent = '멈춤'; }; vid.onpause = () => { $('play').textContent = '재생'; }; vid.onloadeddata = () => { dirty = true; }; vid.onerror = () => toast('영상을 불러오지 못했습니다');

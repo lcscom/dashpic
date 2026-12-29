@@ -84,6 +84,31 @@ assert lost(0)[0] == 0
 L0 = {'kmh': np.full(60, np.nan), 't': np.arange(60) * .5}; tr = lambda **k: scan.trust({'reg': 1.0, 'est': 0.0, 'scale': 'height', **{a: b for a, b in k.items() if a in ('reg', 'est', 'scale')}}, L0, np.arange(30.), np.zeros((30, 3)), [], k.get('obs', 900), k.get('gq', .7), k.get('mended', 0))
 assert tr()['v'] == 2 and tr(obs=200, gq=.17, mended=1)['v'] == 1 and len(tr(obs=200, gq=.17, mended=1)['why']) == 3 and tr(reg=.4, est=.5)['v'] == 0 and tr(gq=.17)['v'] == 1
 print('OK 경사로·층')
+# ---- 주차하는 장면만 있는 영상: 통로를 지나지 않아도 앞줄이 나란히 서고, 틈으로만 보인 차가 자리를 빼앗지 않는다 ----
+face_ = np.pi / 2; back = [np.array([0, -.25 * k, 1.35]) for k in range(26)]; ps = [(R0, c, cam) for c in back]; gt = [(-3.9, 7.5), (-1.4, 7.5), (1.1, 7.5), (3.6, 7.5)]; trs = []
+for x, y in gt:
+    o = []
+    for n, c in enumerate(back): p, ok = scan.project(cam, R0, c, scan.corners(x, y, face_, scan.SIZE['car'])); o.append((n, {'c': 'car', 's': .9, 'oc': (0, 0, 0, 0), 'i': set(), 'b': np.array([p[:, 0].min(), p[:, 1].min(), p[:, 0].max(), p[:, 1].max()])}))
+    trs.append({'c': 'car', 'o': o, 'n': len(o)})
+S.size = (960, 540); S.ground = scan.ground; S.tol = .04; Cb = np.array(back); zb = np.zeros(len(back)); no = np.zeros(0, int); XX = np.zeros((1, 3)); yb = np.full(len(back), face_ + .02)
+def score(w): a = [cars.fit(x, S, ps, XX, no, w, np.zeros(len(w))) for x in trs]; return float(np.mean([q['perp'][0] if q else 1 for q in a]))
+way = cars.spot_aisle(Cb, yb, zb, score); assert way is not None and cars.spot_aisle(np.array([[0, .5 * k, 1.35] for k in range(40)]), np.full(40, face_), np.zeros(40), score) is None
+sl = {'c': 'car', 'n': 26, 'o': [(n, {**d, 'b': np.array([d['b'][2] + 3, d['b'][1], d['b'][2] + 14, d['b'][3]]), 'oc': (1, 0, 1, 0)}) for n, d in trs[1]['o']]}
+for x in [*trs, sl]: x['alt'] = cars.fit(x, S, ps, XX, no, way, np.zeros(len(way)))
+kept = cars.settle([*trs, sl], way, True); near = [min(math.hypot(k['fit']['x'] - x, k['fit']['y'] - y) for k in kept) for x, y in gt]; assert len(kept) == 4 and sl not in kept and max(near) < .8 and all(abs(math.cos(k['fit']['yaw'])) < .12 for k in kept), (near, [k['fit'] for k in kept])
+row = {'x': 0., 'y': 13., 'yaw': face_, 'z': 0., 'sz': [4.6, 1.86, 1.5]}; assert not cars.in_view({**row, 'x': -1.4}, kept, ps, 30) and cars.in_view({**row, 'x': 8., 'y': 7.5}, kept, ps, 30)      # 뒷줄은 비었다고 말할 수 없다
+k0 = kept[0]['fit']; x0 = k0['x']; cars.off_pillar(kept[:1], [(x0 + .7, k0['y'] - 1)]); assert abs(k0['x'] - x0) > .3 and abs(x0 + .7 - k0['x']) > k0['sz'][1] / 2
+S.tol = .2
+# ---- 기둥 글자 ----
+class Fake:
+    def __init__(s, L): s.L = L
+    def __call__(s, f): return types.SimpleNamespace(boxes=[np.array([[x, y], [x + w, y], [x + w, y + h], [x, y + h]]) for _, x, y, w, h, _ in s.L], txts=[q[0] for q in s.L], scores=[q[5] for q in s.L])
+def signs(L): g = scan.Signs.__new__(scan.Signs); g.o = Fake(L); return [(a, p) for a, _, _, p in g(None)]
+assert scan.sign_name('B3F', .99) == 'B3' and signs([('G2', 100, 50, 90, 80, .66), ('B3F', 110, 145, 70, 34, .99)]) == [('G2', False), ('B3', True)] and signs([('G2', 100, 50, 90, 80, .5)]) == []
+rd = [(n, 'G2', (700, 60, 780, 160), .98) for n in range(6)]; far_ = scan.landmarks(rd, [(R0, C0, cam)] * 6, np.zeros((0, 3)), [np.zeros((0, 3))] * 6, (960, 540)); assert len(far_) == 1 and far_[0]['by'] == 'size' and 1 < np.linalg.norm(far_[0]['p'] - C0) < 12, far_
+# ---- 빠진 시간 ----
+assert tele.gaps([(0, 0, 40)], [{'t': 18., 'epoch': 1000}, {'t': 18.2, 'epoch': 1110}, {'t': 30., 'epoch': 1122}]) == [(18.1, 110.0)] and tele.gaps([(0, 100., 20), (20, 150., 20)], []) == [(20, 30.0)]
+print('OK 주차 장면·기둥 글자·빠진 시간')
 if len(sys.argv) > 1:
     r = scan.run({'file': sys.argv[1], 'osdBand': 0, 'parked': False}, lambda p, w='': None); print({k: r[k] for k in ('dur', 'reg', 'scale', 'cam', 'took', 'tm')}, r['path'][-1], [s['name'] for s in r['signs']], [e['title'] for e in r['events']])
     a, z = r['path'][0], r['path'][-1]; assert r['reg'] > .9 and abs(z[5] - 57.4) < 3.5, '이동 거리'
