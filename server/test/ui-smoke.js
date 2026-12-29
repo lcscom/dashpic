@@ -49,7 +49,7 @@ const post = (p, body, type) => new Promise((ok, no) => { const r = http.request
     assert(await p2.$eval('#f2', (e) => !e.hidden) && await p2.$eval('#err2', (e) => e.textContent.length > 0), '2단계 입력 화면');
     // 주행 시뮬레이터: 위치·상태 이력을 DB에 넣고 열어서 시각을 옮기면 지도·속도·상태가 바뀌는지
     const t0 = Math.floor(Date.now() / 1000) - 3600;
-    const { DatabaseSync } = require('node:sqlite'); const sdb = new DatabaseSync(path.join(DATA, 'dashpic.db'));
+    const { DatabaseSync } = require('node:sqlite'); const sdb = new DatabaseSync(path.join(DATA, 'dashpic.db')); sdb.exec('PRAGMA busy_timeout=5000');
     const ig = sdb.prepare('INSERT INTO gps (ts, src, fix, lat, lon, kmh, acc, bearing, alt, clip, raw) VALUES (?, ?, 1, ?, ?, ?, NULL, ?, NULL, NULL, NULL)');
     for (let i = 0; i <= 120; i++) ig.run(t0 + i, 'cam', 37.5 + i * 0.0002, 127.0 + i * 0.0001, i < 60 ? 30 : 80, 25);
     const it = sdb.prepare('INSERT INTO tele (ts, k, v) VALUES (?, ?, ?)');
