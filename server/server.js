@@ -761,7 +761,8 @@ const { NEXT } = require('./src/routes/next');
 let insight = null;
 const roadFill = require('./src/roadfill').create({ world, log });
 const drive3d = require('./src/path3d').create({ db, track, tesla, scan: () => scan, frames, now, fill: roadFill.fill });
-const routeCtx = () => ({ insight: (insight ||= require('./src/insight').create({ db, tesla, more2, journal, cfg, now, haversine: require('./src/util').haversine, kstDay, dayRange: require('./src/util').dayRange })), scan, tesla, drive, liveView, liveInfo, ent, syncRec, more, more2, highlight, guard, scene, frames, vision, telehist, track, tier, garage, PKG, accessLog, alerts, auth, body, cfg, clipGroups, control, dayParam, db, decode, env, evidence, extras, fs, handoffToken, hostOf, http, journal, json, kstDay, log, logs, media, mediamtx, now, num, ops, parseClip, path, pending, pipeline, pkgDetail, readJson, sendCmd, sendConfig, serveFile, settings, snaps, snapshot, sse, state, tunnel, uploading, wpush });
+const arrive = require('./src/arrive').create({ db, track, now, log, name: (a, b) => journal.placeAt(a, b) });
+const routeCtx = () => ({ arrive, insight: (insight ||= require('./src/insight').create({ db, tesla, more2, journal, cfg, now, haversine: require('./src/util').haversine, kstDay, dayRange: require('./src/util').dayRange })), scan, tesla, drive, liveView, liveInfo, ent, syncRec, more, more2, highlight, guard, scene, frames, vision, telehist, track, tier, garage, PKG, accessLog, alerts, auth, body, cfg, clipGroups, control, dayParam, db, decode, env, evidence, extras, fs, handoffToken, hostOf, http, journal, json, kstDay, log, logs, media, mediamtx, now, num, ops, parseClip, path, pending, pipeline, pkgDetail, readJson, sendCmd, sendConfig, serveFile, settings, snaps, snapshot, sse, state, tunnel, uploading, wpush });
 let routes = [];
 const STATE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const server = http.createServer(async (req, res) => {

@@ -823,6 +823,7 @@ input[type=month] { min-height:40px; padding:0 10px; border-radius:11px; border:
       </section>
         <section class="card o-car">
           <div class="card-h"><h2><i data-ic="car"></i>내 차</h2><span class="mut num" id="carAge"></span><a class="btn sm" href="/drive3d?live=1">3D로 보기</a></div>
+          <div id="eta" hidden style="margin:2px 0 12px"><b id="etaA" style="font-size:20px;display:block"></b><span class="mut" id="etaB"></span><div class="mut" id="etaC" style="font-size:13px;margin-top:2px"></div></div>
           <div class="kv" id="car"></div>
           <a id="parkPhotoA" target="_blank" rel="noopener" hidden><img class="parkph" id="parkPhoto" alt="주차 위치 사진"></a>
           <div class="mut" id="parkNav" style="margin-top:6px;font-size:13px"></div>
@@ -4260,8 +4261,12 @@ function tsLine(sets, label, step) {
 }
 /* ===== 테슬라 + 대시캠 합친 값 ===== */
 const wonS = (v) => (v == null ? null : Math.round(v).toLocaleString('ko-KR') + '원');
+// 달리는 중이면 도착 예상(지난 주행과 견준 것)
+const etaSay = (r) => { if (!r?.on) return null; const T = (s) => new Date(s * 1000).toLocaleTimeString('ko-KR', { hour:'2-digit', minute:'2-digit', hour12:false }); if (r.split) return r.split.length > 1 ? { a:`${r.split.join(' 또는 ')}로 가는 길`, b:'갈림길을 지나면 도착 시각을 알려 드립니다' } : null; return { a:`${T(r.eta)}쯤 도착`, to:r.to || '자주 가던 곳', b:[`${T(r.lo)}~${T(r.hi)}`, `${r.km}km 남음`, r.gap ? `평소보다 ${Math.abs(r.gap)}분 ${r.gap < 0 ? '빠름' : '늦음'}` : '평소와 비슷'].join(' · ') }; };
+let etaAt = 0; async function loadEta() { if (ROLE !== 'admin' || document.hidden || Date.now() - etaAt < 15e3) return; etaAt = Date.now(); const r = await api('/api/insight/arrive').catch(() => null), s = etaSay(r); $('eta').hidden = !s; if (!s) return; $('etaA').textContent = s.to ? `${s.to} · ${s.a}` : s.a; $('etaB').textContent = s.b; $('etaC').textContent = r.split ? '' : `같은 길 ${r.n}번 기준${r.score ? ` · 지난 ${r.score.n}번에 시험해 보니 도착지 ${r.score.hit}번 맞음, 시각은 보통 ${r.score.err}분 차이` : ''}`; }
+setInterval(loadEta, 30e3);
 async function loadToday() {
-  if (ROLE !== 'admin' || document.hidden || Date.now() - tdAt < 20e3) return; tdAt = Date.now(); const r = await api('/api/insight/today').catch(() => null), el = $('todayCard'); if (!r?.day) return; const c = r.car, d = r.day, S = [];
+  loadEta(); if (ROLE !== 'admin' || document.hidden || Date.now() - tdAt < 20e3) return; tdAt = Date.now(); const r = await api('/api/insight/today').catch(() => null), el = $('todayCard'); if (!r?.day) return; const c = r.car, d = r.day, S = [];
   if (c?.soc != null) S.push(['배터리', `${Math.round(c.soc)}%`, c.charging ? `충전 중${c.fullMin ? ` · ${tsDur(c.fullMin)} 뒤 완충` : ''}` : c.range != null ? `약 ${Math.round(c.range)}km` : '', c.soc <= 15 && !c.charging]);
   if (d.trips || c) S.push(['오늘 주행', d.km >= 0.1 ? `${d.km}km` : '없음', d.trips ? [`${d.trips}번`, d.avgKm ? `요즘 하루 ${d.avgKm}km` : ''].filter(Boolean).join(' · ') : d.avgKm ? `요즘 하루 ${d.avgKm}km` : '']);
   if (d.kwh != null) S.push(['쓴 전기', `${d.kwh}kWh`, [wonS(d.won), d.eff && r.usualEff ? `전비 ${d.eff}%(평소 ${r.usualEff}%)` : ''].filter(Boolean).join(' · ')]);
