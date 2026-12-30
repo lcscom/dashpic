@@ -762,7 +762,8 @@ let insight = null;
 const roadFill = require('./src/roadfill').create({ world, log });
 const drive3d = require('./src/path3d').create({ db, track, tesla, scan: () => scan, frames, now, fill: roadFill.fill });
 const arrive = require('./src/arrive').create({ db, track, now, log, name: (a, b) => journal.placeAt(a, b) });
-const routeCtx = () => ({ arrive, insight: (insight ||= require('./src/insight').create({ db, tesla, more2, journal, cfg, now, haversine: require('./src/util').haversine, kstDay, dayRange: require('./src/util').dayRange })), scan, tesla, drive, liveView, liveInfo, ent, syncRec, more, more2, highlight, guard, scene, frames, vision, telehist, track, tier, garage, PKG, accessLog, alerts, auth, body, cfg, clipGroups, control, dayParam, db, decode, env, evidence, extras, fs, handoffToken, hostOf, http, journal, json, kstDay, log, logs, media, mediamtx, now, num, ops, parseClip, path, pending, pipeline, pkgDetail, readJson, sendCmd, sendConfig, serveFile, settings, snaps, snapshot, sse, state, tunnel, uploading, wpush });
+const goer = require('./src/go').create({ db, now, alerts, arrive, routes: (d) => more2.routes(d) });
+const routeCtx = () => ({ arrive, goer, insight: (insight ||= require('./src/insight').create({ db, tesla, more2, journal, cfg, now, haversine: require('./src/util').haversine, kstDay, dayRange: require('./src/util').dayRange })), scan, tesla, drive, liveView, liveInfo, ent, syncRec, more, more2, highlight, guard, scene, frames, vision, telehist, track, tier, garage, PKG, accessLog, alerts, auth, body, cfg, clipGroups, control, dayParam, db, decode, env, evidence, extras, fs, handoffToken, hostOf, http, journal, json, kstDay, log, logs, media, mediamtx, now, num, ops, parseClip, path, pending, pipeline, pkgDetail, readJson, sendCmd, sendConfig, serveFile, settings, snaps, snapshot, sse, state, tunnel, uploading, wpush });
 let routes = [];
 const STATE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const server = http.createServer(async (req, res) => {
@@ -853,6 +854,9 @@ const server = http.createServer(async (req, res) => {
       return json(res, 404, {});
     }
 
+    // 가는 중 링크(로그인 없이 도착 시각만, 도착하면 닫힘)
+    if (p.startsWith('/go/') && req.method === 'GET') return serveFile(req, res, path.join(__dirname, 'public', 'go.html'));
+    if (p.startsWith('/api/go/')) { const s = req.method === 'GET' && goer.byToken(p.slice(8)), r = s && await goer.open(s); return r ? json(res, 200, r) : json(res, 404, { error: '끝난 링크입니다' }); }
     // 증거 패키지 공유 링크(로그인 없이 그 패키지만, 기한까지)
     if (p.startsWith('/p/')) return evidence.byToken(p.slice(3)) ? serveFile(req, res, path.join(__dirname, 'public', 'share.html')) : json(res, 404, { error: '링크가 만료되었거나 취소되었습니다' });
     if (p.startsWith('/api/share/')) {
@@ -1146,6 +1150,7 @@ const safe = (name, f) => () => { try { f(); } catch (e) { log(`${name} 오류`,
 const timers = [
   setInterval(safe('주행 점검', () => tracker.tick()), 30000),
   setInterval(safe('정리', () => media.retention()), 3600e3),
+  setInterval(safe('도착 예상', () => { goer.tick().catch((e) => log('도착 예상 오류', e.message)); }), 30e3),
   setInterval(safe('주차 타이머', () => journal.tick()), 30e3),
   setInterval(safe('주간 리포트', () => extras.tick()), 600e3),
   setInterval(safe('백업·디스크', () => ops.tick()), 600e3),

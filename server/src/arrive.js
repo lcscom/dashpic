@@ -45,10 +45,12 @@ function create({ db, track, now, name = () => null, log = () => {} }) {
     const t = db.prepare('SELECT * FROM trips ORDER BY end_ts DESC LIMIT 1').get(); if (!t || now() - t.end_ts > 120 || t.start_lat == null) return { on: false };
     const C = thin(track(t.start_ts - 5, now() + 1, 20000)); if (C.length < 6) return { on: false }; const g = guess(C, await pool(t), now()), score = s?.said >= 5 && s.err != null ? { n: s.said, hit: s.hit, err: s.err } : null; if (!g) return { on: false };
     if (g.split) return { on: true, split: g.split.map((q) => name(q.lat, q.lon)).filter(Boolean) };
-    const at = t.end_ts, r = (v) => Math.round(v / 60); return { on: true, to: name(g.lat, g.lon), lat: g.lat, lon: g.lon, eta: at + g.left, lo: at + Math.min(g.lo, g.left - 30), hi: at + Math.max(g.hi, g.left + 30), min: Math.max(1, r(g.left)), km: Math.round(g.m / 100) / 10, gap: Math.abs(g.gap) < 90 ? 0 : r(g.gap), n: g.n, of: g.of, score };
+    const at = t.end_ts, r = (v) => Math.round(v / 60); return { on: true, trip: t.id, to: name(g.lat, g.lon), lat: g.lat, lon: g.lon, eta: at + g.left, lo: at + Math.min(g.lo, g.left - 30), hi: at + Math.max(g.hi, g.left + 30), min: Math.max(1, r(g.left)), km: Math.round(g.m / 100) / 10, gap: Math.abs(g.gap) < 90 ? 0 : r(g.gap), n: g.n, of: g.of, score };
   }
   /** 화면 여러 개가 물어도 10초에 한 번만 센다 */
   function view() { if (last && Date.now() - last.at < 10e3) return Promise.resolve(last.v); return busy ||= make().then((v) => { last = { at: Date.now(), v }; return v; }).finally(() => { busy = null; }); }
-  return { view, test };
+  /** 그 주행이 실제로 걸린 분(서 있던 앞뒤를 뺀 것) */
+  function minutes(ts) { const t = db.prepare('SELECT * FROM trips WHERE start_ts = ?').get(ts); if (!t) return null; const K = load(t); return K.length > 5 ? K[K.length - 1][0] / 60 : null; }
+  return { view, test, minutes };
 }
 module.exports = { create, thin, follow, guess };
