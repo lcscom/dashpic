@@ -99,6 +99,7 @@ def fuse(seg, rows, osd, dur):
     for src, q in cand:      # 앞선 것부터, 빈 시각은 다음 것으로
         near = np.abs(q[:, 0][None] - T[:, None]).min(1) < 1.6; use = near & np.isnan(o['kmh'])
         if use.any(): o['kmh'][use] = np.interp(T[use], q[:, 0], q[:, 1]); o['src'] = o['src'] or src
+    import track; o['kmh'] = track.despike(o['kmh'])
     for v, r in sorted(by.get('tesla', []), key=lambda x: x[0]):
         i = int(round(v * 2))
         for j in range(max(0, i - 1), min(len(T), i + 2)):

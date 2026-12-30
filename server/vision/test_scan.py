@@ -64,6 +64,25 @@ for name in ('그대로', '망가짐', '화면 없음'):
     else:
         a = track.part(m, range(0, 150)); b = track.part(m, range(170, 240)); j = a['first'] > a['t'][60]; o = a['C'][60].copy(); a['C'][61:] = o + (a['C'][61:] - o) * 30; a['X'][j] = o + (a['X'][j] - o) * 30; scan.move(b, 2.2, np.array([9e4, 7e4, 0])); M = [a, b]
     M, n, w = track.tidy(M, went); tm = {}; M, geo = scan.settle(M, L, fr, None, 1.35, 60, went, tm); e = err(M, geo); print('길 묶기', name, '끊음', n, '오차', round(float(e.mean()), 1), round(float(e.max()), 1), tm); assert geo and e.mean() < 3 and e.max() < 9 and len({int(k) for q in M for k in q['k']}) >= 236, name
+# 무작위 고장(조각이 튐·커짐·멈춤, GPS·속도 빠짐과 튐) 60가지: 오류 없이, 대부분 길 가까이
+eb = []
+for seed in range(60):
+    r = np.random.default_rng(seed + 1000); m, L, P = drive(seed % 11); K = L['kmh'] = L['kmh'].astype(float); F = np.array(L['fix']); T = L['t']
+    if seed % 5 == 1: K[:] = np.nan
+    if seed % 5 == 2: K[r.integers(5, 110, 3)] = 180
+    if seed % 5 == 3: F = F[::4]
+    if seed % 5 == 4: F[r.integers(0, 60, 3), 1] += .01
+    L['kmh'] = track.despike(K); L['fix'] = [tuple(x) for x in F]; M = []
+    if np.isnan(K).all(): g = track.route(L['fix'], T, K); L['kmh'] = track.smooth_t(T, np.hypot(*np.gradient(g['P'], .5, axis=0).T) * 3.6, 1.)
+    for _ in range(int(r.integers(0, 4))):
+        a = int(r.integers(0, 230)); x = track.part(m, range(a, min(240, a + int(r.integers(7, 160))))); h = len(x['t']) // 2; k = seed % 4; o = x['C'][h].copy()
+        if k == 1: x['C'][h + 1:] = o + (x['C'][h + 1:] - o) * 200
+        if k == 2: x['C'][:] = x['C'][0]
+        if k == 3: x['C'] += r.normal(0, 3, x['C'].shape)
+        scan.move(x, r.uniform(-3, 3), np.array([*r.normal(0, 1e4, 2), 0])); M.append(x)
+    M, _, _ = track.tidy(M, went); M, geo = scan.settle(M, L, fr, None, 1.35, 60, went, {}); e = err(M, geo); assert np.isfinite(e).all(); eb.append(float(np.percentile(e, 95)))
+print('무작위 고장', len(eb), '95% 오차 가운데', round(float(np.median(eb)), 1), '열에 아홉', round(float(np.percentile(eb, 90)), 1)); assert np.median(eb) < 8 and np.percentile(eb, 90) < 25
+m, L, P = drive()
 assert scan.settle([copy.deepcopy(m)], {**L, 'fix': []}, fr, None, 1.35, 60, went, {})[1] is None
 import tele
 o = tele.parse_osd(('s0n10I', '2026-12-2818:46:43', '0km/h', "127°2.562'E,37°27.952'N")); assert o == {'epoch': 1798451203, 'kmh': 0, 'lon': 127.0427, 'lat': 37.465867}, o

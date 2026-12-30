@@ -423,18 +423,27 @@ function create({ db, env, cfg, log, alerts, broadcast, telehist, driving = () =
   const TM = require('./tesla-metrics'); let dvC = null;
   /** 가공 값: 최근 30일과 그 앞 30일 */
   function derived() { const h = db.prepare('SELECT MAX(ts) m FROM tesla_hist').get().m; if (dvC && (dvC.h === h || now() - dvC.at < 120)) return dvC.v; const A = analysis(30), B = analysis(30, now() - 30 * D); dvC = { h, at: now(), v: TM.derived(A.samples ? A : null, B.samples ? B : null) }; return dvC.v; }
-  const metrics = (days) => ({ ...TM.metrics({ db, now, days }), derived: derived() });
+  const metrics = async (days) => { await warm(60); return metricsNow(days); }, metricsNow = (days) => ({ ...TM.metrics({ db, now, days }), derived: derived() });
   /** 받은 값 모두 + 변화 + 계산 방법을 글자 파일로 */
-  async function text(days) { const a = await all(false), M = TM.metrics({ db, now, days }), ch = db.prepare('SELECT k, ts, v FROM tesla_sig WHERE ts > ? ORDER BY ts DESC LIMIT 20000').all(now() - days * D).filter((c) => !TM.TIME.test(c.k)); return TM.txt({ all: a, M, dv: derived(), changes: ch }); }
-  function analysis(days, to = now()) {
+  async function text(days) { const a = await all(false); await warm(60); const M = TM.metrics({ db, now, days }), ch = db.prepare('SELECT k, ts, v FROM tesla_sig WHERE ts > ? ORDER BY ts DESC LIMIT 20000').all(now() - days * D).filter((c) => !TM.TIME.test(c.k)); return TM.txt({ all: a, M, dv: derived(), changes: ch }); }
+  const AN = require('./tesla-an'), memo = new Map(), gpsQ = db.prepare('SELECT ts, kmh, alt FROM gps WHERE fix = 1 AND ts BETWEEN ? AND ? ORDER BY ts');
+  /** 주행별 오르내림·급조작: 끝난 주행은 기억해 둔다(이틀 안의 주행은 늦게 올라오는 GPS가 있어 10분만) */
+  function tripMore(t) {
+    const k = `${t.id}/${t.start_ts}/${t.end_ts}/${Math.round(t.dist_m)}`, o = memo.get(k), n = now(); if (o && (n - t.end_ts > 2 * D ? o.at - t.end_ts > 2 * D : n - o.at < 600)) return o.v;
+    const v = AN.detail(t, (a, b) => gpsQ.all(a, b), (a, b) => stream.range(a, b)); if (memo.size > 4000) memo.clear(); memo.set(k, { at: n, v }); return v;
+  }
+  const tripsIn = (from, to, max) => db.prepare('SELECT * FROM trips WHERE start_ts >= ? AND start_ts <= ? AND dist_m >= 1000 ORDER BY start_ts DESC LIMIT ?').all(from, to, max).reverse();
+  /** 무거운 부분을 조금씩 나눠 미리 계산한다: 그동안 라이브 중계와 다른 요청이 멈추지 않게 */
+  async function warm(days, to = now()) { let a = performance.now(); for (const t of tripsIn(to - days * D - 3600, to, 300)) { tripMore(t); if (performance.now() - a > 12) { await new Promise((k) => setImmediate(k)); a = performance.now(); } } }
+  /** light: 주행마다 GPS를 다시 읽지 않는 계산(전기·요금·전비만) */
+  function analysis(days, to = now(), light = false) {
     const from = to - days * D;
     const S = db.prepare('SELECT j FROM tesla_hist WHERE ts >= ? AND ts <= ? AND j IS NOT NULL ORDER BY ts LIMIT 100000').all(from, to).map((r) => JSON.parse(r.j));
     const homes = db.prepare('SELECT name, lat, lon, radius_m FROM geofences').all().filter((g) => /집|home/i.test(g.name));
-    const gps = db.prepare('SELECT ts, kmh, alt FROM gps WHERE fix = 1 AND ts BETWEEN ? AND ? ORDER BY ts');
-    return require('./tesla-an').analyze({ S, now: to, trips: S.length ? db.prepare('SELECT * FROM trips WHERE start_ts >= ? AND start_ts <= ? AND dist_m >= 1000 ORDER BY start_ts DESC LIMIT 300').all(Math.max(from, S[0].ts - 3600), to).reverse() : [], gps: (a, b) => gps.all(a, b), sec: (a, b) => stream.range(a, b), price: { fast: cfg().priceFast || 0, slow: cfg().priceSlow || 0, home: cfg().priceHome || 0, isHome: (c) => c.lat != null && homes.some((g) => haversine(g, c) <= g.radius_m) } });
+    return AN.analyze({ S, now: to, trips: S.length ? tripsIn(Math.max(from, S[0].ts - 3600), to, light ? 6000 : 300) : [], more: light ? () => null : tripMore, price: { fast: cfg().priceFast || 0, slow: cfg().priceSlow || 0, home: cfg().priceHome || 0, isHome: (c) => c.lat != null && homes.some((g) => haversine(g, c) <= g.radius_m) } });
   }
   const signal = (k, days) => db.prepare('SELECT ts, v FROM (SELECT ts, v FROM tesla_sig WHERE k = ? AND ts >= ? ORDER BY ts DESC LIMIT 3000) ORDER BY ts').all(k, now() - days * D).map((r) => [r.ts, r.v]);
-  return { publicKey, setApp, loginUrl, callback, selectCar, unlink, read, tick, view, all, hist, setCfg, prune, analysis, metrics, text, signal, secRange: (x, y) => stream.range(x, y), stream, command, navigate, call, PUBKEY_PATH };
+  return { publicKey, setApp, loginUrl, callback, selectCar, unlink, read, tick, view, all, hist, setCfg, prune, analysis, metrics, text, warm, tripMore, signal, secRange: (x, y) => stream.range(x, y), stream, command, navigate, call, PUBKEY_PATH };
 }
 
 module.exports = { create, summarize, scrub, PUBKEY_PATH };

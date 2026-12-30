@@ -11,9 +11,9 @@ function create({ tesla, json, readJson, log }) {
     if (p === '/api/tesla' && m === 'GET') return json(res, 200, tesla.view());
     if (p === '/api/tesla/all' && m === 'GET') return json(res, 200, await tesla.all(u.searchParams.get('fresh') === '1'));
     if (p === '/api/tesla/hist' && m === 'GET') return json(res, 200, tesla.hist(Math.min(730, Math.max(1, +u.searchParams.get('days') || 7))));
-    if (p === '/api/tesla/analysis' && m === 'GET') return json(res, 200, tesla.analysis(Math.min(730, Math.max(1, +u.searchParams.get('days') || 30))));
+    if (p === '/api/tesla/analysis' && m === 'GET') { const d = Math.min(730, Math.max(1, +u.searchParams.get('days') || 30)); await tesla.warm(d); return json(res, 200, tesla.analysis(d)); }
     const days = Math.min(365, Math.max(1, +u.searchParams.get('days') || 7));
-    if (p === '/api/tesla/metrics' && m === 'GET') return json(res, 200, tesla.metrics(days));
+    if (p === '/api/tesla/metrics' && m === 'GET') return json(res, 200, await tesla.metrics(days));
     if (p === '/api/tesla/all.txt' && m === 'GET') {
       const b = Buffer.from(await tesla.text(days)), d = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '_'); log('테슬라 모든 정보 txt 내려받음');
       res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'content-length': b.length, 'content-disposition': `attachment; filename="tesla_${d}.txt"; filename*=UTF-8''${encodeURIComponent('테슬라_모든정보_' + d)}.txt`, 'cache-control': 'no-store' }); return res.end(b);

@@ -60,7 +60,7 @@ function create({ db, tesla, more2, journal, cfg, now, haversine, kstDay, dayRan
     if (!h.n) return null;
     const k = [h.n, h.m, t.n, t.m, Math.floor(now() / 3600)].join('/'), pr = [c.priceFast, c.priceSlow, c.priceHome].join('/'), o = cache.get(days);
     if (o && o.pr === pr && (o.k === k || now() - o.at < (days > 90 ? 900 : 180))) return o.v;
-    const v = tesla.analysis(days); cache.set(days, { k, pr, at: now(), v }); return v.samples ? v : null;
+    const v = tesla.analysis(days, now(), true); cache.set(days, { k, pr, at: now(), v }); return v.samples ? v : null;
   }
   const S = (from, to = now()) => db.prepare('SELECT j FROM tesla_hist WHERE ts BETWEEN ? AND ? AND j IS NOT NULL ORDER BY ts LIMIT 20000').all(from, to).map((r) => JSON.parse(r.j));
   const pick = (x, A) => ({ id: x.id, km: x.km, soc0: x.soc0 ?? null, soc1: x.soc1 ?? null, pct: r1(pctOf(x, A.full)), kwh: x.kwh ?? null, whkm: x.whkm ?? null, eff: x.eff ?? null, won: x.won ?? null, regen: x.regen ?? null, outC: x.outC ?? null, climb: x.climb || null, drv: x.drv ? { accel: x.drv.accel, brake: x.drv.brake, turn: x.drv.turn } : null, kwMax: x.kwMax ?? null });
@@ -74,7 +74,7 @@ function create({ db, tesla, more2, journal, cfg, now, haversine, kstDay, dayRan
     const near = (la, lo, la2, lo2) => la != null && la2 != null && haversine({ lat: la, lon: lo }, { lat: la2, lon: lo2 }) < 400;
     const same = db.prepare('SELECT id, start_lat, start_lon, end_lat, end_lon FROM trips WHERE id != ? AND start_ts >= ? AND dist_m BETWEEN ? AND ?').all(t.id, t.start_ts - 90 * D, t.dist_m * 0.7, t.dist_m * 1.3)
       .filter((o) => near(o.start_lat, o.start_lon, t.start_lat, t.start_lon) && near(o.end_lat, o.end_lon, t.end_lat, t.end_lon)).map((o) => A.trips.find((y) => y.id === o.id)).filter((y) => y?.eff);
-    return { ...pick(x, A), usual: same.length >= 3 ? { n: same.length, eff: med(same.map((y) => y.eff)), outC: r1(med(same.map((y) => y.outC).filter((v) => v != null))) } : null };
+    const m = tesla.tripMore(t); return { ...pick({ ...x, climb: m.climb, drv: m.drv }, A), usual: same.length >= 3 ? { n: same.length, eff: med(same.map((y) => y.eff)), outC: r1(med(same.map((y) => y.outC).filter((v) => v != null))) } : null };
   }
   /** 자주 다니는 길 + 필요한 배터리 */
   function routes(days = 90) {

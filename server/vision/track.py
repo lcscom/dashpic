@@ -15,23 +15,38 @@ def smooth_t(t, v, w, x=None):
 
 
 # ============================== 기준 길: GPS + 속도계 ==============================
-def route(fix, T, kmh, lag=None):
-    """좌표와 속도로 T 시각마다의 길을 만든다(동쪽·북쪽 m). GPS가 몇 초 늦는지도 같이 찾는다 → {la, lo, T, P, h, lag, rms, span} 또는 None"""
+def despike(v, lim=18):
+    """속도 한두 칸이 앞뒤와 동떨어지게 튄 것(글자를 잘못 읽음)을 앞뒤 값으로"""
+    v = np.asarray(v, float).copy(); n = len(v); m = np.array([np.nanmedian(w) if np.isfinite(w := v[max(0, i - 4):i + 5]).sum() >= 4 else np.nan for i in range(n)]); bad = np.abs(v - m) > lim
+    if bad.any() and (ok := np.isfinite(v) & ~bad).sum() >= 2: v[bad] = np.interp(np.where(bad)[0], np.where(ok)[0], v[ok])
+    return v
+
+
+def route(fix, T, kmh, lag=None, seen=()):
+    """좌표와 속도로 T 시각마다의 길을 만든다(동쪽·북쪽 m). GPS가 몇 초 늦는지도 같이 찾는다. seen = 화면에서 본 방향 [(시각들, 방향들)]: GPS가 끊긴 굽은 길에서 쓴다 → {la, lo, T, P, h, lag, rms, span} 또는 None"""
     f = np.array(sorted({(round(a, 1), b, c) for a, b, c in fix}), float)
     if len(f) < 8: return None
     la, lo = np.median(f[:, 1]), np.median(f[:, 2]); kx = 111320 * math.cos(math.radians(la)); Z = np.stack([(f[:, 2] - lo) * kx, (f[:, 1] - la) * KY], 1); tz = f[:, 0]
     med = np.array([np.median(Z[np.abs(tz - x) < 3.5], 0) for x in tz]); ok = (np.hypot(*(Z - med).T) < 45) & (np.hypot(*Z.T) < 20000); tz, Z = tz[ok], Z[ok]      # 한 번 튄 좌표
+    while len(tz) >= 8:      # 드문드문한 GPS에서 튄 점: 앞뒤 점까지 시속 200km 넘게 가야 하는 것부터 하나씩
+        v_ = np.hypot(*np.diff(Z, axis=0).T) / np.maximum(1, np.diff(tz)); c = np.minimum(np.r_[v_[1], v_] if len(v_) > 1 else np.r_[v_, v_], np.r_[v_, v_[-2]]); i = int(np.argmax(c))
+        if c[i] < 56:
+            for i in (0, len(tz) - 1):      # 맨 끝 점은 이웃이 하나뿐
+                if v_[0 if i == 0 else -1] > 56: tz, Z = np.delete(tz, i), np.delete(Z, i, 0); break
+            else: break
+            continue
+        tz, Z = np.delete(tz, i), np.delete(Z, i, 0)
     if len(tz) < 8: return None
     n = len(T); dt = float(T[1] - T[0]); v = np.where(np.isnan(kmh), np.nan, np.asarray(kmh, float) / 3.6); vm = (v[1:] + v[:-1]) / 2
     def solve(s):
         x = tz - s; k = (x >= T[0] - .5) & (x <= T[-1] + .5)
         if k.sum() < 8: return None
-        x, z = np.clip(x[k], T[0], T[-1]), Z[k]; P = np.stack([np.interp(T, x, np.convolve(np.pad(z[:, i], 2, 'edge'), np.ones(5) / 5, 'valid')) for i in (0, 1)], 1); w = np.ones(len(x))
+        x, z = np.clip(x[k], T[0], T[-1]), Z[k]; P = np.stack([np.interp(T, x, q_) for q_ in smooth_t(x, z, 1.2).T], 1); w = np.ones(len(x)); nr = np.abs(x[None] - T[:, None]).min(1)
         i = np.clip(((x - T[0]) / dt).astype(int), 0, n - 2); u = (x - T[i]) / dt
-        for _ in range(5):
-            h = heading(T, P); A = np.zeros((n, n)); b = np.zeros((n, 2)); g = w / 9
+        for sg_ in (2, 1.5, 1, .8, .8):      # 처음엔 느슨하게 GPS 모양을 따라가고 점점 속도계에 맞춘다
+            h = eyes(T, P, heading(T, P), nr, seen); A = np.zeros((n, n)); b = np.zeros((n, 2)); g = w / 9
             np.add.at(A, (i, i), g * (1 - u) ** 2); np.add.at(A, (i + 1, i + 1), g * u ** 2); np.add.at(A, (i, i + 1), g * u * (1 - u)); np.add.at(A, (i + 1, i), g * u * (1 - u)); np.add.at(b, i, (g * (1 - u))[:, None] * z); np.add.at(b, i + 1, (g * u)[:, None] * z)
-            j = np.arange(n - 1); hm = h[:-1] + wrap(h[1:] - h[:-1]) / 2; d = np.stack([np.cos(hm), np.sin(hm)], 1); step = np.hypot(*np.diff(P, axis=0).T) if np.isnan(vm).any() else 0; m = np.where(np.isnan(vm), step, np.nan_to_num(vm) * dt); q = np.where(np.isnan(vm), 1 / 1.5 ** 2, 1 / .25 ** 2)
+            j = np.arange(n - 1); hm = h[:-1] + wrap(h[1:] - h[:-1]) / 2; d = np.stack([np.cos(hm), np.sin(hm)], 1); step = np.hypot(*np.diff(P, axis=0).T) if np.isnan(vm).any() else 0; m = np.where(np.isnan(vm), step, np.nan_to_num(vm) * dt); q = np.where(np.isnan(vm), 1 / 1.5 ** 2, 1 / sg_ ** 2)
             A[j, j] += q; A[j + 1, j + 1] += q; A[j, j + 1] -= q; A[j + 1, j] -= q; r = (q * m)[:, None] * d; b[j] -= r; b[j + 1] += r
             P = np.linalg.solve(A + np.eye(n) * 1e-9, b); e = np.hypot(*(P[i] * (1 - u)[:, None] + P[i + 1] * u[:, None] - z).T); w = 1 / (1 + (e / max(3, 1.5 * np.median(e))) ** 2)
         return float(np.sqrt(np.average(e ** 2, weights=w))), P, h, s
@@ -40,7 +55,21 @@ def route(fix, T, kmh, lag=None):
         q = solve(s)
         if q and (best is None or q[0] < best[0] * .97): best = q
     if not best: return None
-    rms, P, h, s = best; return {'la': float(la), 'lo': float(lo), 'kx': kx, 'T': np.asarray(T, float), 'P': P, 'h': np.unwrap(heading(T, P)), 'lag': s, 'rms': rms, 'span': float(np.hypot(*np.ptp(P, 0))), 'near': np.abs((tz - s)[None] - np.asarray(T)[:, None]).min(1)}
+    rms, P, h, s = best; nr = np.abs((tz - s)[None] - np.asarray(T)[:, None]).min(1); return {'la': float(la), 'lo': float(lo), 'kx': kx, 'T': np.asarray(T, float), 'P': P, 'h': np.unwrap(eyes(T, P, heading(T, P), nr, seen)), 'lag': s, 'rms': rms, 'span': float(np.hypot(*np.ptp(P, 0))), 'near': nr}
+
+
+def eyes(T, P, h, near, seen):
+    """화면에서 본 방향의 '흐름'을 GPS 방향에 맞춰 얹는다. GPS와 겹치는 때 서로 맞지 않는 조각은 쓰지 않는다"""
+    v = np.hypot(*np.gradient(P, axis=0).T); out = h.copy()
+    for t, y in seen:
+        k = (T >= t[0]) & (T <= t[-1])
+        if k.sum() < 4: continue
+        q = np.interp(T[k], t, np.unwrap(y)); g = k & (near < 2) & (v > .8); d = wrap(h[g] - np.interp(T[g], t, np.unwrap(y)))
+        if len(d) < 4: continue
+        o = math.atan2(np.sin(d).mean(), np.cos(d).mean())
+        if np.median(np.abs(wrap(d - o))) > .16: continue
+        d = d[np.abs(wrap(d - o)) < .5]; o = o + float(wrap(d - o).mean()) if len(d) else o; out[k] = q + o
+    return out
 
 
 def heading(T, P):
@@ -105,6 +134,12 @@ def lay(m, G):
     c, s = math.cos(g), math.sin(g); Q = np.array([[c, -s], [s, c]]); o = np.median(b - a @ Q.T, 0) if sp > 12 else b.mean(0) - a.mean(0) @ Q.T; turn(m, g, o); return float(np.sqrt((np.hypot(*(m['C'][:, :2][k] - b).T) ** 2).mean()))
 
 
+def fits(m, G):
+    """GPS 위에 올리고 휘어도 여전히 길에서 벗어나 있거나 걸음이 속도와 다르면 그 조각은 틀린 복원이다"""
+    t = m['t']; k = np.interp(t, G['T'], G['near']) < 4; B = np.stack([np.interp(t, G['T'], G['P'][:, i]) for i in (0, 1)], 1); e = np.hypot(*(m['C'][:, :2] - B).T)[k]; a, b = (float(np.hypot(*np.diff(q, axis=0).T).sum()) for q in (m['C'][:, :2], B))
+    return bool(np.median(e) < max(6, 2.5 * G['rms']) and np.percentile(e, 90) < max(11, 4 * G['rms']) and abs(a - b) < .45 * b + 8)
+
+
 def bend(m, G, w=9.0, free=2.5):
     """긴 조각이 서서히 휘어 GPS에서 벗어난 만큼만 천천히 끌어온다(GPS가 튀는 정도 = free m 안쪽은 그대로)"""
     t = m['t']; B = np.stack([np.interp(t, G['T'], G['P'][:, i]) for i in (0, 1)], 1); k = np.interp(t, G['T'], G['near']) < 4
@@ -149,12 +184,12 @@ def tidy(M, went):
 
 def anchor(M, L, frames, nk, cam, cam_h, dur):
     """조각들을 GPS 기준 길에 올리고 빈 곳을 채운다 → (조각들, {lat, lon, rot, rms, n} 또는 None, 정보)"""
-    G = route(L['fix'], L['t'], L['kmh']) if len(L['fix']) >= 8 else None
+    seen = [(m['t'], np.arctan2(m['R'][:, 2, 1], m['R'][:, 2, 0])) for m in M]; G = route(L['fix'], L['t'], L['kmh'], None, seen) if len(L['fix']) >= 8 else None
     if not G or G['span'] < 25 or G['rms'] > 14: return M, None, None
-    e = [lay(m, G) for m in M]; base = [m for m, x in zip(M, e) if x is not None]
-    if M and not base: return M, None, None
-    drift = max([bend(m, G) for m in base], default=0.0); last = max((float(G['T'][i]) for i in np.where(G['near'] < 4)[0]), default=0.0)
+    e = [lay(m, G) for m in M]; had = [m for m, x in zip(M, e) if x is not None]
+    if M and not had: return M, None, None
+    drift = max([bend(m, G) for m in had], default=0.0); base = [m for m in had if fits(m, G)]; last = max((float(G['T'][i]) for i in np.where(G['near'] < 4)[0]), default=0.0)
     g = ghost(base, G, frames, nk, cam, cam_h, last + 1.0); n = sum(len(x['k']) for x in g); rest = [m for m, x in zip(M, e) if x is None]
     A = sorted(base + g, key=lambda m: m['t'][0]); o = A[0]['C'][0][:2].copy()
     for m in A: m['C'][:, :2] -= o; m['X'][:, :2] -= o
-    return (A, rest), {'lat': round(G['la'] + o[1] / KY, 7), 'lon': round(G['lo'] + o[0] / G['kx'], 7), 'rot': 0.0, 'rms': round(max([x for x in e if x is not None] or [G['rms']]), 1), 'n': len(L['fix'])}, {'lag': G['lag'], 'drift': round(drift, 1), 'fill': n, 'gps': round(G['rms'], 1)}
+    return (A, rest), {'lat': round(G['la'] + o[1] / KY, 7), 'lon': round(G['lo'] + o[0] / G['kx'], 7), 'rot': 0.0, 'rms': round(max([x for x in e if x is not None] or [G['rms']]), 1), 'n': len(L['fix'])}, {'lag': G['lag'], 'drift': round(drift, 1), 'fill': n, 'drop': len(had) - len(base), 'gps': round(G['rms'], 1)}

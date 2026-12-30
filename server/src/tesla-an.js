@@ -42,9 +42,16 @@ function drive(rows) {
   return { accel: ev((r) => r.la >= 3), brake: ev((r) => r.la <= -3), turn: ev((r) => Math.abs(r.lo) >= 4), pedal: p.length ? Math.round(p.reduce((a, x) => a + x, 0) / p.length) : null, grade: rows.some((r) => r.g != null) ? { up: Math.round(up), down: Math.round(down) } : null, secs: rows.length };
 }
 
-function analyze({ S, trips, gps, sec = () => [], price = {}, now }) {
+/** 주행 하나의 GPS·초 단위 기록에서만 나오는 값(끝난 주행이면 바뀌지 않으므로 부르는 쪽이 기억해 둔다) */
+function detail(t, gps, sec = () => []) {
+  const g = gps(t.start_ts, t.end_ts), o = { climb: climb(g.filter((x) => x.alt != null).map((x) => [x.ts, x.alt])), points: g.reduce((n, x) => n + (x.kmh != null), 0), drv: drive(sec(t.start_ts, t.end_ts)) };
+  if (!o.climb && o.drv?.grade) o.climb = { ...o.drv.grade, min: null, max: null }; return o;
+}
+
+/** more(t) → detail 값. 없으면(가벼운 계산) 오르내림·급조작을 비운다 */
+function analyze({ S, trips, gps, sec, more = gps ? (t) => detail(t, gps, sec) : () => null, price = {}, now }) {
   S = S.filter((s) => s.ts && s.soc != null).sort((a, b) => a.ts - b.ts);
-  const chg = charges(S);
+  const chg = charges(S), upto = (t) => { let a = 0, b = S.length; while (a < b) { const m = (a + b) >> 1; S[m].ts <= t ? a = m + 1 : b = m; } return a; };      // t 까지의 개수(기록이 수만 줄이라 처음부터 훑지 않는다)
   // 배터리 용량(kWh): 한 번 충전에서 15% 넘게 오른 구간의 (넣은 전력량 ÷ 오른 비율)
   const packs = chg.map((c) => { const p = c.pts.filter((x) => x[1] != null); if (p.length < 2) return null; const a = p[0], b = p[p.length - 1]; return b[0] - a[0] >= 15 && b[1] > a[1] ? (b[1] - a[1]) / (b[0] - a[0]) * 100 : null; }).filter((x) => x && x > 30 && x < 130);
   const nominal = [...S].reverse().find((s) => s.packKwh)?.packKwh;   // 스트리밍이면 차가 알려 준 값
@@ -58,12 +65,11 @@ function analyze({ S, trips, gps, sec = () => [], price = {}, now }) {
   // ---- 주행별 ----
   const list = [];
   for (const t of trips) {
-    const a = [...S].reverse().find((s) => s.ts <= t.start_ts + 10 && s.ts > t.start_ts - 12 * 3600) || S.find((s) => s.ts > t.start_ts && s.ts < t.start_ts + 420);
-    const b = S.find((s) => s.ts >= t.end_ts - 10 && s.ts < t.end_ts + 1800) || [...S].reverse().find((s) => s.ts <= t.end_ts && s.ts > t.end_ts - 420);
-    const g = gps(t.start_ts, t.end_ts), alts = g.filter((x) => x.alt != null).map((x) => [x.ts, x.alt]), sp = g.filter((x) => x.kmh != null).map((x) => x.kmh);
-    const mid = S.filter((s) => s.ts >= t.start_ts && s.ts <= t.end_ts), kw = mid.map((s) => s.kw).filter((x) => x != null), out = mid.concat(a || [], b || []).map((s) => s.outC).filter((x) => x != null);
+    const ok = (s, f) => (s && f(s) ? s : undefined), a = ok(S[upto(t.start_ts + 10) - 1], (s) => s.ts > t.start_ts - 12 * 3600) || ok(S[upto(t.start_ts)], (s) => s.ts < t.start_ts + 420);
+    const b = ok(S[upto(t.end_ts - 10.001)], (s) => s.ts < t.end_ts + 1800) || ok(S[upto(t.end_ts) - 1], (s) => s.ts > t.end_ts - 420);
+    const m = more(t), mid = S.slice(upto(t.start_ts - .001), upto(t.end_ts)), kw = mid.map((s) => s.kw).filter((x) => x != null), out = mid.concat(a || [], b || []).map((s) => s.outC).filter((x) => x != null);
     const o = { id: t.id, start: t.start_ts, end: t.end_ts, km: r1(t.dist_m / 1000), movMin: Math.round(t.moving_s / 60), avg: t.moving_s > 60 ? Math.round(t.dist_m / t.moving_s * 3.6) : null, max: Math.round(t.max_kmh),
-      climb: climb(alts), outC: r1(med(out)), kwMax: kw.length ? Math.round(kw.reduce((x, y) => Math.max(x, y))) : null, kwMin: kw.length ? Math.round(kw.reduce((x, y) => Math.min(x, y))) : null, n: mid.length, points: sp.length };
+      climb: m?.climb || null, outC: r1(med(out)), kwMax: kw.length ? Math.round(kw.reduce((x, y) => Math.max(x, y))) : null, kwMin: kw.length ? Math.round(kw.reduce((x, y) => Math.min(x, y))) : null, n: mid.length, points: m?.points ?? null };
     if (a && b && b.ts > a.ts && !chg.some((c) => c.start < b.ts && c.end > a.ts)) {
       o.soc0 = a.soc; o.soc1 = b.soc;
       if (a.odoKm != null && b.odoKm != null) o.odoKm = r1(b.odoKm - a.odoKm);
@@ -73,8 +79,7 @@ function analyze({ S, trips, gps, sec = () => [], price = {}, now }) {
       // 짧은 주행은 반올림 오차가 커서 전비를 내지 않는다. 계기판 거리와 GPS 거리가 크게 다르면(다른 주행이 섞임) 뺀다
       if (used >= 3 && km >= 5 && (o.odoKm == null || Math.abs(o.odoKm - o.km) <= Math.max(3, o.km * 0.2))) { o.eff = Math.round(km / used * 100); if (o.kwh == null && pack && full) { o.kwh = r1(used / full * pack); o.whkm = Math.round(used / full * pack * 1000 / km); } }
     }
-    o.drv = drive(sec(t.start_ts, t.end_ts));
-    if (!o.climb && o.drv?.grade) o.climb = { ...o.drv.grade, min: null, max: null };
+    o.drv = m?.drv || null;
     list.push(o);
   }
   const E = list.filter((x) => x.eff), sum = (l, f) => l.reduce((a, x) => a + f(x), 0);
@@ -118,4 +123,4 @@ function analyze({ S, trips, gps, sec = () => [], price = {}, now }) {
   return { samples: S.length, from: S[0]?.ts || null, to: S[S.length - 1]?.ts || null, pack, full, eff, tips, trips: list.reverse(), byTemp: tb, bySpeed: sb, park, charges: hist, health, nominal: nominal || null, tires: td, slow,
     totals: { km: Math.round(sum(list, (x) => x.km)), trips: list.length, kwh: r1(sum(hist, (c) => c.kwh || 0)), climb: sum(list, (x) => x.climb?.up || 0), won: paid.length ? sum(paid, (c) => c.won) : null, wonKm: wonKwh && list.some((x) => x.won) ? Math.round(sum(list, (x) => x.won || 0) / sum(list.filter((x) => x.won), (x) => x.km)) : null }, now };
 }
-module.exports = { analyze, climb, charges };
+module.exports = { analyze, detail, climb, charges };
