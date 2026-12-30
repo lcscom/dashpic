@@ -6,7 +6,7 @@ const { num, now } = require('./util');
 const ST = { wait: 0, prep: 1, ready: 2, run: 3, done: 4, fail: 5 };
 const MAX_S = 180;
 
-function create({ db, env, cfg, log, vision, media, track, teslaSec = () => [], broadcast = () => {}, notify = () => {} }) {
+function create({ fill = null, db, env, cfg, log, vision, media, track, teslaSec = () => [], broadcast = () => {}, notify = () => {} }) {
   const dir = path.join(env.DATA_DIR, 'scans'); fs.mkdirSync(dir, { recursive: true });
   db.exec(`CREATE TABLE IF NOT EXISTS scans (id INTEGER PRIMARY KEY AUTOINCREMENT, a REAL NOT NULL, b REAL NOT NULL, side TEXT NOT NULL DEFAULT 'front', state INTEGER NOT NULL DEFAULT 0, p REAL NOT NULL DEFAULT 0, w TEXT, title TEXT,
       why TEXT NOT NULL DEFAULT 'manual', trip INTEGER, parked INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0, err TEXT, at INTEGER NOT NULL, upd INTEGER NOT NULL, seg TEXT, sum TEXT, keep INTEGER NOT NULL DEFAULT 0, size INTEGER NOT NULL DEFAULT 0);
@@ -60,6 +60,10 @@ function create({ db, env, cfg, log, vision, media, track, teslaSec = () => [], 
       for (const x of db.prepare("SELECT ts, src, lat, lon, kmh, alt FROM gps WHERE fix = 1 AND src IN ('cam', 'phone') AND ts BETWEEN ? AND ? ORDER BY ts LIMIT 4000").all(a, b)) { const k = x.src[0] + x.ts; if (seen.has(k)) continue; seen.add(k); o.push({ src: x.src, ts: x.ts, kmh: R2(x.kmh), alt: R2(x.alt), lat: x.lat, lon: x.lon }); }
     }
     return o.slice(0, 12000);
+  }
+  /** 작업에 넘기는 GPS가 끊겨 있으면 실제 도로를 따라 이은 점을 끼운다. 못 해도 작업은 그대로 간다 */
+  async function roads(j) {
+    if (!j?.rows || !fill) return j; try { const by = (k) => j.rows.filter((x) => x.src === k && x.lat != null), c = by('cam').length >= 5 ? 'cam' : 'phone', P = by(c).sort((a, b) => a.ts - b.ts).map((x) => [x.ts, x.lat, x.lon, x.kmh ?? null, 0]); if (P.length < 5) return j; const F = await fill(P, teslaSec(P[0][0], P[P.length - 1][0]), { budget: 3000 }); for (const g of F.pts) if (g[4] === 2) j.rows.push({ src: c, ts: g[0], lat: +g[1].toFixed(7), lon: +g[2].toFixed(7) }); } catch (e) { log('3D 복원 도로 잇기 건너뜀', e.message); } return j;
   }
   /** 저장해 둔 렌즈 값: 따로 구한 두 번 이상이 같은 종류·비슷한 초점(4%)일 때만 쓴다. 한 번 잘못 고른 값이 다음 분석까지 틀리게 하지 않도록 */
   function lensOf(k) { const L = (db.kv.get('scanLens') || {})[k] || []; let best = []; for (const x of L) { const g = L.filter((y) => y.model === x.model && String(y.size) === String(x.size) && Math.abs(y.params[0] / x.params[0] - 1) < .04); if (g.length > best.length) best = g; } if (best.length < 2 || best.length * 2 <= L.length) return null; best.sort((x, y) => x.params[0] - y.params[0]); const { id, ...c } = best[best.length >> 1]; return c; }
@@ -162,7 +166,7 @@ function create({ db, env, cfg, log, vision, media, track, teslaSec = () => [], 
     const p = partOf(key); if (!fs.existsSync(p)) throw new Error('올린 영상이 없습니다'); const d = await probe(p); if (d < 8) { fs.unlinkSync(p); throw new Error('8초 이상인 영상만 분석할 수 있습니다'); }
     const id = add({ a: now(), b: now() + Math.min(d, MAX_S), parked: !!o.parked, title: String(o.title || '올린 영상').replace(/[\u0000-\u001f<>]/g, '').slice(0, 60), upload: true }); fs.renameSync(p, f(id, 'up')); return id;
   }
-  return { garages, camInfo: () => Object.fromEntries(Object.keys(camHs()).map((k) => [k, { n: camHs()[k].length, h: autoH(k) }])), next, progress, done, add, tick, retention, remove, part, finish, file: f, ST,
+  return { roads, garages, camInfo: () => Object.fromEntries(Object.keys(camHs()).map((k) => [k, { n: camHs()[k].length, h: autoH(k) }])), next, progress, done, add, tick, retention, remove, part, finish, file: f, ST,
     list: (n = 60) => db.prepare('SELECT * FROM scans ORDER BY a DESC, id DESC LIMIT ?').all(n).map(pub), get: (id) => { const r = row(id); return r && pub(r); },
     near: (a, b) => db.prepare('SELECT * FROM scans WHERE b > ? AND a < ? ORDER BY a').all(a, b).map(pub),
     edit(id, o) { const r = row(id); if (!r) throw new Error('없는 분석입니다'); if (o.end || o.drop != null) fix(r, o); if (o.keep !== undefined) set(id, { keep: o.keep ? 1 : 0 }); if (o.title !== undefined) set(id, { title: String(o.title || '').replace(/[\u0000-\u001f<>]/g, '').slice(0, 60) || null }); if (o.redo) { if (!fs.existsSync(f(id, 'mp4'))) set(id, { state: ST.wait, tries: 0, err: null, p: 0 }); else set(id, { state: ST.ready, tries: 0, err: null, p: 0.04 }); } } };

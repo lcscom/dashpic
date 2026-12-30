@@ -6,7 +6,7 @@ const KY = 110574, rad = Math.PI / 180, wrap = (a) => Math.atan2(Math.sin(a), Ma
 /** gps: [[ts, lat, lon, kmh, 0대시캠|1폰]], sec: [{ts, v(km/h), kw, p, g}] → {t0, step, lat, lon, p: [[x, y, yaw, km/h]…]} */
 function path(gps, sec = [], step = 0.5) {
   gps = gps.filter((g) => g[1] && g[2]); if (gps.length < 8) return null; const lat = gps[0][1], lon = gps[0][2], kx = 111320 * Math.cos(lat * rad), t0 = gps[0][0], n = Math.min(40000, Math.round((gps[gps.length - 1][0] - t0) / step) + 1); if (n < 8) return null;
-  let G = gps.map((g) => ({ t: g[0], x: (g[2] - lon) * kx, y: (g[1] - lat) * KY, v: g[3], w: g[4] ? 1 / 36 : 1 / 9 }));
+  let G = gps.map((g) => ({ t: g[0], x: (g[2] - lon) * kx, y: (g[1] - lat) * KY, v: g[3], w: g[4] === 2 ? 1 / 16 : g[4] ? 1 / 36 : 1 / 9 }));
   G = G.filter((g, i) => { const l = G.slice(Math.max(0, i - 3), i + 4), m = (k) => l.map((q) => q[k]).sort((a, b) => a - b)[l.length >> 1]; return l.length < 5 || Math.hypot(g.x - m('x'), g.y - m('y')) < 60 + 35 * 3; });      // 한 번 튄 점
   // 속도: 테슬라가 있으면 그것, 없으면 GPS 속도, 그것도 없으면 점 사이 거리
   const V = new Float64Array(n).fill(NaN), known = new Uint8Array(n), lay = (S, gap) => { for (let i = 0; i + 1 < S.length; i++) { const [a, u] = S[i], [b, w] = S[i + 1]; if (b - a > gap || b <= a) continue; for (let k = Math.max(0, Math.ceil((a - t0) / step)); k < n && k * step + t0 <= b; k++) if (Number.isNaN(V[k])) { V[k] = (u + (w - u) * (k * step + t0 - a) / (b - a)) / 3.6; known[k] = 1; } } };
@@ -29,12 +29,19 @@ function path(gps, sec = [], step = 0.5) {
 }
 
 /** 한 주행(또는 구간)의 3D 시뮬레이션 자료 */
-function create({ db, track, tesla, scan, frames, now }) {
-  return function drive({ trip, from, to, admin }) {
+function create({ db, track, tesla, scan, frames, now, fill = async (pts) => ({ pts, fills: [] }) }) {
+  const near = (a, b, c, d) => a != null && c != null && Math.hypot((a - c) * KY, (b - d) * 111320 * Math.cos(a * rad)) < 400;
+  /** 같은 길을 달린 다른 주행들(새 것부터 8개) */
+  function same(id) {
+    const t = db.prepare('SELECT * FROM trips WHERE id = ?').get(id); if (!t) return []; return db.prepare('SELECT * FROM trips WHERE id != ? AND end_ts IS NOT NULL AND dist_m BETWEEN ? AND ? ORDER BY start_ts DESC LIMIT 1500').all(id, t.dist_m * .85, t.dist_m * 1.15).filter((o) => near(o.start_lat, o.start_lon, t.start_lat, t.start_lon) && near(o.end_lat, o.end_lon, t.end_lat, t.end_lon)).slice(0, 8).map((o) => ({ id: o.id, ts: o.start_ts, min: Math.round((o.end_ts - o.start_ts) / 60), km: Math.round(o.dist_m / 100) / 10 }));
+  }
+  async function drive({ trip, from, to, admin, live }) {
+    if (live) { const c = db.kv.get('car'); to = now() + 1; from = to - 900; if (c?.ts && c.ts < to - 600) { to = c.ts + 5; from = to - 900; } }
     if (trip) { const t = db.prepare('SELECT * FROM trips WHERE id = ?').get(trip); if (!t) return null; from = t.start_ts - 5; to = (t.end_ts || now()) + 5; } if (!(to > from)) return null; to = Math.min(to, from + 5 * 3600);
-    const sec = admin ? tesla.secRange(from, to) : [], P = path(track(from, to, 20000), sec); if (!P) return { error: '이 구간에는 위치 기록이 모자랍니다' };
+    const sec = admin ? tesla.secRange(from, to) : [], F0 = await fill(track(from, to, 20000), sec).catch(() => ({ pts: track(from, to, 20000), fills: [] })), P = path(F0.pts, sec); if (!P) return { error: '이 구간에는 위치 기록이 모자랍니다' };
     const thin = (l, n) => { const k = Math.max(1, Math.ceil(l.length / n)); return l.filter((_, i) => i % k === 0); }, col = (f) => thin(sec.map((s) => [s.ts, f(s)]).filter((x) => x[1] != null), 4000), soc = admin ? db.prepare('SELECT ts, soc FROM tesla_hist WHERE soc IS NOT NULL AND ts BETWEEN ? AND ? ORDER BY ts').all(from - 1800, to + 600).map((r) => [r.ts, r.soc]) : [];
-    const F = frames.list(Math.floor(from), Math.ceil(to)); return { ...P, from, to, src: sec.some((s) => s.v != null) ? 'tesla' : 'gps', alt: thin(db.prepare('SELECT ts, alt FROM gps WHERE fix = 1 AND alt IS NOT NULL AND ts BETWEEN ? AND ? ORDER BY ts').all(from, to).map((r) => [r.ts, Math.round(r.alt)]), 4000), kw: col((s) => s.kw), pedal: col((s) => s.p), brake: thin(sec.filter((s) => s.b != null).map((s) => [s.ts, s.b > 0 ? 1 : 0]).filter((x, i, l) => !i || x[1] !== l[i - 1][1]), 4000), turn: admin ? db.prepare("SELECT ts, v FROM tesla_sig WHERE k = 'stream.LightsTurnSignal' AND ts BETWEEN ? AND ? ORDER BY ts").all(from - 60, to).map((r) => [r.ts, /both|hazard/i.test(r.v) ? 3 : /left/i.test(r.v) ? 1 : /right/i.test(r.v) ? 2 : 0]) : [], soc: thin(soc, 1500), frames: Array.isArray(F) ? F : F?.frames || [], scans: scan().near(from, to).filter((s) => s.state === 4).map((s) => ({ id: s.id, a: s.a, b: s.b, title: s.title, side: s.side })) };
-  };
+    const F = frames.list(Math.floor(from), Math.ceil(to)); return { ...P, from, to, fills: F0.fills, src: sec.some((s) => s.v != null) ? 'tesla' : 'gps', alt: thin(db.prepare('SELECT ts, alt FROM gps WHERE fix = 1 AND alt IS NOT NULL AND ts BETWEEN ? AND ? ORDER BY ts').all(from, to).map((r) => [r.ts, Math.round(r.alt)]), 4000), kw: col((s) => s.kw), pedal: col((s) => s.p), brake: thin(sec.filter((s) => s.b != null).map((s) => [s.ts, s.b > 0 ? 1 : 0]).filter((x, i, l) => !i || x[1] !== l[i - 1][1]), 4000), turn: admin ? db.prepare("SELECT ts, v FROM tesla_sig WHERE k = 'stream.LightsTurnSignal' AND ts BETWEEN ? AND ? ORDER BY ts").all(from - 60, to).map((r) => [r.ts, /both|hazard/i.test(r.v) ? 3 : /left/i.test(r.v) ? 1 : /right/i.test(r.v) ? 2 : 0]) : [], soc: thin(soc, 1500), frames: Array.isArray(F) ? F : F?.frames || [], scans: scan().near(from, to).filter((s) => s.state === 4).map((s) => ({ id: s.id, a: s.a, b: s.b, title: s.title, side: s.side })) };
+  }
+  return { drive, same };
 }
 module.exports = { create, path };

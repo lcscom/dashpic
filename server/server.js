@@ -759,7 +759,8 @@ function accessLog(user, p) {
 // ---------- 라우터 ----------
 const { NEXT } = require('./src/routes/next');
 let insight = null;
-const drive3d = require('./src/path3d').create({ db, track, tesla, scan: () => scan, frames, now });
+const roadFill = require('./src/roadfill').create({ world, log });
+const drive3d = require('./src/path3d').create({ db, track, tesla, scan: () => scan, frames, now, fill: roadFill.fill });
 const routeCtx = () => ({ insight: (insight ||= require('./src/insight').create({ db, tesla, more2, journal, cfg, now, haversine: require('./src/util').haversine, kstDay, dayRange: require('./src/util').dayRange })), scan, tesla, drive, liveView, liveInfo, ent, syncRec, more, more2, highlight, guard, scene, frames, vision, telehist, track, tier, garage, PKG, accessLog, alerts, auth, body, cfg, clipGroups, control, dayParam, db, decode, env, evidence, extras, fs, handoffToken, hostOf, http, journal, json, kstDay, log, logs, media, mediamtx, now, num, ops, parseClip, path, pending, pipeline, pkgDetail, readJson, sendCmd, sendConfig, serveFile, settings, snaps, snapshot, sse, state, tunnel, uploading, wpush });
 let routes = [];
 const STATE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -788,7 +789,7 @@ const server = http.createServer(async (req, res) => {
     if (p.startsWith('/internal/vision/')) {
       if (!vision.checkToken(req.headers['x-vision-token'])) return json(res, 401, { error: 'token' });
       if (p === '/internal/vision/progress' && req.method === 'POST') return json(res, 200, scan.progress(await body(req, 4096).then(JSON.parse).catch(() => ({}))));
-      if (p === '/internal/vision/next' && req.method === 'GET') { const j = u.searchParams.get('kind') === 'scan' ? scan.next() : vision.next(); if (!j) { res.writeHead(204); return res.end(); } return json(res, 200, j); }
+      if (p === '/internal/vision/next' && req.method === 'GET') { const j = u.searchParams.get('kind') === 'scan' ? await scan.roads(scan.next()) : vision.next(); if (!j) { res.writeHead(204); return res.end(); } return json(res, 200, j); }
       if (p === '/internal/vision/done' && req.method === 'POST') { const o = await body(req, 40e6).then(JSON.parse).catch(() => null); if (!o) return json(res, 400, { error: 'json' }); return json(res, 200, String(o.id || '').startsWith('scan:') ? scan.done(o) : vision.done(o)); }
       return json(res, 404, {});
     }
@@ -970,7 +971,8 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST' && sess.role === 'admin') { const o = await readJson(req, 512); try { return json(res, 200, { mutes: alerts.mute(o.type, +o.hours || 0) }); } catch (e) { return json(res, 400, { error: e.message }); } }
     }
     if (p.startsWith('/api/world/') && req.method === 'GET') return await world.handle(req, res, p);
-    if (p === '/api/drive3d') { const g = (k) => num(u.searchParams.get(k)), r = drive3d({ trip: g('trip'), from: g('from'), to: g('to'), admin: sess?.role === 'admin' }); return r ? json(res, r.error ? 422 : 200, r) : json(res, 404, { error: '이 주행을 찾지 못했습니다' }); }
+    if (p === '/api/drive3d/same') return json(res, 200, drive3d.same(num(u.searchParams.get('trip')) || 0));
+    if (p === '/api/drive3d') { const g = (k) => num(u.searchParams.get(k)), r = await drive3d.drive({ live: g('live') === 1, trip: g('trip'), from: g('from'), to: g('to'), admin: sess?.role === 'admin' }); return r ? json(res, r.error ? 422 : 200, r) : json(res, 404, { error: '이 주행을 찾지 못했습니다' }); }
     if (p === '/api/track') {
       let from = num(u.searchParams.get('from')), to = num(u.searchParams.get('to'));
       const tripId = num(u.searchParams.get('trip'));
@@ -1135,7 +1137,7 @@ auth.onLogin = (d) => more2.onLogin(d);
 scene.setHealthHook((ts, h) => more.onHealth(ts, h));
 Object.assign(guard, require('./src/guard').create({ cfg, log, alerts, frames, vision, scene, mediamtx, state, freeBytes: () => media.freeBytes() }));
 // 3D 복원(주차·주행 영상 분석)
-scan = require('./src/scan').create({ db, env, cfg, log, vision, media, track, broadcast, teslaSec: (a, b) => tesla.secRange(a, b), notify: (s) => alerts.raise({ ts: Math.round(s.ts), type: 'scan', level: 'info', title: s.event ? '충격 순간을 3D로 복원했습니다' : `주차 자리 복원${s.sub ? ': ' + s.sub : ''}`, detail: s.event ? `최고 ${s.vmax}km/h · 상황 보고서를 볼 수 있습니다` : `세워 둔 차 ${s.cars}대 · 지나온 길 약 ${Math.round(s.m)}m`, silent: !s.event && !s.sub }) });
+scan = require('./src/scan').create({ fill: roadFill.fill, db, env, cfg, log, vision, media, track, broadcast, teslaSec: (a, b) => tesla.secRange(a, b), notify: (s) => alerts.raise({ ts: Math.round(s.ts), type: 'scan', level: 'info', title: s.event ? '충격 순간을 3D로 복원했습니다' : `주차 자리 복원${s.sub ? ': ' + s.sub : ''}`, detail: s.event ? `최고 ${s.vmax}km/h · 상황 보고서를 볼 수 있습니다` : `세워 둔 차 ${s.cars}대 · 지나온 길 약 ${Math.round(s.m)}m`, silent: !s.event && !s.sub }) });
 // 주행 안내·목적지·비서(테슬라픽 기능)
 drive = require('./src/drive').create({ db, env, cfg, log, broadcast, agentSend, track, tesla, chat: (...a) => scene.chat(...a), aiReady: () => !!(cfg().aiBaseUrl && cfg().aiModel) });
 // ---------- 주기 작업 ----------

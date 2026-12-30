@@ -1,0 +1,79 @@
+'use strict';
+// GPS가 끊긴 사이(굴·고가 밑·빌딩 숲)를 실제 도로를 따라 잇는다. 3D 지도 자료(world.js)의 도로로 길 찾기를 하고, 속도로 잰 거리와 맞을 때만 쓴다.
+//   맞지 않으면 채우지 않는다(그때는 하던 대로 속도와 방향으로만 이어진다).
+const zlib = require('zlib');
+const KY = 110574, rad = Math.PI / 180, N = 2 ** 14, wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+const COST = { motorway: 1, trunk: 1, primary: 1, secondary: 1.02, tertiary: 1.05, minor: 1.15, busway: 1.3, service: 1.6 };
+
+/** 도로 조각들 [{p: [x, y…], one, br, k}] → 길 그래프. 교차점 꼭짓점이 간략화로 빠져 있어도 선이 만나는 곳을 찾아 잇는다 */
+function graph(roads) {
+  const S = [], C = 40, cells = new Map(), key = (x, y) => Math.floor(x / C) * 100003 + Math.floor(y / C);
+  for (const r of roads) { const c = COST[r.k]; if (!c) continue; for (let i = 0; i + 3 < r.p.length; i += 2) { const s = { a: [r.p[i], r.p[i + 1]], b: [r.p[i + 2], r.p[i + 3]], one: r.one, br: r.br, c, cut: [0, 1] }; s.l = Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1]); if (s.l < .2) continue; const id = S.push(s) - 1, n = Math.ceil(s.l / (C / 2)); let last = null; for (let q = 0; q <= n; q++) { const k = key(s.a[0] + (s.b[0] - s.a[0]) * q / n, s.a[1] + (s.b[1] - s.a[1]) * q / n); if (k === last) continue; last = k; let l = cells.get(k); if (!l) cells.set(k, l = []); if (l[l.length - 1] !== id) l.push(id); } } }
+  const near = (x, y) => { const o = new Set(); for (const dx of [-1, 0, 1]) for (const dy of [-1, 0, 1]) for (const i of cells.get(key(x + dx * C, y + dy * C)) || []) o.add(i); return o; }, proj = (s, x, y) => { const u = Math.max(0, Math.min(1, ((x - s.a[0]) * (s.b[0] - s.a[0]) + (y - s.a[1]) * (s.b[1] - s.a[1])) / s.l / s.l)); return [u, Math.hypot(s.a[0] + (s.b[0] - s.a[0]) * u - x, s.a[1] + (s.b[1] - s.a[1]) * u - y)]; };
+  // 만나는 곳: 끝점이 다른 선 3m 안 / 같은 높이의 두 선이 가로지름
+  for (const l of cells.values()) for (let i = 0; i < l.length; i++) for (let j = 0; j < l.length; j++) { if (i === j) continue; const s = S[l[i]], t = S[l[j]]; for (const e of [t.a, t.b]) { const [u, d] = proj(s, e[0], e[1]); if (d < 3) s.cut.push(u); } if (j > i && s.br === t.br) { const rx = s.b[0] - s.a[0], ry = s.b[1] - s.a[1], qx = t.b[0] - t.a[0], qy = t.b[1] - t.a[1], D = rx * qy - ry * qx; if (Math.abs(D) < 1e-6) continue; const u = ((t.a[0] - s.a[0]) * qy - (t.a[1] - s.a[1]) * qx) / D, w = ((t.a[0] - s.a[0]) * ry - (t.a[1] - s.a[1]) * rx) / D; if (u >= 0 && u <= 1 && w >= 0 && w <= 1) { s.cut.push(u); t.cut.push(w); } } }
+  const V = [], bin = new Map(), node = (x, y) => { for (const dx of [0, -1, 1]) for (const dy of [0, -1, 1]) for (const i of bin.get((Math.floor(x / 4) + dx) * 100003 + Math.floor(y / 4) + dy) || []) if (Math.hypot(V[i].x - x, V[i].y - y) < 3.2) return i; const i = V.push({ x, y, e: [] }) - 1, k = Math.floor(x / 4) * 100003 + Math.floor(y / 4); let l = bin.get(k); if (!l) bin.set(k, l = []); l.push(i); return i; };
+  for (const s of S) { const c = [...new Set(s.cut)].sort((a, b) => a - b); let p = null; for (const u of c) { const n = node(s.a[0] + (s.b[0] - s.a[0]) * u, s.a[1] + (s.b[1] - s.a[1]) * u); if (p != null && p !== n) { const l = Math.hypot(V[p].x - V[n].x, V[p].y - V[n].y); V[p].e.push([n, l, s.c]); V[n].e.push([p, l, s.one === 1 ? s.c * 6 : s.c]); } p = n; } }      // 일방통행을 거슬러 가는 것은 아주 비싸게
+  /** 그 자리에서 갈 수 있는 이음새들(방향이 맞는 쪽만) */
+  const enter = (x, y, h, out) => { const L = []; for (const i of near(x, y)) { const s = S[i], [u, d] = proj(s, x, y); if (d > 22) continue; const a = Math.atan2(s.b[1] - s.a[1], s.b[0] - s.a[0]); for (const f of [1, -1]) { if (f < 0 && s.one === 1) continue; const q = Math.cos((f > 0 ? a : a + Math.PI) - h); if (q < .6) continue; const c = [...new Set(s.cut)].sort((m, n) => m - n), v = (f > 0) === out ? c.find((k) => k >= u) : [...c].reverse().find((k) => k <= u), px = s.a[0] + (s.b[0] - s.a[0]) * u, py = s.a[1] + (s.b[1] - s.a[1]) * u; if (v == null) continue; L.push({ n: node(s.a[0] + (s.b[0] - s.a[0]) * v, s.a[1] + (s.b[1] - s.a[1]) * v), l: Math.abs(v - u) * s.l, x: px, y: py, pen: d * 2 + (1 - q) * 40, seg: i, u, f }); } } return L.sort((m, n) => m.pen - n.pen).slice(0, 6); };
+  return { V, S, enter };
+}
+/** a → b 길 찾기. 자리와 방향이 있는 두 점 {x, y, h}. → {pts: [[x, y]…], len} 또는 null */
+function find(G, a, b, want, used = null) {
+  const A = G.enter(a.x, a.y, a.h, true), B = G.enter(b.x, b.y, b.h, false); if (!A.length || !B.length) return null; const cost = new Map(), prev = new Map(), len = new Map(), Q = [], push = (c, n) => { let i = Q.push([c, n]) - 1; while (i) { const p = (i - 1) >> 1; if (Q[p][0] <= Q[i][0]) break; [Q[p], Q[i]] = [Q[i], Q[p]]; i = p; } }, pop = () => { const t = Q[0], l = Q.pop(); if (Q.length) { Q[0] = l; let i = 0; for (;;) { let m = i; for (const c of [2 * i + 1, 2 * i + 2]) if (c < Q.length && Q[c][0] < Q[m][0]) m = c; if (m === i) break; [Q[m], Q[i]] = [Q[i], Q[m]]; i = m; } } return t; };
+  let best = null; const limit = (want || Math.hypot(a.x - b.x, a.y - b.y) * 1.6) * 1.5 + 300;
+  for (const p of A) for (const q of B) if (p.seg === q.seg && p.f === q.f && (q.u - p.u) * p.f > 0) { const l = Math.hypot(p.x - q.x, p.y - q.y); if (!used && (!best || l + p.pen + q.pen < best.c)) best = { c: l + p.pen + q.pen, len: l, pts: [[p.x, p.y], [q.x, q.y]] }; }      // 같은 선 위
+  for (const p of A) { const c = p.pen + p.l; if (c < (cost.get(p.n) ?? 1e18)) { cost.set(p.n, c); len.set(p.n, p.l); prev.set(p.n, [-1, p]); push(c, p.n); } } let end = null; const goal = new Map(); for (const q of B) { const l = goal.get(q.n) || []; l.push(q); goal.set(q.n, l); }
+  while (Q.length) { const [c, n] = pop(); if (c > cost.get(n)) continue; if (c > limit * 1.6 || (best && c > best.c) || (end && c > end.c)) break; for (const q of goal.get(n) || []) { const e = c + q.l + q.pen; if (!end || e < end.c) end = { c: e, n, q, len: len.get(n) + q.l }; } for (const [m, l, k] of G.V[n].e) { const e = c + l * k * (used?.get(n < m ? n * 1e6 + m : m * 1e6 + n) || 1); if (e < (cost.get(m) ?? 1e18)) { cost.set(m, e); len.set(m, len.get(n) + l); prev.set(m, [n, null]); push(e, m); } } }
+  if (end && (!best || end.c < best.c)) { const pts = [[end.q.x, end.q.y]], es = []; let n = end.n; for (;;) { pts.push([G.V[n].x, G.V[n].y]); const [p, s] = prev.get(n); if (p < 0) { pts.push([s.x, s.y]); break; } es.push(n < p ? n * 1e6 + p : p * 1e6 + n); n = p; } best = { len: end.len, pts: pts.reverse(), es }; }
+  if (!best || best.len > limit) return null; best.off = want != null && Math.abs(best.len - want) > .1 * want + 25; return best;
+}
+/** 길이가 비슷한 서로 다른 길들(이미 쓴 길을 비싸게 하며 다시 찾는다) */
+function ways(G, a, b, want) {
+  const out = [], used = new Map(); for (let i = 0; i < 10; i++) { const f = find(G, a, b, want, i ? used : null); if (!f) break; if (!f.es) { out.push(f); if (!f.off) break; continue; } const k = f.es.join(); if (!out.some((o) => o.k === k)) out.push({ ...f, k }); for (const e of f.es) used.set(e, (used.get(e) || 1) * 1.35); } return out.filter((f) => !f.off);
+}
+/** 길 위 d m 에서의 방향(앞뒤 6m) */
+function shape(f) { const cl = [0]; for (let j = 1; j < f.pts.length; j++) cl.push(cl[j - 1] + Math.hypot(f.pts[j][0] - f.pts[j - 1][0], f.pts[j][1] - f.pts[j - 1][1])); const tot = cl[cl.length - 1], at = (d) => { let a = 0, b = cl.length - 1; while (a + 1 < b) { const m = (a + b) >> 1; cl[m] <= d ? a = m : b = m; } const u = Math.max(0, Math.min(1, (d - cl[a]) / Math.max(.01, cl[b] - cl[a]))); return [f.pts[a][0] + (f.pts[b][0] - f.pts[a][0]) * u, f.pts[a][1] + (f.pts[b][1] - f.pts[a][1]) * u]; }; return { tot, at, dir: (d) => { const p = at(Math.max(0, d - 6)), q = at(Math.min(tot, d + 6)); return Math.atan2(q[1] - p[1], q[0] - p[0]); } }; }
+/** 후보 길 가운데 실제로 간 길: 좌우 가속도로 센 방향(yaw)과, 빠르게 달리던 때 꺾는 길은 아니라는 것으로 가른다. 가를 수 없으면 null */
+function choose(L, prof) {
+  const C = L.map((f) => { const s = shape(f); let e = 0, n = 0, fast = 0; for (const [, fr, , yaw] of prof) { const d = fr * s.tot, h = s.dir(d); if (yaw != null) { e += Math.abs(wrap(h - yaw)); n++; } }
+    let j = 0; for (let d = 6; d < s.tot - 6 && prof.length; d += 5) { while (j + 1 < prof.length && prof[j + 1][1] * s.tot < d) j++; let v = 99; for (const q of prof.slice(Math.max(0, j - 1), j + 3)) if (q[2] != null) v = Math.min(v, q[2]); if (v < 99 && v > 12.5 && Math.abs(wrap(s.dir(d + 9) - s.dir(d - 9))) > 1) fast++; } return { f, s, e: n > 4 ? e / n : null, fast }; }).filter((c) => !c.fast && (c.e == null || c.e < .55)).sort((a, b) => (a.e ?? 0) - (b.e ?? 0)); if (!C.length) return null;
+  const b = C[0]; for (const o of C.slice(1)) { let far = 0; for (let q = 0; q <= 20; q++) { const x = b.s.at(b.s.tot * q / 20), y = o.s.at(o.s.tot * q / 20); far = Math.max(far, Math.hypot(x[0] - y[0], x[1] - y[1])); } if (far > 45 && (b.e == null || o.e - b.e < .12)) return null; } return b;
+}
+/** 좌우 가속도 → 방향 변화 배율: GPS가 잡힌 때의 실제 방향 변화와 견주어 부호·크기를 정한다. 서로 맞지 않으면 쓰지 않는다 */
+function gyro(P, sec, X) {
+  const S = sec.filter((s) => s.lo != null && s.v != null); if (S.length < 20) return null; const cum = [0]; for (let k = 1; k < S.length; k++) { const dt = S[k].ts - S[k - 1].ts; cum.push(cum[k - 1] + (dt > 13 ? NaN : S[k].lo / Math.max(2.5, S[k].v / 3.6) * dt)); } const at = (t) => { let a = 0, b = S.length - 1; if (t < S[0].ts || t > S[b].ts) return NaN; while (a < b) { const m = (a + b + 1) >> 1; S[m].ts <= t ? a = m : b = m - 1; } return cum[a]; };
+  const back = (i) => { const o = X(P[i]); for (let j = i - 1; j >= 0 && P[i][0] - P[j][0] < 12; j--) { const q = X(P[j]), l = Math.hypot(o[0] - q[0], o[1] - q[1]); if (l > 14) return { t: (P[i][0] + P[j][0]) / 2, h: Math.atan2(o[1] - q[1], o[0] - q[0]) }; } return null; };
+  let xy = 0, xx = 0, yy = 0, n = 0, j = 0; for (let i = 1; i < P.length; i += 3) { while (j < P.length && P[j][0] < P[i][0] + 9) j++; if (j >= P.length) break; if (P[j][0] - P[i][0] > 16) continue; let hole = false; for (let k = i; k < j; k++) if (P[k + 1][0] - P[k][0] > 4) hole = true; if (hole) continue; const a = back(i), b = back(j); if (!a || !b) continue; const x = at(b.t) - at(a.t), y = wrap(b.h - a.h); if (!Number.isFinite(x) || Math.abs(y) > 2.6) continue; xy += x * y; xx += x * x; yy += y * y; n++; }
+  if (n < 8 || xx < .3 || yy < .3) return null; return Math.abs(xy / Math.sqrt(xx * yy)) > .8 ? xy / xx : null;      // NaN 이면 null
+}
+
+function create({ world, log = () => {} }) {
+  const T = new Map();
+  async function tile(x, y) { const k = x + '/' + y; let t = T.get(k); if (!t) { t = world.tile(x, y).then((b) => JSON.parse(zlib.gunzipSync(b)).roads); T.set(k, t); t.catch(() => T.delete(k)); if (T.size > 24) T.delete(T.keys().next().value); } return t; }
+  /** 점들 [[ts, lat, lon, kmh, src]] 의 빈 곳에 도로를 따라간 점(src 2)을 끼운다 → {pts, fills: [[시작, 끝]]} */
+  async function fill(P, sec = [], { min = 8, budget = 6000 } = {}) {
+    const V = sec.filter((s) => s.v != null).map((s) => [s.ts, s.v / 3.6]), out = [], fills = [], end = Date.now() + budget; let bad = 0; P = P.filter((g) => g[1] && g[2]);
+    const lat = P[0]?.[1], lon = P[0]?.[2], kx = 111320 * Math.cos((lat || 0) * rad), X = (g) => [(g[2] - lon) * kx, (g[1] - lat) * KY], dir = (i, d) => { const o = X(P[i]); for (let j = i + d; j >= 0 && j < P.length && Math.abs(P[j][0] - P[i][0]) < 40; j += d) { const q = X(P[j]), l = Math.hypot(q[0] - o[0], q[1] - o[1]); if (l > 9) return Math.atan2((o[1] - q[1]) * -d, (o[0] - q[0]) * -d); } return null; };
+    const gy = P.length ? gyro(P, sec, X) : null;
+    for (let i = 0; i < P.length; i++) {
+      out.push(P[i]); const a = P[i], b = P[i + 1]; if (!b || b[0] - a[0] < min || b[0] - a[0] > 1800 || Date.now() > end || bad > 6) continue; const A = X(a), B = X(b), air = Math.hypot(A[0] - B[0], A[1] - B[1]); if (air < 50 || air > 15000) continue;
+      const v = V.filter((s) => s[0] >= a[0] && s[0] <= b[0]), cover = v.length > 2 && v[0][0] - a[0] < 5 && b[0] - v[v.length - 1][0] < 5 && v.every((s, j) => !j || s[0] - v[j - 1][0] < 13), cum = [[a[0], 0]]; if (cover) for (let j = 1; j < v.length; j++) cum.push([v[j][0], cum[cum.length - 1][1] + (v[j][1] + v[j - 1][1]) / 2 * (v[j][0] - v[j - 1][0])]); const want = cover ? cum[cum.length - 1][1] : null; if (want != null && want < air * .85 - 30) continue;
+      let h0 = dir(i, -1), h1 = dir(i + 1, 1); const str = Math.atan2(B[1] - A[1], B[0] - A[0]); h0 ??= str; h1 ??= str;
+      try {
+        const tx = (o) => (o + 180) / 360 * N, ty = (l) => (1 - Math.asinh(Math.tan(l * rad)) / Math.PI) / 2 * N, m = Math.max(250, air * .25), x0 = Math.min(A[0], B[0]) - m, x1 = Math.max(A[0], B[0]) + m, y0 = Math.min(A[1], B[1]) - m, y1 = Math.max(A[1], B[1]) + m, jobs = []; for (let x = Math.floor(tx(lon + x0 / kx)); x <= tx(lon + x1 / kx); x++) for (let y = Math.floor(ty(lat + y1 / KY)); y <= ty(lat + y0 / KY); y++) jobs.push([x, y]); if (jobs.length > 30) continue;
+        const R = []; for (const [x, y] of jobs) { const w = await Promise.race([tile(x, y), new Promise((k) => setTimeout(k, Math.max(200, end - Date.now()), null))]); if (!w) throw new Error('늦음'); const c = (u, z) => [(((x + u / 4096) / N * 360 - 180) - lon) * kx, (Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + z / 4096) / N))) / rad - lat) * KY]; for (const r of w) { if (!COST[r[0]]) continue; let run = []; const cut = () => { if (run.length >= 4) R.push({ k: r[0], one: r[1] === 1 || r[1] === 2 ? 1 : 0, br: r[2], p: run }); run = []; }; for (let q = 0; q < r[4].length; q += 2) { const [e, n] = c(r[4][q], r[4][q + 1]), inn = e > x0 && e < x1 && n > y0 && n < y1; if (inn) run.push(e, n); else { if (run.length) { run.push(e, n); cut(); } if (q + 3 < r[4].length) { const [e2, n2] = c(r[4][q + 2], r[4][q + 3]); run = e2 > x0 && e2 < x1 && n2 > y0 && n2 < y1 || Math.hypot(e2 - e, n2 - n) > 200 ? [e, n] : []; } } } cut(); } }
+        if (R.length > 9000) continue; const G = graph(R), ends = [{ x: A[0], y: A[1], h: h0 }, { x: B[0], y: B[1], h: h1 }, want];
+        const prof = []; if (cover && want > 1) { let yaw = h0, last = a[0]; const Y = gy == null ? null : sec.filter((s) => s.lo != null && s.v != null && s.ts > a[0] && s.ts <= b[0]); if (Y) for (const s of Y) { yaw += gy * s.lo / Math.max(2.5, s.v / 3.6) * (s.ts - last); last = s.ts; let q = cum.findIndex((c) => c[0] >= s.ts); if (q < 0) q = cum.length - 1; prof.push([s.ts, cum[q][1] / want, s.v / 3.6, yaw]); } else v.forEach((s, q) => prof.push([s[0], cum[Math.min(q, cum.length - 1)][1] / want, s[1], null])); if (Y && prof.length) { const miss = wrap(h1 - yaw); for (const p of prof) p[3] += miss * p[1]; } }
+        const pick = choose(ways(G, ...ends), prof); if (!pick) { bad++; continue; } const f = pick.f;
+        // 도로 위 거리 = 속도로 간 거리의 비율. GPS 끝점의 옆 어긋남은 양 끝에서 천천히 푼다
+        const cl = [0]; for (let j = 1; j < f.pts.length; j++) cl.push(cl[j - 1] + Math.hypot(f.pts[j][0] - f.pts[j - 1][0], f.pts[j][1] - f.pts[j - 1][1])); const tot = cl[cl.length - 1], at = (d) => { let j = 1; while (j < cl.length - 1 && cl[j] < d) j++; const u = Math.max(0, Math.min(1, (d - cl[j - 1]) / Math.max(.01, cl[j] - cl[j - 1]))); return [f.pts[j - 1][0] + (f.pts[j][0] - f.pts[j - 1][0]) * u, f.pts[j - 1][1] + (f.pts[j][1] - f.pts[j - 1][1]) * u]; }, oa = [A[0] - f.pts[0][0], A[1] - f.pts[0][1]], ob = [B[0] - f.pts[f.pts.length - 1][0], B[1] - f.pts[f.pts.length - 1][1]];
+        let q = 1; for (let t = Math.ceil(a[0]) + 1; t < b[0]; t++) { let fr = (t - a[0]) / (b[0] - a[0]); if (cover && want > 1) { while (q < cum.length - 1 && cum[q][0] < t) q++; const [t0, d0] = cum[q - 1], [t1, d1] = cum[q]; fr = Math.max(0, Math.min(1, (d0 + (d1 - d0) * Math.max(0, Math.min(1, (t - t0) / Math.max(.01, t1 - t0)))) / want)); } const d = fr * tot, p = at(d), wa = Math.max(0, 1 - d / 60), wb = Math.max(0, 1 - (tot - d) / 60), x = p[0] + oa[0] * wa + ob[0] * wb, y = p[1] + oa[1] * wa + ob[1] * wb; out.push([t, lat + y / KY, lon + x / kx, null, 2]); }
+        fills.push([a[0], b[0]]);
+      } catch (e) { bad++; if (e.message !== '늦음') log('도로로 잇기 실패', e.message); }
+    }
+    return { pts: out, fills };
+  }
+  return { fill };
+}
+module.exports = { create, graph, find, ways, choose, gyro };
